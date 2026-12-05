@@ -2,7 +2,7 @@
 // The factory's safety rules, in one place: a PreToolUse hook every agent session runs before each tool call.
 // Exit 2 blocks the call and tells the agent why. Agents otherwise run unattended with every permission.
 //
-// FACTORY_ROLE (dev | plan | qa | audit | ceo), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
+// FACTORY_ROLE (dev | plan | qa | audit | ceo | setup), FACTORY_FORBIDDEN_HOSTS (the project's, one regex per line), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
 // FACTORY_MACHINE come from the session's env.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,16 +11,27 @@ import { fileURLToPath } from 'node:url';
 
 /** Files and places no agent may touch or read, whatever the tool. */
 const FORBIDDEN = [
-  [/digitalocean-infrastructure/i, 'digitalocean-infrastructure is out of the factory’s scope'],
   [/(^|[\/\s"'])\.mcp\.json\b/, '.mcp.json holds keys; agents get their MCP servers from the factory'],
   [/dbhub-[\w-]*\.toml/, 'DBHub configs hold database passwords'],
   [/test-accounts[\w.-]*\.json/, 'use $FACTORY_BIN/account.mjs for test accounts'],
-  [/\.collie-factory\/state\.json/, 'the factory’s state belongs to the server'],
-  [/\.collie-factory\/lan-token/, 'the LAN token opens the factory’s dashboard'],
-  [/\.collie-factory\/env\.json/, 'env.json holds the keys the factory hands to the roles that need them'],
+  [/\.software-factory\/([\w-]+\/)*state\.json/, 'the factory’s state belongs to the server'],
+  [/\.software-factory\/lan-token/, 'the LAN token opens the factory’s dashboard'],
+  [/\.software-factory\/env\.json/, 'env.json holds the keys the factory hands to the roles that need them'],
+  [/\.software-factory\/projects\/[\w-]+\/project\.json/, 'the project’s run setup is the manager’s to change'],
 ];
-/** Hosts an agent must never send requests to. */
-const FORBIDDEN_HOSTS = /\bcollie\.hr\b|collie\.eonideas\.hr|\.run\.app\b|\.web\.app\b|\.appspot\.com\b|\.firebaseapp\.com\b|digitalocean/i;
+/** Hosts an agent must never send requests to: cloud hosting everywhere, plus the project's own (runtime.forbiddenHosts). */
+const CLOUD_HOSTS = /\.run\.app\b|\.web\.app\b|\.appspot\.com\b|\.firebaseapp\.com\b|\.herokuapp\.com\b|\.vercel\.app\b|\.netlify\.app\b|\.fly\.dev\b|digitalocean/i;
+/** The project's hosts, one regular expression per line of FACTORY_FORBIDDEN_HOSTS. A bad one is skipped. */
+function projectHosts(env) {
+  return String(env.FACTORY_FORBIDDEN_HOSTS ?? '').split('\n').filter(Boolean).flatMap((h) => {
+    try {
+      return [new RegExp(h, 'i')];
+    } catch {
+      return [];
+    }
+  });
+}
+const forbiddenHost = (text, env) => CLOUD_HOSTS.test(text) || projectHosts(env).some((re) => re.test(text));
 /** Commands that reach cloud infrastructure. */
 const CLOUD_CLIS = new Set(['gcloud', 'gsutil', 'bq', 'firebase', 'doctl', 'terraform', 'kubectl', 'ssh', 'scp', 'sftp', 'flyctl']);
 const HTTP_CLIS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'nc', 'ncat', 'telnet']);
@@ -62,14 +73,13 @@ export function segments(command) {
 }
 
 function checkBash(command, role, env) {
-  if (/--real-solo|solo\.stub\.enabled=false|SOLO_STUB_ENABLED=false/i.test(command)) return 'real SOLO fiscalization is never used by the factory';
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
 
   for (const w of segments(command)) {
     const cmd = path.basename(w[0]);
     const rest = w.slice(1).join(' ');
     if (CLOUD_CLIS.has(cmd)) return `${cmd} reaches cloud infrastructure; the factory never deploys or logs into servers`;
-    if (HTTP_CLIS.has(cmd) && FORBIDDEN_HOSTS.test(rest)) return 'requests go only to your machine’s local stack, never to staging or production';
+    if (HTTP_CLIS.has(cmd) && forbiddenHost(rest, env)) return 'requests go only to your machine’s local stack, never to staging or production';
     if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the shared Docker containers are not yours to change';
 
     if (cmd === 'git') {
@@ -106,7 +116,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     }
     const why = check(call);
     if (why) {
-      process.stderr.write(`Blocked by the collie factory guard: ${why}.`);
+      process.stderr.write(`Blocked by the software factory guard: ${why}.`);
       process.exit(2);
     }
     process.exit(0);

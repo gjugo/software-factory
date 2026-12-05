@@ -42,14 +42,13 @@ index 0000000..444
 +hello
 `;
 
-test('repoKey shortens collie repos', () => {
-  assert.equal(repoKey('eon-ideas/collie-api'), 'api');
-  assert.equal(repoKey('eon-ideas/collie'), 'ws');
-  assert.equal(repoKey('eon-ideas/collie-admin'), 'admin');
+test('repoKey is the repo name without its owner', () => {
+  assert.equal(repoKey('acme/shop-api'), 'shop-api');
+  assert.equal(repoKey('someone/web'), 'web');
 });
 
 test('parseDiff reads files, statuses, hunks and line numbers', () => {
-  const files = parseDiff(DIFF, 'eon-ideas/collie-ui');
+  const files = parseDiff(DIFF, 'acme/ui');
   assert.deepEqual(files.map((f) => [f.path, f.status]), [
     ['src/a.ts', 'modified'],
     ['img/logo.png', 'added'],
@@ -95,7 +94,7 @@ diff --git a/y b/y
 @@ -1 +1 @@
 -c
 +d
-`, 'eon-ideas/collie-api');
+`, 'acme/api');
   assert.equal(files.length, 2);
   assert.equal(files[0].hunks[0].lines.length, 2);
 });
@@ -140,7 +139,7 @@ diff --git a/src/b.ts b/src/b.ts
 @@ -10 +10 @@
 -return 1;
 +return 2;
-`, 'eon-ideas/collie-ui');
+`, 'acme/ui');
   const { noise, rest } = classify(files);
   assert.deepEqual(noise, [{ category: 'lockfile', hunks: ['ui:H1'] }, { category: 'whitespace', hunks: ['ui:H2'] }]);
   assert.deepEqual(rest, ['ui:H3']);
@@ -159,7 +158,7 @@ diff --git a/tools/run.py b/tools/run.py
 @@ -1 +1 @@
 -    delete_all()
 +delete_all()
-`, 'eon-ideas/collie-api');
+`, 'acme/api');
   const { noise, rest } = classify(files);
   assert.deepEqual(noise, []);
   assert.deepEqual(rest, ['api:H1', 'api:H2']);

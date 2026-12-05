@@ -12,11 +12,8 @@ const MAX_BODY = 4000;
 const KINDS = ['feature', 'fix', 'refactor', 'test', 'config', 'docs'];
 const RISKS = ['low', 'medium', 'high'];
 
-/** Short repo key used in hunk ids: collie-api → api, collie → ws (the workspace repo). */
-export const repoKey = (repo) => {
-  const name = String(repo).split('/').pop();
-  return name === 'collie' ? 'ws' : name.replace(/^collie-/, '');
-};
+/** Repo key used in hunk ids: the repo's name, without its owner (owner/web → web). */
+export const repoKey = (repo) => String(repo).split('/').pop().replace(/[^\w.-]/g, '');
 
 // ---------- parsing ----------
 
@@ -218,11 +215,12 @@ const cutBody = (s) => {
   return t.length > MAX_BODY ? `${t.slice(0, MAX_BODY)}\n…(cut)` : t;
 };
 
-/** The task: what the change was for, then the diff. `context`: { issue, plan, devSummary, assumptions, decisions }. */
+/** The task: what the change was for, then the diff. `context`: { project, issue, plan, devSummary, assumptions, decisions }. */
 export function digestPrompt({ prs, files, rest, noise, context = {}, maxChars }) {
   const { text, truncated } = diffForModel(files, rest, maxChars);
   const byId = new Map(files.flatMap((f) => f.hunks.map((h) => [h.id, f])));
   const parts = [];
+  if (context.project) parts.push(`## The project\n\n${context.project}`);
   if (context.issue) parts.push(`## The issue: #${context.issue.number} ${context.issue.title}\n\n${cutBody(context.issue.body) || '(no description)'}`);
   if (context.plan) parts.push(`## The approved plan\n\n${cutBody(context.plan)}`);
   if (context.devSummary) parts.push(`## The developer's summary\n\n${context.devSummary}`);

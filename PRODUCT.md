@@ -8,40 +8,40 @@ web
 
 ## Users
 
-One person: the owner of the collie workspace, who hands GitHub issues to the factory and approves what it
-produces. They check in between other work rather than watching all day, on the Mac at
-http://127.0.0.1:4617 or from a phone or tablet on the local network (`--lan`). The job on each visit: see what
-needs a decision, make it (approve and merge, send back with a note, answer a needs-info question, retry), and
-leave. Following a live agent session is occasional and done to diagnose something.
+One person: the owner of the projects the factory works on, who hands GitHub issues to it and approves what it
+produces. They check in between other work rather than watching all day, on the Mac at http://127.0.0.1:4717 or
+from a phone or tablet on the local network (`--lan`). The job on each visit: see what needs a decision, in which
+project, make it (approve and merge, send back with a note, answer a needs-info question, retry), and leave.
+Following a live agent session is occasional and done to diagnose something. Setting up a new project is rare and
+done at the Mac.
 
 ## Product Purpose
 
-The collie factory is a local server that works through eon-ideas/collie issues labelled `factory` with Claude
-Code agents: the CEO triages and plans, an agent builds across collie-api, collie-ui and collie-admin, a fresh agent
-runs QA (gates, browser, security review), and a passing issue waits for the owner to approve the merge. The
-dashboard is the factory's only control surface. Success: the owner can tell in seconds whether anything needs
-them, act on it with confidence, and trust that nothing merges without them.
+The software factory is a local server that works through GitHub issues labelled `factory` with Claude Code agents,
+for several projects, each one or more GitHub repositories. Per project, the CEO triages and plans, an agent builds
+across the project's repositories, a fresh agent runs QA (gates, browser, security review), and a passing issue waits
+for the owner to approve the merge. A setup agent works out, with the owner, how each project runs on an agent's
+machine. The dashboard is the factory's only control surface. Success: the owner can tell in seconds whether anything
+needs them in any project, act on it with confidence, and trust that nothing merges without them.
 
 ## Operating Context
 
-- Pipeline states: Inbox, Needs info, Planning, Plan review, Ready, Blocked, Building, QA, Fixing, Needs you,
-  Merged (also mirrored as `factory:*` labels on GitHub). Plan review is a decision like Needs you: the plan, its
-  mockups and its open questions sit next to Approve plan.
-- Agents: ana, bruno, cara, dino (each with its own machine and ports) plus the read-only CEO; 1 to `maxWorkers` work
-  at once.
+- Projects: a switcher at the top left with each project's needs-you count; New project (pick GitHub repositories,
+  issues from one or all, side by side or nested layout); Project settings (the run setup proposed by the setup agent
+  in a live terminal, reviewed as a summary and editable JSON, plus the QA brief and security notes).
+- Pipeline states per project: Inbox, Needs info, Planning, Plan review, Ready, Blocked, Building, QA, Fixing, Needs
+  you, Merged (also mirrored as `factory:*` labels on GitHub). Plan review is a decision like Needs you.
+- Agents: ana, bruno, cara, dino, shared by all projects (each with a machine per project and its own ports), plus a
+  read-only CEO per project; 1 to `maxWorkers` work at once.
 - Per issue: PRs per repo, QA rounds with acceptance criteria, problems, security findings and screenshots, a local
-  preview of the PR branches, sessions with a live, typable terminal (the real Claude Code screen) and an activity log
-  from its hooks, and what each agent is doing right now.
-- Releases: per service (collie-api, collie-ui, collie-admin), what staging and production run, drift between the
-  deploy record and Cloud Run, the merged changes not yet deployed or promoted, deploy main to staging, promote or roll
-  back production (typed confirmation), live deploy steps, and the Google Cloud sign-in (browser on the Mac, pasted
-  code on a phone). A failed or unknown deploy, drift, or an expired sign-in counts as something that needs the owner.
-- Global: pause/resume, poll GitHub now, worker count, on-demand security audit with findings to file or accept, CEO
-  chat, activity log, Claude usage cost, dry-run mode, E2E lock.
+  preview of the PR branches (when the project has a run setup), sessions with a live, typable terminal and an
+  activity log, and what each agent is doing right now.
+- Global: pause/resume (all projects, or one), poll GitHub now, worker count, on-demand security audit per project,
+  CEO chat per project, activity log, Claude usage cost, dry-run mode, E2E lock.
 
 ## Capabilities and Constraints
 
-- `factory/dashboard.html` is a single self-contained file served by `server.mjs` (Node 22, no
+- `dashboard.html` is a single self-contained file served by `server.mjs` (Node 22, no
   build step); state arrives over Server-Sent Events (`/api/events`), sessions stream from `/api/runs/:id/stream`.
 - Every mutation is a POST with the `x-factory` header; the server refuses cross-site requests.
 - Phone and tablet use over `--lan` must reach full parity with the desktop, including terminals and audits.

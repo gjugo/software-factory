@@ -29,8 +29,8 @@ test('a hook for no session, or a malformed one, gets an empty answer', () => {
 });
 
 test('a tool call reads relative to the worktree', () => {
-  assert.equal(describeTool('Edit', { file_path: '/w/collie-ui/a.tsx' }, '/w'), 'Edit  collie-ui/a.tsx');
-  assert.equal(describeTool('Bash', { command: 'cd /w/collie-api && ./mvnw test' }, '/w'), 'Bash  cd collie-api && ./mvnw test');
+  assert.equal(describeTool('Edit', { file_path: '/w/web/a.tsx' }, '/w'), 'Edit  web/a.tsx');
+  assert.equal(describeTool('Bash', { command: 'cd /w/api && ./mvnw test' }, '/w'), 'Bash  cd api && ./mvnw test');
 });
 
 test('a terminal without a running CLI refuses input and clamps sizes', () => {

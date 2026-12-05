@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Collie factory</title>
+<title>Software factory</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 20 20%22%3E%3Crect width=%2220%22 height=%2220%22 rx=%225%22 fill=%22%230f766e%22/%3E%3Cpath d=%22M5 13.5h10M5 10h7M5 6.5h4%22 stroke=%22white%22 stroke-width=%221.8%22 stroke-linecap=%22round%22/%3E%3C/svg%3E">
 <style>
   :root {
@@ -86,7 +86,16 @@
   .app { height: 100dvh; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); }
   .topbar { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; height: 48px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px; letter-spacing: -.01em; white-space: nowrap; }
-  .brand svg { width: 20px; height: 20px; }
+  .brand svg { width: 20px; height: 20px; flex: none; }
+  button.brand { flex: none; max-width: 45%; height: 32px; margin-left: -6px; padding: 0 6px; color: var(--text); background: none; border: 0; border-radius: var(--r); cursor: pointer; font: 650 14px var(--sans); min-width: 0; }
+  button.brand:hover { background: var(--hover); }
+  button.brand .pname { overflow: hidden; text-overflow: ellipsis; }
+  button.brand .icon.chev { width: 14px; height: 14px; color: var(--text-3); transform: rotate(90deg); }
+  .menu.left { inset: 46px auto auto 8px; min-width: 240px; max-width: calc(100vw - 16px); }
+  .menu .sep-line { height: 1px; margin: 4px 0; background: var(--line); }
+  .menu button .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu button[aria-current="true"] { font-weight: 550; }
+  .menu .menu-head { padding: 6px 10px 4px; color: var(--text-3); font-size: 12px; font-weight: 500; }
   .health { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; }
   .top-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
   .cost { color: var(--text-2); font-size: 12px; padding: 0 8px; white-space: nowrap; }
@@ -168,61 +177,9 @@
   h3 .muted { font-weight: 500; }
   .prose { max-width: 72ch; color: var(--text-2); margin: 0; white-space: pre-wrap; }
 
-  /* Releases: one row per service, a cell per environment, each cell's actions inside it. */
   input.text { width: 100%; height: var(--tap); font: 13px var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); padding: 0 10px; }
   input.text::placeholder { color: var(--text-3); }
   input.text:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .rel { border: 1px solid var(--line); border-radius: 8px; }
-  .rel-row { display: grid; grid-template-columns: minmax(96px, 120px) repeat(3, minmax(0, 1fr)); gap: 0 24px; padding: 14px 16px; }
-  .rel-row + .rel-row { border-top: 1px solid var(--line); }
-  .rel-row.head { padding-block: 8px; color: var(--text-3); font-size: 12px; font-weight: 500; }
-  .rel-svc b { font-weight: 550; display: block; }
-  .rel-svc a { font-size: 12px; color: var(--text-3); text-decoration: none; }
-  .rel-svc a:hover { color: var(--accent-text); }
-  .rel-env { display: none; color: var(--text-3); font-size: 12px; font-weight: 500; margin-bottom: 4px; }
-  .rel-cell { min-width: 0; }
-  .rel-ver { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-  .rel-ver a.mono { color: var(--text); font-weight: 550; text-decoration: none; }
-  .rel-ver a.mono:hover { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
-  .rel-meta { color: var(--text-3); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
-  .rel-note { font-size: 12px; margin-top: 6px; color: var(--amber); max-width: 60ch; }
-  .rel-note.bad { color: var(--red); }
-  .rel-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  details.gap-list { margin-top: 8px; font-size: 12px; }
-  details.gap-list summary { cursor: pointer; color: var(--text-2); list-style: none; display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; }
-  details.gap-list summary::-webkit-details-marker { display: none; }
-  details.gap-list summary .icon { transition: transform .15s cubic-bezier(.2,.8,.2,1); }
-  details.gap-list[open] summary .icon { transform: rotate(90deg); }
-  details.gap-list summary:hover { color: var(--text); }
-  .commits { list-style: none; margin: 6px 0 0; padding: 0; border-left: 1px solid var(--line); }
-  .commits li { display: flex; gap: 8px; padding: 3px 0 3px 10px; color: var(--text-2); min-width: 0; }
-  .commits li .mono { color: var(--text-3); flex: none; font-size: 11.5px; }
-  .commits li a { min-width: 0; color: var(--text-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .commits li a:hover { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
-  .muted-line { color: var(--text-3); font-size: 12px; margin-top: 8px; }
-  .steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; color: var(--text-3); }
-  .steps li { display: inline-flex; align-items: center; gap: 4px; }
-  .steps li + li::before { content: ""; width: 10px; height: 1px; background: var(--line-strong); margin-right: 2px; }
-  .steps li.done { color: var(--text-2); } .steps li.done .icon { color: var(--green); }
-  .steps li.now { color: var(--accent-text); font-weight: 550; }
-  .steps li.fail { color: var(--red); font-weight: 550; }
-  .steps li.wait { color: var(--text-2); font-weight: 550; }
-  .steps li.warn { color: var(--amber); font-weight: 550; }
-  .steps .icon { width: 12px; height: 12px; }
-  .jobs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
-  .jobs > li { padding: 11px 14px; }
-  .jobs > li + li { border-top: 1px solid var(--line); }
-  .jobs .l1 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-  .jobs .l1 b { font-weight: 550; }
-  .jobs .last { color: var(--text-3); font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
-  .jobs .last.bad { color: var(--red); }
-  .signin { display: grid; gap: 10px; }
-  .signin ol { margin: 0; padding-left: 18px; color: var(--text-2); display: grid; gap: 10px; }
-  .signin .code-row { display: flex; gap: 8px; max-width: 520px; }
-  .dbody .commits { max-height: 30vh; overflow-y: auto; }
-  .promote-list li { min-width: 0; }
-  .promote-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
-  .promote-list .mono { font-size: 12px; }
   .picker { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; max-height: 44vh; overflow-y: auto; }
   .picker li + li { border-top: 1px solid var(--line); }
   .picker label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; min-height: var(--tap); }
@@ -239,6 +196,32 @@
   }
   .hint { color: var(--text-3); font-size: 12px; max-width: 72ch; margin: 0; }
   .box { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  /* Forms: New project and Project settings. */
+  .form { display: grid; gap: 18px; max-width: 760px; }
+  .field { display: grid; gap: 6px; min-width: 0; }
+  .field > label, .field > .flabel { font-size: 12px; font-weight: 550; color: var(--text-2); }
+  .field .hint { margin: 0; }
+  .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .choice { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; cursor: pointer; }
+  .choice input { accent-color: var(--accent); margin: 3px 0 0; }
+  .choice b { font-weight: 550; }
+  .choice .hint { display: block; }
+  textarea.code { font: 12px/1.55 var(--mono); min-height: 260px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+  textarea.notes { min-height: 140px; }
+  .picker .meta { margin-left: auto; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+  .picker .desc { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .picker .name { display: grid; min-width: 0; }
+  .picked { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+  .picked li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; padding: 10px 12px; }
+  .picked li + li { border-top: 1px solid var(--line); }
+  .picked .local { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
+  .picked .local input { height: 28px; font: 12px var(--mono); }
+  .kv { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+  .kv dt { color: var(--text-3); font-size: 12px; padding-top: 1px; }
+  .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .kv dd .mono { font-size: 12px; }
+  .errors { margin: 0; padding: 10px 12px 10px 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--red-soft); color: var(--red); font-size: 12.5px; display: grid; gap: 4px; }
+  .danger-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
   .linklist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
   .linklist li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
   .linklist li + li { border-top: 1px solid var(--line); }
@@ -542,10 +525,10 @@
 
 <div class="app" id="app">
   <header class="topbar">
-    <div class="brand">
+    <button class="brand" id="projBtn" popovertarget="projMenu" title="Switch project" aria-label="Switch project">
       <svg viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="5" fill="var(--accent)"/><path d="M5 13.5h10M5 10h7M5 6.5h4" stroke="var(--on-accent)" stroke-width="1.8" stroke-linecap="round"/></svg>
-      Collie factory
-    </div>
+      <span class="pname" id="projName">Software factory</span><svg class="icon chev" aria-hidden="true"><use href="#i-chev"/></svg>
+    </button>
     <div class="health" id="health" aria-live="polite"></div>
     <div class="top-actions">
       <span class="cost" id="cost" title="Claude usage by every session since the factory started keeping state"></span>
@@ -553,12 +536,13 @@
       <button class="btn ghost icon-only" data-act="panel" id="panelBtn" title="CEO, activity, sessions and security" aria-label="Open the side panel"><svg class="icon"><use href="#i-panel"/></svg></button>
       <button class="btn ghost icon-only" id="menuBtn" popovertarget="menu" aria-label="More actions" title="More actions"><svg class="icon"><use href="#i-more"/></svg></button>
     </div>
+    <div class="menu left" id="projMenu" popover></div>
     <div class="menu" id="menu" popover>
       <div class="menu-info" id="menuInfo"></div>
       <button data-act="poll"><svg class="icon"><use href="#i-refresh"/></svg>Check GitHub now</button>
       <button data-act="audit"><svg class="icon"><use href="#i-shield"/></svg>Run a security audit…</button>
-      <button data-act="releases"><svg class="icon"><use href="#i-ship"/></svg>Releases</button>
-      <button data-act="prs"><svg class="icon"><use href="#i-pr"/></svg>Pull requests</button>
+            <button data-act="prs"><svg class="icon"><use href="#i-pr"/></svg>Pull requests</button>
+      <button data-act="settings"><svg class="icon"><use href="#i-folder"/></svg>Project settings</button>
     </div>
   </header>
   <div class="agentbar" id="agentbar"></div>
@@ -645,11 +629,13 @@ const time = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute
 const when = (t) => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? time(t) : d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const cap = (s) => String(s ?? '').replace(/^./, (c) => c.toUpperCase());
 const who = (a) => (a === 'ceo' ? 'CEO' : cap(a));
-const shortRepo = (r) => String(r).split('/').pop().replace('collie-', '');
+const shortRepo = (r) => String(r).split('/').pop();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const sep = (bits) => bits.filter(Boolean).join('<span class="sep"></span>');
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
-const job = (n) => S?.jobs.find((j) => j.issue === n);
+const job = (n) => S?.jobs.find((j) => j.id === String(n));
+/** How an issue is named: #12, or web#12 when the project reads issues from all its repos. */
+const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(j.repo)}#${j.issue}` : `#${j.issue}`);
 const run = (id) => S?.runs.find((r) => r.id === id);
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
@@ -670,7 +656,18 @@ const inflight = new Set();
 const actKey = (el) => [el.dataset.act, el.dataset.n, el.dataset.a, el.dataset.f, el.dataset.svc, el.dataset.env].filter(Boolean).join(':');
 
 /** A POST to the factory's API (every mutation carries the x-factory header the server requires). */
-const api = (url, body = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1' }, body: JSON.stringify(body) });
+const api = (url, body = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory': '1', 'x-project': PROJECT }, body: JSON.stringify(body) });
+
+// The project this page shows: ?project=<slug>, else the one you looked at last. Every request names it.
+let PROJECT = new URLSearchParams(location.search).get('project') || store.get('factory.project') || '';
+/** A GET URL with the project in it (streams and images can't carry a header). */
+const pq = (url) => `${url}${url.includes('?') ? '&' : '?'}project=${encodeURIComponent(PROJECT)}`;
+const projectName = (slug) => S?.projects?.find((p) => p.slug === slug)?.name ?? slug;
+/** Opens another project: a fresh page, so every stream and cache starts over. */
+function switchProject(slug, hash = '') {
+  store.set('factory.project', slug);
+  location.href = `/?project=${encodeURIComponent(slug)}${hash}`;
+}
 
 async function post(url, body = {}, btn) {
   const key = btn && actKey(btn);
@@ -740,10 +737,11 @@ function parseHash() {
   let hash;
   try { hash = decodeURIComponent(location.hash.slice(1)); } catch { return { kind: 'home' }; }
   const [kind, a, b] = hash.split('/');
-  if (kind === 'issue' && Number(a)) return { kind: 'issue', n: Number(a), tab: b || null };
+  if (kind === 'issue' && a) return { kind: 'issue', n: a, tab: b || null };
   if (kind === 'run' && a) return { kind: 'run', id: a };
-  if (kind === 'releases') return { kind: 'releases' };
   if (kind === 'prs') return { kind: 'prs' };
+  if (kind === 'new') return { kind: 'new' };
+  if (kind === 'settings') return { kind: 'settings' };
   if (kind === 'pr' && a && b && Number(hash.split('/')[3])) return { kind: 'pr', repo: `${a}/${b}`, number: Number(hash.split('/')[3]) };
   return { kind: 'home' };
 }
@@ -758,7 +756,7 @@ function openIssue(n, tab = null, opts) {
 }
 function openRunView(id) {
   const r = run(id);
-  if (r?.issue && job(r.issue)) { runOpen = id; return openIssue(r.issue, 'session'); }
+  if (r?.job && r.project === S.current && job(r.job)) { runOpen = id; return openIssue(r.job, 'session'); }
   go(`#run/${encodeURIComponent(id)}`);
 }
 function onRoute() {
@@ -795,6 +793,7 @@ function renderTop() {
   const cost = `$${S.costUsd.toFixed(2)} used`;
   patch($('health'), `${status}<span class="when">${checked(h)}</span>`);
   patch($('cost'), cost);
+  renderProjectMenu();
   patch($('menuInfo'), `${cost} · ${checked(h)}`);
   const pb = $('pauseBtn');
   patch(pb, S.settings.paused ? `${icon('play', 'sm')}<span>Resume</span>` : `${icon('pause', 'sm')}<span>Pause</span>`);
@@ -802,8 +801,8 @@ function renderTop() {
 
   const w = S.settings.workers;
   const agents = S.agents.map((a) => {
-    const tip = a.ports ? `api ${a.ports.api} · storefront ${a.ports.ui} · admin ${a.ports.admin}` : 'read-only: triage and planning';
-    if (a.run) return `<button class="agent busy" data-act="run" data-id="${esc(a.run.id)}" title="${esc(runNow(a.run.id) ? `Now: ${runNow(a.run.id).text}\n` : '')}${esc(tip)} · open the session"><span class="dot live"></span><b>${esc(who(a.name))}</b>${esc(cap(a.run.kind))}${a.run.issue ? ` #${a.run.issue}` : ''} · ${ago(a.run.since)}</button>`;
+    const tip = a.name === 'ceo' ? 'read-only: triage' : a.ports && Object.keys(a.ports).length ? Object.entries(a.ports).map(([k, port]) => `${k} ${port}`).join(' · ') : 'no stack: this project has no run setup';
+    if (a.run) return `<button class="agent busy" data-act="run" data-id="${esc(a.run.id)}" title="${esc(runNow(a.run.id) ? `Now: ${runNow(a.run.id).text}\n` : '')}${esc(tip)} · open the session"><span class="dot live"></span><b>${esc(who(a.name))}</b>${esc(cap(a.run.kind))}${a.run.project && a.run.project !== S.current ? ` · ${esc(projectName(a.run.project))}` : ''}${a.run.issue ? ` #${a.run.issue}` : ''} · ${ago(a.run.since)}</button>`;
     return `<span class="agent ${a.active ? '' : 'off'}" title="${esc(tip)}"><span class="dot"></span><b>${esc(who(a.name))}</b>${a.active ? 'idle' : 'off'}</span>`;
   }).join('');
   if (S.lan && onMac) lanLink(); // ready before the click
@@ -811,11 +810,10 @@ function renderTop() {
   const flags = [
     S.e2eLock ? `<span class="badge amber" title="One E2E run at a time across the laptop">E2E: ${esc(S.e2eLock)}</span>` : '',
     S.pendingAudit ? `<span class="badge violet">${icon('shield', 'sm')}Audit queued</span>` : '',
-    p && p.status !== 'off' ? `<button class="badge ${PREVIEW_TONE(p.status)}" data-act="issue" data-n="${p.issue}" title="${esc(p.step || p.error || '')}">${icon('play', 'sm')}Preview #${p.issue} ${esc(p.status)}</button>` : '',
+    p && p.status !== 'off' ? `<button class="badge ${PREVIEW_TONE(p.status)}" ${p.project === S.current ? `data-act="issue" data-n="${esc(p.job)}"` : `data-act="project" data-slug="${esc(p.project)}"`} title="${esc(p.step || p.error || '')}">${icon('play', 'sm')}Preview${p.project !== S.current ? ` ${esc(projectName(p.project))}` : ''} #${p.issue} ${esc(p.status)}</button>` : '',
     S.lan ? (onMac && (S.lan.urls || []).length
       ? `<button class="badge" data-act="copy-lan" title="${esc(`Copy the link with the token, then paste it on your iPhone or iPad (Universal Clipboard works). The device opens it once and stays signed in.\n\n${S.lan.urls.join(' · ')}`)}">${icon('copy', 'sm')}Copy phone link</button>`
       : `<span class="badge" title="${esc((S.lan.urls || []).join(' · '))}">LAN on</span>`) : '',
-    releaseBadge(),
   ].join('');
   patch($('agentbar'), `
     <span class="stepper" title="How many agents may work at once">Agents
@@ -830,21 +828,20 @@ function actionButtons(j, { small = false, inSession = false } = {}) {
   const sz = small ? ' sm' : '';
   const idle = !j.run, prs = j.prs.length > 0;
   return [
-    j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" data-act="approve" data-n="${j.issue}">${icon('check', 'sm')}Approve and merge</button>` : '',
-    j.column === 'needs-you' && qaPassed(j) && small && prs ? `<button class="btn${sz}" data-act="tab-open" data-n="${j.issue}" data-tab="changes">${icon('diff', 'sm')}Changes</button>` : '',
+    j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button>` : '',
+    j.column === 'needs-you' && qaPassed(j) && small && prs ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="changes">${icon('diff', 'sm')}Changes</button>` : '',
     // A plan is approved where it can be read: the queue opens it, the detail pane approves it.
-    j.column === 'plan-review' && small ? `<button class="btn${sz}" data-act="tab-open" data-n="${j.issue}" data-tab="plan">${icon('plan', 'sm')}Read plan</button>` : '',
-    j.column === 'plan-review' && idle && !small ? `<button class="btn primary${sz}" data-act="approve-plan" data-n="${j.issue}">${icon('check', 'sm')}Approve plan</button>
-      <button class="btn${sz}" data-act="revise-open" data-n="${j.issue}" aria-expanded="${reviseOpen === j.issue}">${icon('undo', 'sm')}Revise</button>
-      <button class="btn${sz}" data-act="discuss-plan" data-n="${j.issue}">${icon('chat', 'sm')}Discuss</button>` : '',
-    idle && prs ? `<button class="btn${sz}" data-act="send-back-open" data-n="${j.issue}" aria-expanded="${sendBackOpen === j.issue}">${icon('undo', 'sm')}Send back</button>` : '',
-    idle && prs && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${j.issue}">Retry QA</button>` : '',
-    idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" data-act="revise-open" data-n="${j.issue}" aria-expanded="${reviseOpen === j.issue}">${icon('undo', 'sm')}Revise plan</button>` : '',
-    idle && j.column === 'needs-you' && !qaPassed(j) ? `<button class="btn${sz}" data-act="retry" data-n="${j.issue}">Try again</button>` : '',
-    j.run && !inSession ? `<button class="btn${sz}" data-act="watch" data-n="${j.issue}">${icon('terminal', 'sm')}Watch</button>` : '',
-    j.run && !small ? `<button class="btn danger${sz}" data-act="stop" data-n="${j.issue}">${icon('stop', 'sm')}Stop</button>` : '',
+    j.column === 'plan-review' && small ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="plan">${icon('plan', 'sm')}Read plan</button>` : '',
+    j.column === 'plan-review' && idle && !small ? `<button class="btn primary${sz}" data-act="approve-plan" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve plan</button>
+      <button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise</button>
+      <button class="btn${sz}" data-act="discuss-plan" data-n="${esc(j.id)}">${icon('chat', 'sm')}Discuss</button>` : '',
+    idle && prs ? `<button class="btn${sz}" data-act="send-back-open" data-n="${esc(j.id)}" aria-expanded="${sendBackOpen === j.id}">${icon('undo', 'sm')}Send back</button>` : '',
+    idle && prs && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${esc(j.id)}">Retry QA</button>` : '',
+    idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise plan</button>` : '',
+    idle && j.column === 'needs-you' && !qaPassed(j) ? `<button class="btn${sz}" data-act="retry" data-n="${esc(j.id)}">Try again</button>` : '',
+    j.run && !inSession ? `<button class="btn${sz}" data-act="watch" data-n="${esc(j.id)}">${icon('terminal', 'sm')}Watch</button>` : '',
+    j.run && !small ? `<button class="btn danger${sz}" data-act="stop" data-n="${esc(j.id)}">${icon('stop', 'sm')}Stop</button>` : '',
     j.column === 'needs-info' ? `<a class="btn${sz}" href="${esc(j.url)}" target="_blank" rel="noopener">Reply on GitHub${icon('external', 'sm')}</a>` : '',
-    j.column === 'merged' && !small && servicesOf(j).length ? `<button class="btn${sz}" data-act="rel-deploy" data-svc="${servicesOf(j).join(',')}">${icon('ship', 'sm')}Deploy ${esc(servicesOf(j).map((k) => SERVICE_NAMES[k]).join(', '))} to staging</button>` : '',
   ].join('');
 }
 
@@ -855,32 +852,28 @@ function attention() {
 
 function renderQueue() {
   const items = attention();
-  const problems = releaseProblems();
   const q = $('queue');
-  q.classList.toggle('calm', !items.length && !problems.length);
-  if (!items.length && !problems.length) {
+  q.classList.toggle('calm', !items.length);
+  if (!items.length) {
     const busy = S.jobs.filter((j) => IN_PROGRESS.includes(j.column)).length;
     return patch(q, `<div class="queue-head">${icon('check-circle')}Nothing needs you${busy ? `<span class="sep"></span><span class="muted">${busy} in progress</span>` : ''}</div>`);
   }
-  patch(q, `<div class="queue-head"><span>Needs you</span><span class="count">${items.length + problems.length}</span></div>
-    <ul class="queue-list">${problems.map((p) => `<li class="qrow" ${route.kind === 'releases' ? 'aria-current="true"' : ''}>
-        <button class="qmain" data-act="releases"><span class="ico badge ${p.tone}">${icon(p.icon, 'sm')}</span>
-        <span class="grow"><span class="title">${esc(p.title)}</span><span class="meta">${esc(p.meta)}</span></span></button>
-        <span class="acts">${p.act}</span></li>`).join('')}${items.map((j) => {
+  patch(q, `<div class="queue-head"><span>Needs you</span><span class="count">${items.length}</span></div>
+    <ul class="queue-list">${items.map((j) => {
       const tone = j.column === 'needs-info' ? ['amber', 'help'] : j.column === 'plan-review' ? ['amber', 'plan'] : qaPassed(j) ? ['green', 'check'] : ['red', 'alert'];
       const meta = j.column === 'plan-review'
         ? sep([`Plan v${j.plan?.version ?? '?'} to approve`, questionsText(j.plan), j.plan?.agent && `by ${esc(who(j.plan.agent))}`])
         : sep([esc(cap(j.why || (j.column === 'needs-info' ? 'needs more information on the issue' : 'waiting for you'))), j.qa && `QA round ${j.qa.round}`, j.prs.length && plural(j.prs.length, 'PR')]);
-      return `<li class="qrow" ${route.n === j.issue ? 'aria-current="true"' : ''}>
-        <button class="qmain" data-act="issue" data-n="${j.issue}"><span class="ico badge ${tone[0]}">${icon(tone[1], 'sm')}</span>
-        <span class="grow"><span class="title"><span class="muted">#${j.issue}</span> ${esc(j.title)}</span><span class="meta">${meta}</span></span></button>
+      return `<li class="qrow" ${route.n === j.id ? 'aria-current="true"' : ''}>
+        <button class="qmain" data-act="issue" data-n="${esc(j.id)}"><span class="ico badge ${tone[0]}">${icon(tone[1], 'sm')}</span>
+        <span class="grow"><span class="title"><span class="muted">${esc(ref(j))}</span> ${esc(j.title)}</span><span class="meta">${meta}</span></span></button>
         <span class="acts">${actionButtons(j, { small: true })}</span></li>`;
     }).join('')}</ul>`);
 }
 
 function row(j) {
   const [label, tone] = STATES[j.column] || [j.column, ''];
-  const preview = S.preview.issue === j.issue && S.preview.status !== 'off';
+  const preview = S.preview.project === S.current && S.preview.job === j.id && S.preview.status !== 'off';
   const meta = sep([
     j.run ? `<span class="working"><span class="dot live"></span>${esc(who(j.agent))} working</span>` : j.agent && esc(who(j.agent)),
     j.repos?.length && j.repos.map(shortRepo).map(esc).join(', '),
@@ -888,8 +881,8 @@ function row(j) {
     j.qa && `<span class="${qaPassed(j) ? 'ok' : 'bad'}">QA ${qaPassed(j) ? 'passed' : esc(j.qa.verdict)}</span>`,
     preview && `<span class="working">preview ${esc(S.preview.status)}</span>`,
   ]);
-  return `<button class="row" data-act="issue" data-n="${j.issue}" ${route.n === j.issue ? 'aria-current="true"' : ''}>
-    <div class="l1"><span class="num">#${j.issue}</span><span class="t">${esc(j.title)}</span><span class="badge ${tone}">${esc(label)}</span></div>
+  return `<button class="row" data-act="issue" data-n="${esc(j.id)}" ${route.n === j.id ? 'aria-current="true"' : ''}>
+    <div class="l1"><span class="num">${esc(ref(j))}</span><span class="t">${esc(j.title)}</span><span class="badge ${tone}">${esc(label)}</span></div>
     ${j.why && !DONE.includes(j.column) ? `<div class="why">${esc(j.why)}</div>` : ''}
     ${meta ? `<div class="l2">${meta}</div>` : ''}${j.run ? nowHtml(runNow(j.run)) : ''}</button>`;
 }
@@ -906,283 +899,6 @@ function renderList() {
   }).join(''));
 }
 
-// ---------- releases: what staging, production and the demo run, what hasn't shipped, deploying it ----------
-
-const SERVICE_NAMES = { api: 'collie-api', ui: 'collie-ui', admin: 'collie-admin' };
-const SERVICE_ORDER = ['api', 'ui', 'admin'];
-const REL_ENVS = ['staging', 'production', 'demo'];
-const ENV_LABEL = { staging: 'Staging', production: 'Production', demo: 'Demo' };
-/** Environments promoted from staging (never built), as prose. The word that confirms a deploy comes from the server. */
-const PROMOTE_WHERE = { production: 'production', demo: 'the demo' };
-const confirmWord = (env) => S.releases?.confirm?.[env] ?? (env === 'production' ? 'promote' : env);
-const gapOf = (env) => `notOn${cap(env)}`; // notOnStaging, notOnProduction, notOnDemo
-const REL_STEPS = [['queued', 'Queued'], ['building', 'Building'], ['image-verified', 'Image verified'], ['deploying', 'Deploying'], ['serving', 'Serving'], ['healthy', 'Healthy'], ['recorded', 'Recorded']];
-const SIGNED_OUT = ['reauth', 'signed-out'];
-let loginUrl = null; // the Google sign-in link for this device's code flow; never in the shared state
-/** The collie services an issue changed, from its repos (the workspace repo deploys nothing). */
-const servicesOf = (j) => SERVICE_ORDER.filter((k) => (j.repos || []).some((r) => shortRepo(r) === k));
-const relJobs = () => S.releases?.jobs || [];
-const runningJob = (svc, env) => relJobs().find((x) => x.service === svc && x.env === env && x.state === 'running');
-const latestJob = (svc, env) => relJobs().find((x) => x.service === svc && x.env === env);
-const shortSha = (v) => String(v || '').split('-')[0].slice(0, 7);
-/** Who deployed, short: the factory (from the Mac or a phone) or whatever the pipeline recorded. */
-const byText = (by) => { const m = /^factory(-lan)?[:+]/.exec(by || ''); return m ? (m[1] ? 'factory, from a phone' : 'factory') : String(by || ''); };
-const changes = (g) => (g && !g.error && g.status !== 'behind' ? g.ahead || 0 : 0);
-const signedOut = () => SIGNED_OUT.includes(S.releases?.gcloud?.state);
-
-/** Changes waiting per environment: on main but not on staging, and on staging but not on production or the demo. */
-function toShip() {
-  const d = S.releases?.view?.data;
-  const sum = (gap) => (d ? SERVICE_ORDER.reduce((n, k) => n + changes(d[k]?.gaps?.[gap]), 0) : 0);
-  return Object.fromEntries(REL_ENVS.map((env) => [env, sum(gapOf(env))]));
-}
-/** The API's schema files that a demo deploy would change: [] none, null unknown (no comparison, or one that can't tell). */
-const demoSchema = (row) => { const g = row?.gaps?.notOnDemo; return g && !g.error ? g.watched : null; };
-/** Liquibase runs at boot, and a new changelog fingerprint ends every live demo sandbox (ADR-0023). '' when it doesn't. */
-function schemaWarning(schema) {
-  if (schema === null) return 'Can’t tell whether collie-api’s schema changes (no comparison with the demo, or too many changed files). If it does, every live demo sandbox ends and its link must be issued again.';
-  if (!schema?.length) return '';
-  return `collie-api changes the schema (${schema.map((f) => `<span class="mono">${esc(f.split('/').pop())}</span>`).join(', ')}): <b>every live demo sandbox ends</b> when it starts, and its link must be issued again.`;
-}
-
-/** What needs the owner here: a sign-in that ran out, a deploy that failed or never confirmed, drift. */
-function releaseProblems() {
-  const R = S.releases;
-  if (!R) return [];
-  const out = [];
-  if (signedOut()) out.push({ tone: 'amber', icon: 'cloud', title: R.gcloud.state === 'reauth' ? 'Google Cloud sign-in expired' : 'Google Cloud is not signed in', meta: 'Releases can’t read or deploy until you sign in again', act: `<button class="btn sm" data-act="gcloud-login">Sign in</button>` });
-  for (const k of SERVICE_ORDER) {
-    for (const env of REL_ENVS) {
-      const j = latestJob(k, env);
-      if (j && ['failed', 'unknown'].includes(j.state)) out.push({ tone: j.state === 'failed' ? 'red' : 'amber', icon: 'alert', title: `${SERVICE_NAMES[k]} to ${env}: ${j.state === 'failed' ? 'deploy failed' : 'outcome unknown'}`, meta: j.error || '', act: `<button class="btn sm" data-act="releases">Open releases</button>` });
-      const cell = R.view?.data?.[k]?.[env];
-      if (cell?.drift && !runningJob(k, env)) out.push({ tone: 'amber', icon: 'alert', title: `${SERVICE_NAMES[k]} ${env}: Cloud Run and the deploy record disagree`, meta: cell.drift, act: `<button class="btn sm" data-act="releases">Open releases</button>` });
-    }
-  }
-  return out.slice(0, 4);
-}
-
-function releaseBadge() {
-  const R = S.releases;
-  if (!R) return '';
-  const running = R.jobs.filter((x) => x.state === 'running');
-  let tone = '', lead = icon('ship', 'sm'), text = 'Releases';
-  if (running.length) { tone = 'accent'; lead = '<span class="dot live"></span>'; text = `Deploying ${[...new Set(running.map((x) => SERVICE_NAMES[x.service]))].join(', ')}`; }
-  else if (signedOut()) { tone = 'amber'; lead = icon('cloud', 'sm'); text = 'Releases: sign in'; }
-  else { const n = toShip(); if (REL_ENVS.some((env) => n[env])) text = `Releases · ${REL_ENVS.map((env) => `${env} ${n[env]}`).join(' · ')}`; }
-  return `<button class="badge ${tone}" data-act="releases" title="Changes waiting to ship: on main but not on staging, and on staging but not on production or the demo">${lead}${esc(text)}</button>`;
-}
-
-function commitList(svc, g) {
-  return `<ul class="commits">${g.commits.map((c) => { // the server sends at most 40, newest first
-    const href = c.pr ? `https://github.com/${svc.github}/pull/${c.pr}` : `https://github.com/${svc.github}/commit/${c.sha}`;
-    return `<li><span class="mono">${esc(c.sha)}</span><a href="${esc(href)}" target="_blank" rel="noopener" title="${esc(c.title)}">${esc(c.title)}</a></li>`;
-  }).join('')}</ul>`;
-}
-
-/** The gap between this cell and what feeds it, as a disclosure with its commits. */
-function gapHtml(key, svc, g, verb) {
-  if (!g) return '';
-  if (g.error) return `<div class="muted-line">Couldn’t compare on GitHub: ${esc(g.error)}</div>`;
-  if (g.status === 'identical' || (!g.ahead && !g.behind)) return `<div class="muted-line">${icon('check', 'sm')} Up to date</div>`;
-  if (g.status === 'behind' || (!g.ahead && g.behind)) return `<div class="muted-line">Runs ${plural(g.behind, 'commit')} newer than its source (a rollback?)</div>`;
-  return `<details class="gap-list" id="gap-${key}"><summary>${icon('chev', 'sm')}${plural(g.ahead, 'change')} ${verb}</summary>${commitList(svc, g)}</details>`;
-}
-
-/** The job's steps: done, the one in progress (or where it failed), and those still to come. */
-function jobSteps(j) {
-  const steps = REL_STEPS.slice(j.kind === 'deploy' ? 0 : 2);
-  const at = Math.max(0, steps.findIndex(([k]) => k === j.step));
-  const inProgress = ['queued', 'building', 'deploying'].includes(j.step); // the others are reached, not underway
-  // Done without "recorded": live and healthy, but the pipeline wrote no deploy record (the job's last line says so).
-  const finished = j.state === 'done' && j.step === 'recorded';
-  const cur = finished ? steps.length : inProgress ? at : at + 1;
-  return `<ol class="steps">${steps.map(([, label], i) => {
-    if (i < cur) return `<li class="done">${icon('check', 'sm')}${label}</li>`;
-    if (i > cur) return `<li>${label}</li>`;
-    if (j.state === 'running' && j.waitingFor) return `<li class="wait">${icon('pause', 'sm')}Waiting for ${esc(j.waitingFor)}</li>`;
-    if (j.state === 'running') return `<li class="now"><span class="dot live accent"></span>${label}</li>`;
-    if (j.state === 'done') return `<li class="warn">${icon('help', 'sm')}${label}</li>`;
-    return `<li class="fail">${icon(j.state === 'failed' ? 'x' : 'help', 'sm')}${label}</li>`;
-  }).join('')}</ol>`;
-}
-
-function cellHtml(key, row, env) {
-  const c = row[env];
-  const live = runningJob(key, env);
-  const head = `<div class="rel-env">${ENV_LABEL[env]}</div>`;
-  if (!c) return `<div class="rel-cell">${head}<div class="rel-meta">Not read yet</div></div>`;
-  if (c.error) return `<div class="rel-cell">${head}<div class="rel-note bad">${icon('alert', 'sm')} Couldn’t read it: ${esc(c.error)}</div></div>`;
-  const sha = c.sha || shortSha(c.version);
-  const ver = c.version
-    ? `<a class="mono" href="https://github.com/${esc(row.github)}/commit/${esc(sha)}" target="_blank" rel="noopener" title="${esc(c.version)}">${esc(sha.slice(0, 7))}</a>${c.deployedAt ? `<span class="muted">${ago(Date.parse(c.deployedAt))} ago</span>` : ''}`
-    : '<span class="muted">Nothing deployed</span>';
-  const drift = c.drift ? `<span class="badge amber" title="${esc(c.drift)}">${icon('alert', 'sm')}Drift</span>` : '';
-  const meta = sep([c.by && `<span title="${esc(c.by)}">by ${esc(byText(c.by))}</span>`, c.revision && `<span title="Cloud Run revision serving all traffic: ${esc(c.revision)}">revision ${esc(c.revision.split('-').slice(-2, -1)[0] || c.revision)}</span>`]);
-  const gaps = row.gaps || {};
-  const g = gaps[gapOf(env)];
-  const gap = gapHtml(`${key}-${env}`, row, g, env === 'staging' ? 'on main, not deployed' : 'on staging, not promoted');
-  const warn = env === 'demo' && changes(g) ? schemaWarning(demoSchema(row)) : '';
-  const schemaNote = warn ? `<div class="rel-note">${icon('alert', 'sm')} ${warn}</div>` : '';
-  let acts;
-  if (live) {
-    const [cls, lead, text] = live.waitingFor ? ['', icon('pause', 'sm'), `Waiting for ${live.waitingFor}`]
-      : ['accent', '<span class="dot live"></span>', REL_STEPS.find(([k]) => k === live.step)?.[1] || cap(live.step)];
-    acts = `<div class="rel-acts"><span class="badge ${cls}">${lead}${esc(text)}${live.version ? ` · ${esc(shortSha(live.version))}` : ''}</span></div>`;
-  }
-  else if (env === 'staging') acts = `<div class="rel-acts"><button class="btn sm" data-act="rel-deploy" data-svc="${key}">${icon('ship', 'sm')}Deploy main</button><button class="btn ghost sm" data-act="rel-rollback" data-svc="${key}" data-env="staging">${icon('undo', 'sm')}Roll back…</button></div>`;
-  else {
-    const cand = row.staging?.version;
-    const same = cand && cand === c.version;
-    const where = PROMOTE_WHERE[env];
-    acts = `<div class="rel-acts"><button class="btn sm" data-act="rel-promote" data-svc="${key}" data-env="${env}" ${!cand || same ? 'disabled' : ''} title="${same ? `${cap(where)} already runs what staging runs` : cand ? `Deploy staging’s ${esc(shortSha(cand))} to ${where}` : 'Staging has no version to promote'}">${icon('ship', 'sm')}Promote staging</button><button class="btn ghost sm" data-act="rel-rollback" data-svc="${key}" data-env="${env}">${icon('undo', 'sm')}Roll back…</button></div>`;
-  }
-  return `<div class="rel-cell">${head}<div class="rel-ver">${ver}${drift}</div>${meta ? `<div class="rel-meta">${meta}</div>` : ''}${c.drift ? `<div class="rel-note">${esc(c.drift)}</div>` : ''}${c.recordPending ? `<div class="muted-line">Deploy record pending: the pipeline writes it about a minute after going live</div>` : ''}${gap}${schemaNote}${acts}</div>`;
-}
-
-function signInHtml(R) {
-  const g = R.gcloud;
-  const login = g.login;
-  if (login?.waiting && login.mode === 'browser') return `<div class="box signin"><span class="strong">Finish signing in to Google in the browser on this Mac.</span><p class="hint">The factory notices on its own when you’re done.</p><div class="actions" style="margin-top:0"><button class="btn" data-act="gcloud-cancel">Cancel</button></div></div>`;
-  if (login?.waiting && login.mode === 'code') return `<div class="box signin"><span class="strong">Sign in to Google Cloud from this device</span>
-    <ol><li>${loginUrl ? `<a class="btn" href="${esc(loginUrl)}" target="_blank" rel="noopener">Open Google sign-in${icon('external', 'sm')}</a>` : '<span class="muted">This sign-in was started on another device. Cancel it to start one here.</span>'}</li>
-    <li><label for="gcode">Paste the code Google shows when you’re done</label><div class="code-row gap"><input class="text mono" id="gcode" data-draft="gcode" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(drafts.gcode || '')}" placeholder="4/0A…"><button class="btn primary" data-act="gcloud-code">Sign in</button></div></li></ol>
-    <div><button class="btn ghost sm" data-act="gcloud-cancel">Cancel</button></div></div>`;
-  const err = login?.error ? `<p class="hint" style="color:var(--red)">${esc(login.error)}</p>` : '';
-  return `<div class="box signin"><span class="strong">${g.state === 'reauth' ? 'Your Google Cloud sign-in expired' : 'gcloud isn’t signed in'}</span>
-    <p class="hint">Releases reads Cloud Run and deploys through gcloud. ${onMac ? 'A browser window opens for Google sign-in.' : 'You’ll get a Google link to open here and a code to paste back.'}</p>${err}
-    <div><button class="btn primary" data-act="gcloud-login">${icon('cloud', 'sm')}Sign in to Google Cloud</button></div></div>`;
-}
-
-function renderReleases(back) {
-  setDetailMode(false);
-  const R = S.releases;
-  const head = $('detailHead'), body = $('detailBody');
-  if (!R) return patch(head, back), patch(body, placeholder('ship', 'Releases aren’t available', 'This factory server predates Releases. Restart it.'));
-  const v = R.view || {};
-  const g = R.gcloud;
-  const authBadge = g.state === 'ok' ? `<span class="badge green">${icon('cloud', 'sm')}Signed in</span>` : signedOut() ? `<span class="badge amber">${icon('cloud', 'sm')}${g.state === 'reauth' ? 'Sign-in expired' : 'Not signed in'}</span>` : g.state === 'error' ? `<span class="badge red">${icon('alert', 'sm')}gcloud failed</span>` : '<span class="badge">Checking gcloud…</span>';
-  const data = v.data;
-  const busyAny = relJobs().some((x) => x.state === 'running');
-  const ok = g.state === 'ok';
-  const candidatesFor = (env) => (data ? SERVICE_ORDER.filter((k) => data[k]?.staging?.version && data[k].staging.version !== data[k][env]?.version) : []);
-  const promoteAll = Object.keys(PROMOTE_WHERE).map((env) => {
-    const c = candidatesFor(env), where = PROMOTE_WHERE[env];
-    return `<button class="btn" data-act="rel-promote" data-env="${env}" data-svc="${c.join(',')}" ${ok && c.length ? '' : 'disabled'} title="${c.length ? `Promote ${c.map((k) => SERVICE_NAMES[k]).join(', ')} to ${where}` : `${cap(where)} runs what staging runs`}">Promote all to ${env}…</button>`;
-  }).join('');
-  patch(head, `${back}
-    <div class="detail-title"><h2>Releases</h2></div>
-    <div class="detail-meta">${authBadge}${sep([g.account && esc(g.account), v.at ? `read ${ago(v.at)} ago` : 'not read yet', v.loading && '<span class="working">reading…</span>'])}</div>
-    <div class="actions">
-      <button class="btn primary" data-act="rel-deploy" data-svc="${SERVICE_ORDER.join(',')}" ${ok ? '' : 'disabled'}>${icon('ship', 'sm')}Deploy all to staging</button>
-      ${promoteAll}
-      <button class="btn ghost" data-act="rel-refresh" ${v.loading ? 'disabled aria-busy="true"' : ''}>${icon('refresh', 'sm')}Refresh</button>
-    </div>`);
-
-  const signIn = ok || g.state === 'unknown' || g.state === 'error' ? '' : `<section class="block">${signInHtml(R)}</section>`;
-  const gerr = g.state === 'error' ? `<section class="block"><div class="box"><span class="strong">gcloud failed</span><p class="hint gap">${esc(g.detail || 'Run gcloud auth list in a terminal to see why.')}</p></div></section>` : '';
-  const verr = v.error ? `<p class="rel-note bad">${icon('alert', 'sm')} ${esc(v.error)}</p>` : '';
-  const table = data ? `<div class="rel" role="table" aria-label="What each environment runs">
-      <div class="rel-row head" role="row"><span role="columnheader">Service</span>${REL_ENVS.map((env) => `<span role="columnheader">${ENV_LABEL[env]}</span>`).join('')}</div>
-      ${SERVICE_ORDER.map((k) => {
-        const row = data[k];
-        if (!row) return '';
-        return `<div class="rel-row" role="row"><div class="rel-svc"><b>${esc(row.name)}</b><a href="https://github.com/${esc(row.github)}" target="_blank" rel="noopener">${esc(row.github)}</a></div>${REL_ENVS.map((env) => cellHtml(k, row, env)).join('')}</div>`;
-      }).join('')}</div>`
-    : v.loading ? '<p class="hint">Reading Cloud Run and the deploy records…</p>' : `<p class="hint">${ok ? 'Not read yet.' : 'Sign in to see what staging, production and the demo run.'}</p>`;
-  const jobs = relJobs().slice(0, 8);
-  const jobsHtml = jobs.length ? `<section class="block"><h3>Deploys <span class="muted">${busyAny ? 'running' : 'recent'}</span></h3><ul class="jobs">${jobs.map((j) => {
-    const tone = { running: 'accent', done: 'green', failed: 'red', unknown: 'amber' }[j.state];
-    const label = { running: 'Running', done: 'Live', failed: 'Failed', unknown: 'Unknown' }[j.state];
-    const verb = { deploy: 'Deploy', promote: 'Promote', rollback: 'Roll back' }[j.kind] || cap(j.kind);
-    const last = j.events.findLast((e) => e.text !== 'Done')?.text; // a finished job shows its last real event
-    return `<li><div class="l1"><b>${esc(verb)} ${esc(SERVICE_NAMES[j.service])}</b><span class="muted">to ${esc(j.env)}</span>${j.version ? `<span class="mono">${esc(shortSha(j.version))}</span>` : ''}<span class="badge ${tone}">${j.state === 'running' ? '<span class="dot live"></span>' : ''}${label}</span><span class="muted">${j.endedAt ? `${ago(j.endedAt)} ago` : `${ago(j.startedAt)}`}</span>${j.logUrl ? `<a class="btn ghost sm" href="${esc(j.logUrl)}" target="_blank" rel="noopener">Cloud Build${icon('external', 'sm')}</a>` : ''}</div>
-      ${jobSteps(j)}${last ? `<div class="last${j.state === 'failed' ? ' bad' : ''}">${esc(last)}</div>` : ''}</li>`;
-  }).join('')}</ul></section>` : '';
-  patch(body, `${signIn}${gerr}<section class="block">${verr}${table}<p class="hint gap-lg">Staging builds main. Production and the demo only ever run an image staging built: promote, or roll back to an earlier one. collie-api deploys first, and if it fails the others stop.</p></section>${jobsHtml}`);
-}
-
-/** Confirm with a typed word: production and demo deploys. Resolves true only when the word was typed and confirmed. */
-async function askTyped(title, bodyHtml, okLabel, word) {
-  const p = ask(title, `${bodyHtml}<label class="strong" for="typed" style="display:block;margin-top:12px">Type <span class="mono">${word}</span> to confirm</label><input class="text gap" id="typed" autocomplete="off" autocapitalize="off" spellcheck="false">`, okLabel);
-  const ok = $('confirmOk'), input = $('typed');
-  ok.disabled = true;
-  input.focus();
-  input.addEventListener('input', () => { ok.disabled = input.value.trim().toLowerCase() !== word; });
-  const yes = await p;
-  const typed = input.value.trim().toLowerCase() === word;
-  ok.disabled = false;
-  return yes && typed;
-}
-
-const relActions = {
-  releases: () => { if ($('menu').matches(':popover-open')) $('menu').hidePopover(); if (route.kind !== 'releases') go('#releases'); },
-  'rel-refresh': (el, btn) => post('/api/releases/refresh', {}, btn),
-  'rel-deploy': async (el, btn) => {
-    const svcs = el.dataset.svc.split(',').filter(Boolean);
-    const names = svcs.map((k) => SERVICE_NAMES[k]).join(', ');
-    const order = svcs.length > 1 ? `<p>They build in parallel, then deploy in order: ${esc(SERVICE_ORDER.filter((k) => svcs.includes(k)).map((k) => SERVICE_NAMES[k]).join(' → '))}. If collie-api fails, the rest stop.</p>` : '';
-    if (!(await ask(`Deploy ${names} to staging?`, `<p>Cloud Build builds GitHub’s <span class="mono">main</span> and deploys it to staging. Takes about 5–10 minutes.</p>${order}`, 'Deploy to staging'))) return;
-    if (await post('/api/releases/deploy', { services: svcs }, btn)) { toast(`Deploying ${names} to staging`); if (route.kind !== 'releases') go('#releases'); }
-  },
-  'rel-promote': async (el, btn) => {
-    const d = S.releases?.view?.data;
-    const env = el.dataset.env || 'production';
-    const word = confirmWord(env), where = PROMOTE_WHERE[env];
-    const svcs = el.dataset.svc.split(',').filter(Boolean).filter((k) => d?.[k]?.staging?.version);
-    if (!svcs.length) return toast(`Nothing to promote: ${where} runs what staging runs`, 'error');
-    const versions = Object.fromEntries(svcs.map((k) => [k, d[k].staging.version]));
-    const list = svcs.map((k) => {
-      const g = d[k].gaps?.[gapOf(env)];
-      return `<li><b>${esc(SERVICE_NAMES[k])}</b> <span class="mono">${esc(shortSha(d[k][env]?.version) || 'none')}</span> → <span class="mono">${esc(shortSha(versions[k]))}</span>
-        ${g?.commits?.length ? commitList(d[k], g) : ''}</li>`;
-    }).join('');
-    let warn = '';
-    if (env === 'demo') {
-      const schema = svcs.includes('api') ? schemaWarning(demoSchema(d.api)) : '';
-      warn = `${schema ? `<p class="rel-note">${schema} Check who is using the demo first.</p>` : ''}<p class="hint">The demo is public: demo.collie.hr and its admin console.</p>`;
-    }
-    const body = `<ul class="promote-list">${list}</ul>${warn}<p class="hint">Deploys the images staging already runs; nothing is rebuilt. ${svcs.length > 1 ? 'collie-api goes first; if it fails, the rest stop.' : ''}</p>`;
-    if (!(await askTyped(`Promote ${svcs.map((k) => SERVICE_NAMES[k]).join(', ')} to ${where}?`, body, `Deploy to ${where}`, word))) return;
-    if (await post('/api/releases/promote', { versions, confirm: word, env }, btn)) toast(`Deploying to ${where}`);
-  },
-  'rel-rollback': async (el, btn) => {
-    const svc = el.dataset.svc, env = el.dataset.env;
-    const out = await post('/api/releases/history', { service: svc, env }, btn);
-    if (!out) return;
-    const current = S.releases?.view?.data?.[svc]?.[env]?.version;
-    const older = out.versions.filter((x) => x.version !== current);
-    if (!older.length) return toast(`${SERVICE_NAMES[svc]} has no earlier ${env} version to roll back to`, 'error');
-    const picker = `<p>${esc(ENV_LABEL[env])} runs <span class="mono">${esc(shortSha(current) || 'nothing')}</span>. Pick the version to go back to:</p>
-      <ul class="picker">${older.map((x, i) => `<li><label><input type="radio" name="rb" value="${esc(x.version)}" ${i === 0 ? 'checked' : ''}><span class="mono">${esc(x.sha.slice(0, 7))}</span><span class="muted">built ${esc(when(x.builtAt))}</span></label></li>`).join('')}</ul>`;
-    if (!(await ask(`Roll back ${SERVICE_NAMES[svc]} on ${env}`, picker, 'Next'))) return;
-    const version = document.querySelector('#confirmBody input[name="rb"]:checked')?.value;
-    if (!version) return;
-    if (PROMOTE_WHERE[env]) {
-      const sandboxes = env === 'demo' && svc === 'api' ? '<p class="rel-note">If the older image has another schema, every live demo sandbox ends, and an image older than the last contracting changeset can’t boot.</p>' : '';
-      const word = confirmWord(env);
-      if (!(await askTyped(`Roll back ${SERVICE_NAMES[svc]} ${env} to ${shortSha(version)}?`, `<p>${esc(ENV_LABEL[env])} goes back to <span class="mono">${esc(version)}</span>, an image staging built earlier.</p>${sandboxes}`, `Roll back ${env}`, word))) return;
-      if (await post('/api/releases/promote', { versions: { [svc]: version }, confirm: word, env, rollback: true }, btn)) toast(`Rolling ${SERVICE_NAMES[svc]} ${env} back`);
-    } else if (await ask(`Roll back ${SERVICE_NAMES[svc]} staging to ${shortSha(version)}?`, '<p>Nothing is rebuilt: staging redeploys that image.</p>', 'Roll back staging')) {
-      if (await post('/api/releases/rollback-staging', { service: svc, version }, btn)) toast(`Rolling ${SERVICE_NAMES[svc]} staging back`);
-    }
-  },
-  'gcloud-login': async (el, btn) => {
-    const out = await post('/api/gcloud/login', {}, btn);
-    if (!out) return;
-    if (out.mode === 'code') { loginUrl = out.url; drafts.gcode = ''; }
-    else toast('A browser window opens for Google sign-in');
-    if (route.kind !== 'releases') go('#releases');
-    render();
-  },
-  'gcloud-code': async (el, btn) => {
-    const code = (drafts.gcode || '').trim();
-    if (!code) return toast('Paste the code Google showed you', 'error');
-    if (await post('/api/gcloud/code', { code }, btn)) { drafts.gcode = ''; toast('Code sent: checking the sign-in'); }
-  },
-  'gcloud-cancel': async (el, btn) => { if (await post('/api/gcloud/cancel', {}, btn)) { loginUrl = null; render(); } },
-};
-
 // ---------- the detail pane: a document (overview, QA, issue) or a terminal ----------
 
 function setDetailMode(term) {
@@ -1194,8 +910,9 @@ function renderDetail() {
   const head = $('detailHead'), body = $('detailBody');
   const back = `<div class="crumb"><button class="btn ghost sm" data-act="back">${icon('back', 'sm')}All issues</button><span class="grow"></span><button class="btn ghost icon-only" data-act="panel" aria-label="CEO, activity, sessions and security">${icon('chat')}</button></div>`;
   if (route.kind === 'run') return renderRunDetail(back);
-  if (route.kind === 'releases') return renderReleases(back);
   if (route.kind === 'prs') return renderPrList(back);
+  if (route.kind === 'new') return renderNewProject(back);
+  if (route.kind === 'settings') return renderSettings(back);
   if (route.kind === 'pr') return renderPrChanges(back);
   const j = route.kind === 'issue' ? job(route.n) : null;
   if (!j) {
@@ -1207,19 +924,19 @@ function renderDetail() {
   }
   const [label, tone] = STATES[j.column] || [j.column, ''];
   const acts = actionButtons(j, { inSession: issueTab === 'session' });
-  const sendBack = sendBackOpen === j.issue && !j.run && j.prs.length ? noteForm(j.issue, {
-    id: `note-${j.issue}`, draft: j.issue, open: 'send-back-open', submit: 'send-back', submitLabel: 'Send back',
+  const sendBack = sendBackOpen === j.id && !j.run && j.prs.length ? noteForm(j.id, {
+    id: `note-${j.id}`, draft: j.id, open: 'send-back-open', submit: 'send-back', submitLabel: 'Send back',
     label: 'What should the developer change?', hint: `Goes to ${esc(j.agent || 'the developer')} with QA's last problems.`,
     placeholder: 'e.g. Keep the old wording on the admin page',
   }) : '';
-  const revise = reviseOpen === j.issue && !j.run && j.plan?.text ? noteForm(j.issue, {
-    id: `plan-note-${j.issue}`, draft: `p${j.issue}`, open: 'revise-open', submit: 'revise-plan', submitLabel: 'Revise the plan',
+  const revise = reviseOpen === j.id && !j.run && j.plan?.text ? noteForm(j.id, {
+    id: `plan-note-${j.id}`, draft: `p${j.id}`, open: 'revise-open', submit: 'revise-plan', submitLabel: 'Revise the plan',
     label: 'What should the plan change?', hint: `Goes to ${esc(who(j.plan.agent) || 'the planner')}, who posts plan v${j.plan.version + 1} on the issue. A reply on GitHub does the same.`,
     placeholder: 'e.g. 1: option B. Keep the filter out of the admin for now.',
   }) : '';
   const tabs = [['overview', 'Overview', ''], ...(j.plan?.text ? [['plan', 'Plan', planBadge(j.plan)]] : []), ...(j.prs.length ? [['changes', 'Changes', changesBadge(j)]] : []), ['qa', 'QA', j.qa ? qaBadge(j.qa) : ''], ['session', 'Session', j.run ? '<span class="dot live accent"></span>' : ''], ['issue', 'Issue', '']];
   patch(head, `${back}
-    <div class="detail-title"><h2><a href="${esc(j.url)}" target="_blank" rel="noopener" title="Open on GitHub">#${j.issue}</a> ${esc(j.title)}</h2></div>
+    <div class="detail-title"><h2><a href="${esc(j.url)}" target="_blank" rel="noopener" title="Open on GitHub">${esc(ref(j))}</a> ${esc(j.title)}</h2></div>
     <div class="detail-meta"><span class="badge ${tone}">${esc(label)}</span>${sep([
       j.agent && `built by ${esc(who(j.agent))}`,
       j.round && `fix round ${j.round}`,
@@ -1233,7 +950,7 @@ function renderDetail() {
 
   if (issueTab === 'session') return renderSession(j);
   setDetailMode(false);
-  patch(body, issueTab === 'changes' ? changesHtml({ issue: j.issue }, j) : issueTab === 'qa' ? qaTab(j) : issueTab === 'plan' ? planTab(j) : issueTab === 'issue' ? issueTabHtml(j) : overviewTab(j));
+  patch(body, issueTab === 'changes' ? changesHtml({ issue: j.id }, j) : issueTab === 'qa' ? qaTab(j) : issueTab === 'plan' ? planTab(j) : issueTab === 'issue' ? issueTabHtml(j) : overviewTab(j));
 }
 
 /** A note to send with an action (send back, revise the plan): its draft survives re-renders in `drafts`. */
@@ -1247,7 +964,7 @@ const noteForm = (n, f) => `
 
 /** A grid of images from the evidence folder: QA screenshots, plan mockups. items: [{ folder, name, caption }]. */
 const shotsHtml = (issue, items, cls = '') => `<div class="shots${cls ? ` ${cls}` : ''}">${items.map((e) => {
-  const src = `/api/evidence/${issue}/${e.folder}/${encodeURIComponent(e.name)}`;
+  const src = pq(`/api/evidence/${encodeURIComponent(issue)}/${e.folder}/${encodeURIComponent(e.name)}`);
   return `<figure><a href="${src}" target="_blank"><img src="${src}" alt="${esc(e.caption || e.name)}" loading="lazy"></a><figcaption>${esc(e.caption)}</figcaption></figure>`;
 }).join('')}</div>`;
 
@@ -1312,7 +1029,7 @@ function planTab(j) {
     ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
     : j.column === 'plan-review' ? 'Waiting for you. Reply on the issue, Revise or Discuss to change it; Approve to build it as it stands.' : '';
   const images = p.images?.length ? `<section class="block"><h3>Before and proposed <span class="muted">${p.images.length}</span></h3>
-    ${shotsHtml(j.issue, p.images, 'plan-shots')}<p class="hint gap">Mockups show layout and direction, not exact pixels or copy.</p></section>`
+    ${shotsHtml(j.id, p.images, 'plan-shots')}<p class="hint gap">Mockups show layout and direction, not exact pixels or copy.</p></section>`
     : p.mockupsMissing ? `<section class="block"><p class="hint">No mockups: image generation wasn't available, so the plan describes the layout in words.</p></section>` : '';
   return `
     <section class="block"><h3>Plan v${p.version} ${planBadge(p)}<span class="muted">by ${esc(who(p.agent))}${p.at ? ` · ${when(p.at)}` : ''}</span></h3>
@@ -1323,26 +1040,25 @@ function planTab(j) {
 
 function previewSection(j) {
   const p = S.preview;
-  const mine = p.issue === j.issue && p.status !== 'off';
+  const mine = p.project === S.current && p.job === j.id && p.status !== 'off';
   const can = j.prs.length && !DONE.includes(j.column);
   if (!can && !mine) return '';
+  if (!S.project?.hasRuntime && !mine) return `<section class="block"><h3>Try it locally</h3><div class="box"><p class="hint">This project has no run setup yet, so it can't be previewed. ${onMac ? '<a href="#settings">Set it up</a> in the project settings.' : 'Set it up from the Mac.'}</p></div></section>`;
   const busy = mine && PREVIEW_BUSY.includes(p.status);
   const status = mine ? `<div class="preview-status"><span class="badge ${PREVIEW_TONE(p.status)}">${busy ? '<span class="dot live"></span>' : ''}${esc(p.status)}</span>${p.step ? `<span class="muted">${esc(p.step)}</span>` : ''}${busy && p.startedAt ? `<span class="muted">${ago(p.startedAt)}</span>` : ''}</div>
     ${p.error ? `<p class="bad gap">${esc(p.error)}</p>` : ''}` : '';
   const links = mine && p.status === 'running' ? `<ul class="linklist gap-lg">
-    <li><a class="grow" href="${esc(p.urls.ui)}" target="_blank" rel="noopener">Storefront</a><span class="muted mono">:${p.ports.ui}</span></li>
-    <li><a class="grow" href="${esc(p.urls.admin)}" target="_blank" rel="noopener">Admin</a><span class="muted mono">:${p.ports.admin}</span></li>
-    <li><a class="grow" href="${esc(p.urls.api)}/q/health/ready" target="_blank" rel="noopener">API health</a><span class="muted mono">:${p.ports.api}</span></li></ul>
+    ${p.services.map((x) => `<li><a class="grow" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a><span class="muted mono">:${esc(x.url.split(':').pop())}</span></li>`).join('')}</ul>
     ${onMac ? '' : '<p class="hint gap">These links point at localhost, so they open on the Mac only.</p>'}` : '';
-  const other = p.status !== 'off' && !mine ? `<p class="hint gap">Starting this stops the preview of #${p.issue}.</p>` : '';
+  const other = p.status !== 'off' && !mine ? `<p class="hint gap">Starting this stops the preview of ${p.project !== S.current ? `${esc(projectName(p.project))} ` : ''}#${p.issue}.</p>` : '';
   return `<section class="block"><h3>Try it locally</h3><div class="box">
-    <p class="hint">Runs this issue's PR branches (api, storefront, admin) on the preview machine with a fresh copy of your dev database, and opens the storefront and admin when they answer.</p>
+    <p class="hint">Runs this issue's PR branches on the preview machine${S.project?.runtime?.db ? ' with a fresh copy of your dev database' : ''}, and opens ${esc((S.project?.runtime?.services || []).filter((x) => x.open).map((x) => x.label || x.key).join(' and ') || 'the app')} when every service answers.</p>
     ${status}${links}${other}
     <div class="actions gap-lg">
-      ${can && !busy ? `<button class="btn ${mine ? '' : 'primary'}" data-act="preview" data-n="${j.issue}">${icon(mine ? 'refresh' : 'play', 'sm')}${mine ? 'Restart with latest pushes' : 'Start preview'}</button>` : ''}
+      ${can && !busy ? `<button class="btn ${mine ? '' : 'primary'}" data-act="preview" data-n="${esc(j.id)}">${icon(mine ? 'refresh' : 'play', 'sm')}${mine ? 'Restart with latest pushes' : 'Start preview'}</button>` : ''}
       ${mine && p.status !== 'stopping' ? `<button class="btn danger" data-act="preview-stop">${icon('stop', 'sm')}Stop</button>` : ''}
       ${mine && p.runId ? `<button class="btn" data-act="run" data-id="${esc(p.runId)}">${icon('terminal', 'sm')}Output</button>` : ''}
-    </div>${mine && p.logs ? `<p class="hint gap">Service logs: <span class="mono">${esc(p.logs)}</span></p>` : ''}</div></section>`;
+    </div></div></section>`;
 }
 
 function findingHtml(f, key, extra = '', actionsHtml = '') {
@@ -1356,7 +1072,7 @@ function qaTab(j) {
   const qa = j.qa;
   if (!qa) return placeholder('check-circle', 'No QA yet', 'A fresh agent tests the change once the developer opens its pull requests.');
   const met = qa.acceptance.filter((a) => a.met).length;
-  const report = qa.commentUrl ? `<a href="${esc(qa.commentUrl)}" target="_blank" rel="noopener">The report on GitHub</a>` : `<a href="/api/evidence/${j.issue}/round-${qa.round}/report.md" target="_blank">The full report</a>`;
+  const report = qa.commentUrl ? `<a href="${esc(qa.commentUrl)}" target="_blank" rel="noopener">The report on GitHub</a>` : `<a href="${pq(`/api/evidence/${encodeURIComponent(j.id)}/round-${qa.round}/report.md`)}" target="_blank">The full report</a>`;
   return `
     <section class="block"><h3>Round ${qa.round} ${qaBadge(qa)}<span class="muted">tested by ${esc(who(qa.agent))}${qa.at ? ` · ${when(qa.at)}` : ''}</span></h3>
       <p class="prose">${esc(qa.summary)}</p><p class="gap-lg">${report}</p></section>
@@ -1365,8 +1081,8 @@ function qaTab(j) {
     ${qa.problems.length ? `<section class="block"><h3>Problems <span class="muted">${qa.problems.length}</span></h3>
       <ul class="criteria">${qa.problems.map((p) => `<li>${icon('alert', 'warn')}<b>${p.repo ? `${esc(shortRepo(p.repo))}: ` : ''}${esc(p.what)}</b>${p.fix ? `<p>${esc(p.fix)}</p>` : ''}</li>`).join('')}</ul></section>` : ''}
     ${qa.findings.length ? `<section class="block"><h3>Security <span class="muted">${qa.findings.length}</span></h3>
-      ${qa.findings.map((f, i) => findingHtml(f, `qa-${j.issue}-${i}`, `${f.introducedByChange ? '<span class="badge red">this change</span>' : '<span class="badge">pre-existing</span>'}${qa.blocking?.includes(f.id) ? '<span class="badge red">blocks</span>' : ''}`)).join('')}</section>` : ''}
-    ${qa.evidence?.length ? `<section class="block"><h3>Screenshots <span class="muted">${qa.evidence.length}</span></h3>${shotsHtml(j.issue, qa.evidence.map((e) => ({ ...e, folder: `round-${qa.round}` })))}</section>` : ''}`;
+      ${qa.findings.map((f, i) => findingHtml(f, `qa-${j.id}-${i}`, `${f.introducedByChange ? '<span class="badge red">this change</span>' : '<span class="badge">pre-existing</span>'}${qa.blocking?.includes(f.id) ? '<span class="badge red">blocks</span>' : ''}`)).join('')}</section>` : ''}
+    ${qa.evidence?.length ? `<section class="block"><h3>Screenshots <span class="muted">${qa.evidence.length}</span></h3>${shotsHtml(j.id, qa.evidence.map((e) => ({ ...e, folder: `round-${qa.round}` })))}</section>` : ''}`;
 }
 
 function issueTabHtml(j) {
@@ -1381,7 +1097,7 @@ function renderSession(j) {
   if (j.run && !ids.includes(j.run)) ids.unshift(j.run);
   if (!ids.length) {
     setDetailMode(false);
-    return patch($('detailBody'), placeholder('terminal', 'No session yet', `When an agent picks up #${j.issue}, its output streams here live.`));
+    return patch($('detailBody'), placeholder('terminal', 'No session yet', `When an agent picks up ${esc(ref(j))}, its output streams here live.`));
   }
   if (!ids.includes(runOpen)) runOpen = j.run || ids[0];
   showRun(ids.map((id) => run(id) || j.runs.find((r) => r.id === id)).filter(Boolean));
@@ -1407,7 +1123,7 @@ function showRun(list) {
   const view = r?.terminal ? termView : 'activity';
   patch($('runView'), r?.terminal ? `<span class="seg" role="group" aria-label="Show">${[['terminal', 'Terminal'], ['activity', 'Activity']].map(([k, l]) => `<button type="button" data-act="term-view" data-view="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</span>` : '');
   patch($('runNow'), r && !r.endedAt ? nowHtml(r.now) : '');
-  const machine = r && onMac ? `<button class="btn ghost sm" data-act="open-machine" data-agent="${esc(r.agent)}" data-app="folder" title="Open ${esc(who(r.agent))}'s machine (their collie worktree) in ${IS_MAC ? 'Finder' : 'the file manager'}">${icon('folder', 'sm')}<span class="label">${IS_MAC ? 'Finder' : 'Folder'}</span></button>
+  const machine = r && onMac ? `<button class="btn ghost sm" data-act="open-machine" data-agent="${esc(r.agent)}" data-app="folder" title="Open ${esc(who(r.agent))}'s machine (their work folder) in ${IS_MAC ? 'Finder' : 'the file manager'}">${icon('folder', 'sm')}<span class="label">${IS_MAC ? 'Finder' : 'Folder'}</span></button>
     <button class="btn ghost sm" data-act="open-machine" data-agent="${esc(r.agent)}" data-app="terminal" title="Open a terminal in ${esc(who(r.agent))}'s machine">${icon('terminal', 'sm')}<span class="label">Terminal app</span></button>` : '';
   patch($('runTools'), (r?.sessionId ? sessionChip(r) : '') + machine);
   setDetailMode(true);
@@ -1651,7 +1367,7 @@ function renderSide() {
   } else if (sideTab === 'sessions') {
     patch(side, S.runs.map((r) => `<button class="runrow" data-act="run" data-id="${esc(r.id)}">
       ${r.endedAt ? (r.ok ? icon('check', 'sm ok') : icon('x', 'sm bad')) : '<span class="dot live accent"></span>'}
-      <span class="label"><b>${esc(who(r.agent))}</b> · ${esc(r.kind)}${r.issue ? ` #${r.issue}` : ''}</span>
+      <span class="label"><b>${esc(who(r.agent))}</b> · ${esc(r.kind)}${r.project !== S.current ? ` · ${esc(projectName(r.project))}` : ''}${r.issue ? ` #${r.issue}` : ''}</span>
       <span class="muted">${when(r.startedAt)}</span></button>`).join('') || '<p class="hint">No session yet.</p>');
   } else {
     const fileButtons = (a, f) => `<div class="actions"><button class="btn sm" data-act="file" data-a="${esc(a.id)}" data-f="${esc(f.id)}" data-factory="0">File issue</button><button class="btn sm" data-act="file" data-a="${esc(a.id)}" data-f="${esc(f.id)}" data-factory="1">File for the factory</button><button class="btn sm ghost" data-act="accept" data-a="${esc(a.id)}" data-f="${esc(f.id)}">Accept risk</button></div>`;
@@ -1676,7 +1392,7 @@ WIDE.addEventListener('change', () => setPanel(panelPref(), false));
 // ---------- events ----------
 
 const actions = {
-  issue: (el) => openIssue(Number(el.dataset.n)),
+  issue: (el) => openIssue(el.dataset.n),
   back: () => (fromHome ? history.back() : go('', { replace: true })),
   tab: (el) => openIssue(route.n, el.dataset.tab),
   'side-tab': (el) => {
@@ -1697,7 +1413,7 @@ const actions = {
   },
   'copy-resume': async (el) => (await copyText(el.dataset.cmd) ? toast(`Copied: ${el.dataset.cmd}`) : toast(`Couldn't copy. Run: ${el.dataset.cmd}`, 'error')),
   'open-machine': (el, btn) => post(`/api/agents/${encodeURIComponent(el.dataset.agent)}/open`, { app: el.dataset.app }, btn),
-  watch: (el) => openIssue(Number(el.dataset.n), 'session'),
+  watch: (el) => openIssue(el.dataset.n, 'session'),
   'done-toggle': () => { showAllDone = !showAllDone; renderList(); },
   jump: () => { follow = true; $('term').scrollTop = $('term').scrollHeight; $('jump').hidden = true; },
   workers: (el, btn) => post('/api/workers', { workers: S.settings.workers + Number(el.dataset.d) }, btn),
@@ -1709,15 +1425,15 @@ const actions = {
       && await post('/api/audit', {}, btn)) toast('Audit queued for the next free agent');
   },
   approve: async (el, btn) => {
-    const j = job(Number(el.dataset.n));
+    const j = job(el.dataset.n);
     if (!j) return;
     // A server started before mergePlan existed still serves this page from disk: fall back to the PR list.
     const plan = (j.mergePlan ?? j.prs.map((p) => `${p.repo}#${p.number}`)).map((k) => `<li>${esc(shortRepo(k))}</li>`).join('');
-    if (await ask(`Merge #${j.issue}?`, `<p>Squash-merges ${plural(j.prs.length, 'pull request')} in this order, then closes the issue. Each must still be mergeable, unchanged since QA and green.</p><ol>${plan}</ol>`, 'Approve and merge')
-      && await post(`/api/jobs/${j.issue}/approve`, {}, btn)) toast(`#${j.issue} approved`);
+    if (await ask(`Merge ${ref(j)}?`, `<p>Squash-merges ${plural(j.prs.length, 'pull request')} in this order, then closes the issue. Each must still be mergeable, unchanged since QA and green.</p><ol>${plan}</ol>`, 'Approve and merge')
+      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve`, {}, btn)) toast(`${ref(j)} approved`);
   },
   'send-back-open': (el) => {
-    const n = Number(el.dataset.n);
+    const n = el.dataset.n;
     const open = !(sendBackOpen === n && route.n === n);
     if (route.n !== n) openIssue(n);
     sendBackOpen = open ? n : null;
@@ -1725,19 +1441,19 @@ const actions = {
     if (open) requestAnimationFrame(() => $(`note-${n}`)?.focus());
   },
   'send-back': async (el, btn) => {
-    const n = Number(el.dataset.n);
+    const n = el.dataset.n;
     if (await post(`/api/jobs/${n}/send-back`, { note: drafts[n] || '' }, btn)) { delete drafts[n]; sendBackOpen = null; toast(`#${n} sent back to the developer`); render(); }
   },
-  'tab-open': (el) => openIssue(Number(el.dataset.n), el.dataset.tab),
+  'tab-open': (el) => openIssue(el.dataset.n, el.dataset.tab),
   'approve-plan': async (el, btn) => {
-    const j = job(Number(el.dataset.n));
+    const j = job(el.dataset.n);
     if (!j?.plan) return;
     const q = j.plan.questions ? `<p>The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
-    if (await ask(`Approve plan v${j.plan.version} for #${j.issue}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}`, 'Approve plan')
-      && await post(`/api/jobs/${j.issue}/approve-plan`, {}, btn)) toast(`#${j.issue}: plan approved, waiting for a free agent`);
+    if (await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}`, 'Approve plan')
+      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, {}, btn)) toast(`${ref(j)}: plan approved, waiting for a free agent`);
   },
   'revise-open': (el) => {
-    const n = Number(el.dataset.n);
+    const n = el.dataset.n;
     const open = !(reviseOpen === n && route.n === n);
     if (route.n !== n) openIssue(n, 'plan');
     reviseOpen = open ? n : null;
@@ -1745,20 +1461,20 @@ const actions = {
     if (open) requestAnimationFrame(() => $(`plan-note-${n}`)?.focus());
   },
   'revise-plan': async (el, btn) => {
-    const n = Number(el.dataset.n);
+    const n = el.dataset.n;
     if (!(drafts[`p${n}`] || '').trim()) return toast('Say what the plan should change', 'error');
     if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; toast(`#${n}: the plan goes back to the planner`); render(); }
   },
   'discuss-plan': async (el, btn) => {
-    const n = Number(el.dataset.n);
+    const n = el.dataset.n;
     if (await post(`/api/jobs/${n}/discuss-plan`, {}, btn)) { toast('The planner opens a session for you: type in the terminal once it says it is ready'); openIssue(n, 'session'); }
   },
-  'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${el.dataset.n}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
-  retry: async (el, btn) => { if (await post(`/api/jobs/${el.dataset.n}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },
+  'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
+  retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },
   stop: async (el, btn) => {
-    if (await ask(`Stop the session on #${el.dataset.n}?`, '<p>The agent is stopped now and the issue waits for you.</p>', 'Stop session')) post(`/api/jobs/${el.dataset.n}/stop`, {}, btn);
+    if (await ask(`Stop the session on #${el.dataset.n}?`, '<p>The agent is stopped now and the issue waits for you.</p>', 'Stop session')) post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/stop`, {}, btn);
   },
-  preview: async (el, btn) => { if (await post(`/api/jobs/${el.dataset.n}/preview`, {}, btn)) toast('Preview starting: the storefront and admin open when they answer'); },
+  preview: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/preview`, {}, btn)) toast('Preview starting: it opens in your browser when every service answers'); },
   'preview-stop': (el, btn) => post('/api/preview/stop', {}, btn),
   file: async (el, btn) => { if (await post(`/api/audits/${encodeURIComponent(el.dataset.a)}/${encodeURIComponent(el.dataset.f)}/file`, { factory: el.dataset.factory === '1' }, btn)) toast('Issue filed'); },
   accept: (el, btn) => post(`/api/audits/${encodeURIComponent(el.dataset.a)}/${encodeURIComponent(el.dataset.f)}/accept`, {}, btn),
@@ -1795,7 +1511,7 @@ let viewEpoch = 0;
 const viewMemo = { sig: '', html: '' };
 const bump = () => { viewEpoch++; renderDetail(); };
 const targetKey = (t) => (t.issue != null ? `i${t.issue}` : `${t.repo}#${t.number}`);
-const targetQuery = (t) => (t.issue != null ? `issue=${t.issue}` : `repo=${encodeURIComponent(t.repo)}&number=${t.number}`);
+const targetQuery = (t) => (t.issue != null ? `issue=${encodeURIComponent(t.issue)}` : `repo=${encodeURIComponent(t.repo)}&number=${t.number}`);
 const domId = (s) => String(s).replace(/[^\w-]/g, '-');
 /** The model's prose: escaped, with its `code` spans set as code. */
 const fmt = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>');
@@ -1825,7 +1541,7 @@ async function loadChanges(t, { force = false, seen } = {}) {
   if (seen !== undefined) c.seen = seen;
   try {
     const have = c.data?.digest ? `${c.data.digest.key}.${c.data.digest.generatedAt}` : '';
-    const res = await fetch(`/api/digest?${targetQuery(t)}${have ? `&have=${encodeURIComponent(have)}` : ''}`);
+    const res = await fetch(pq(`/api/digest?${targetQuery(t)}${have ? `&have=${encodeURIComponent(have)}` : ''}`));
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(out.error || res.statusText);
     c.data = out.unchanged ? { ...out, digest: c.data.digest } : out;
@@ -1866,7 +1582,7 @@ function changesHtml(t, j) {
     return placeholder('diff', 'Reading the pull requests…', 'Their diffs and the summary load from GitHub.', 'inline');
   }
   const v = c.data;
-  const gen = (label, primary) => `<button class="btn${primary ? ' primary' : ''}" data-act="cg-generate"${t.issue != null ? ` data-n="${t.issue}"` : ''}>${icon('refresh', 'sm')}${label}</button>`;
+  const gen = (label, primary) => `<button class="btn${primary ? ' primary' : ''}" data-act="cg-generate"${t.issue != null ? ` data-n="${esc(t.issue)}"` : ''}>${icon('refresh', 'sm')}${label}</button>`;
   if (v.status === 'running') return placeholder('diff', 'Summarising the changes…', 'Claude reads the diff and groups it by what each part does. It usually takes under a minute; this view updates on its own.', 'inline');
   if (v.status !== 'ready') {
     const why = v.status === 'failed' ? `The last try failed: ${esc(v.error)}` : 'No summary yet. It groups the diff by what each part does and says what, how and why, in about a minute.';
@@ -1898,7 +1614,7 @@ function drawDigest(d, { t, j, stale, running, error, gen }) {
     `summarised ${when(d.generatedAt)}`,
   ])}<span class="grow"></span>
     <span class="seg cg-mode" role="group" aria-label="Diff layout">${[['unified', 'Unified'], ['split', 'Split']].map(([k, l]) => `<button type="button" data-act="cg-mode" data-mode="${k}" aria-pressed="${diffMode === k}">${l}</button>`).join('')}</span>
-    ${running ? '<span class="working">updating…</span>' : `<button class="btn ghost sm" data-act="cg-generate" data-force="1"${t.issue != null ? ` data-n="${t.issue}"` : ''} title="Summarise again from the current diff">${icon('refresh', 'sm')}Summarise again</button>`}</div>`;
+    ${running ? '<span class="working">updating…</span>' : `<button class="btn ghost sm" data-act="cg-generate" data-force="1"${t.issue != null ? ` data-n="${esc(t.issue)}"` : ''} title="Summarise again from the current diff">${icon('refresh', 'sm')}Summarise again</button>`}</div>`;
   const staleNote = stale ? `<p class="cg-note">${icon('alert', 'sm')}<span class="grow">${running ? 'New commits were pushed since this summary. A new one is on its way; this is the previous version.' : 'New commits were pushed since this summary, so it may miss them.'}${error ? ` The last try failed: ${esc(error)}` : ''}</span>${running ? '' : gen('Summarise again')}</p>` : error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Summarising again failed: ${esc(error)}. This is the earlier summary of the same commits.</span></p>` : '';
   const o = d.overview;
   const summary = o.what || o.why || o.how ? `<dl class="cg-why">${[['What', o.what], ['Why', o.why], ['How', o.how]].filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${fmt(x)}</dd>`).join('')}</dl>` : '<p class="hint">Only noise changed: nothing to summarise.</p>';
@@ -1941,7 +1657,7 @@ function drawDigest(d, { t, j, stale, running, error, gen }) {
     }).join('')}</section>` : '';
 
   const approve = j && j.column === 'needs-you' && qaPassed(j) ? `<section class="block"><div class="box cg-approve"><div class="grow"><span class="strong">${nDone === d.groups.length ? 'You have reviewed every group.' : `${nDone} of ${d.groups.length} groups reviewed.`}</span><p class="hint">QA passed. Approving merges the pull requests in order and closes the issue.</p></div>
-    <button class="btn primary" data-act="approve" data-n="${j.issue}">${icon('check', 'sm')}Approve and merge</button><button class="btn" data-act="send-back-open" data-n="${j.issue}">${icon('undo', 'sm')}Send back</button></div></section>` : '';
+    <button class="btn primary" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button><button class="btn" data-act="send-back-open" data-n="${esc(j.id)}">${icon('undo', 'sm')}Send back</button></div></section>` : '';
 
   return `<section class="block">${stats}${staleNote}${summary}</section>${look}${map}<section class="block">${groupsHtml}</section>${noise}${approve}`;
 }
@@ -2104,7 +1820,7 @@ async function expandContext(el) {
     fileLines[fk] = { loading: true };
     el.setAttribute('aria-busy', 'true');
     try {
-      const res = await fetch(`/api/file?repo=${encodeURIComponent(f.repo)}&ref=${encodeURIComponent(headOf(d, f))}&path=${encodeURIComponent(f.path)}`);
+      const res = await fetch(pq(`/api/file?repo=${encodeURIComponent(f.repo)}&ref=${encodeURIComponent(headOf(d, f))}&path=${encodeURIComponent(f.path)}`));
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
       const text = await res.text();
       fileLines[fk] = { lines: text.replace(/\n$/, '').split('\n') };
@@ -2150,7 +1866,7 @@ async function loadPrList(fresh = false) {
   prListView.loading = true;
   renderDetail();
   try {
-    const res = await fetch(`/api/prs${fresh ? '?fresh=1' : ''}`);
+    const res = await fetch(pq(`/api/prs${fresh ? '?fresh=1' : ''}`));
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(out.error || res.statusText);
     prListView = { ...prListView, data: out.prs, error: null };
@@ -2169,14 +1885,14 @@ function renderPrList(back) {
   if (!v.at && !v.loading) loadPrList();
   patch($('detailHead'), `${back}
     <div class="detail-title"><h2>Pull requests</h2></div>
-    <div class="detail-meta">${sep([`open in ${S.repos?.length ? S.repos.map(shortRepo).join(', ') : 'collie, api, ui and admin'}`, v.at ? `read ${ago(v.at)} ago` : '', v.loading && '<span class="working">reading…</span>'])}</div>
+    <div class="detail-meta">${sep([`open in ${S.repos.map(shortRepo).join(', ')}`, v.at ? `read ${ago(v.at)} ago` : '', v.loading && '<span class="working">reading…</span>'])}</div>
     <div class="pr-open"><input class="text" id="prLink" data-draft="prLink" value="${esc(drafts.prLink || '')}" placeholder="Paste a pull request link" autocomplete="off" spellcheck="false"><button class="btn" data-act="pr-link">Open</button><button class="btn ghost" data-act="pr-refresh" ${v.loading ? 'disabled aria-busy="true"' : ''}>${icon('refresh', 'sm')}Refresh</button></div>`);
   let body;
   if (v.error && !v.data) body = placeholder('alert', 'Couldn’t list the pull requests', esc(v.error), 'inline');
-  else if (!v.data) body = placeholder('pr', 'Reading GitHub…', 'Open pull requests in every collie repository.', 'inline');
-  else if (!v.data.length) body = placeholder('pr', 'No open pull requests', 'Nothing waits for review in collie, collie-api, collie-ui or collie-admin.', 'inline');
+  else if (!v.data) body = placeholder('pr', 'Reading GitHub…', 'Open pull requests in every repository of the project.', 'inline');
+  else if (!v.data.length) body = placeholder('pr', 'No open pull requests', `Nothing waits for review in ${esc(S.repos.map(shortRepo).join(', '))}.`, 'inline');
   else body = `<section class="block"><p class="hint" style="margin-bottom:10px">Open one to read its changes grouped and explained. A factory PR opens with its issue’s other PRs, as one change.</p>
-    <ul class="linklist">${v.data.map((p) => `<li class="pr-row"><button class="linkish" data-act="pr-open" data-repo="${esc(p.repo)}" data-num="${p.number}"${p.issue ? ` data-n="${p.issue}"` : ''}>${icon('pr', 'sm muted')}<span class="badge">${esc(shortRepo(p.repo))}</span><span class="muted">#${p.number}</span><span class="ttl grow">${esc(p.title)}</span>${p.isDraft ? '<span class="badge">draft</span>' : ''}${p.issue ? `<span class="badge accent">factory #${p.issue}</span>` : ''}${p.digest === 'ready' ? `<span class="badge">${icon('diff', 'sm')}summarised</span>` : ''}<span class="meta">${esc(p.author)} · <span class="n-add">+${p.additions}</span> <span class="n-del">−${p.deletions}</span> · ${ago(Date.parse(p.updatedAt))}</span></button></li>`).join('')}</ul></section>`;
+    <ul class="linklist">${v.data.map((p) => `<li class="pr-row"><button class="linkish" data-act="pr-open" data-repo="${esc(p.repo)}" data-num="${p.number}"${p.issue ? ` data-n="${esc(p.issue)}"` : ''}>${icon('pr', 'sm muted')}<span class="badge">${esc(shortRepo(p.repo))}</span><span class="muted">#${p.number}</span><span class="ttl grow">${esc(p.title)}</span>${p.isDraft ? '<span class="badge">draft</span>' : ''}${p.issue ? `<span class="badge accent">factory #${p.issueNumber}</span>` : ''}${p.digest === 'ready' ? `<span class="badge">${icon('diff', 'sm')}summarised</span>` : ''}<span class="meta">${esc(p.author)} · <span class="n-add">+${p.additions}</span> <span class="n-del">−${p.deletions}</span> · ${ago(Date.parse(p.updatedAt))}</span></button></li>`).join('')}</ul></section>`;
   patch($('detailBody'), body);
 }
 
@@ -2194,10 +1910,10 @@ function renderPrChanges(back) {
 const changeActions = {
   prs: () => { if ($('menu').matches(':popover-open')) $('menu').hidePopover(); if (route.kind !== 'prs') go('#prs'); else loadPrList(true); },
   'pr-refresh': () => loadPrList(true),
-  'pr-open': (el) => (el.dataset.n && job(Number(el.dataset.n)) ? openIssue(Number(el.dataset.n), 'changes', { replace: false }) : go(`#pr/${el.dataset.repo}/${el.dataset.num}`, { replace: false })),
+  'pr-open': (el) => (el.dataset.n && job(el.dataset.n) ? openIssue(el.dataset.n, 'changes', { replace: false }) : go(`#pr/${el.dataset.repo}/${el.dataset.num}`, { replace: false })),
   'pr-link': () => {
     const m = String(drafts.prLink || $('prLink')?.value || '').trim().match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
-    if (!m) return toast('Paste a link like https://github.com/eon-ideas/collie-ui/pull/173', 'error');
+    if (!m) return toast(`Paste a link like https://github.com/${S.repos[0] || 'owner/repo'}/pull/173`, 'error');
     const p = prListView.data?.find((x) => x.repo === m[1] && x.number === Number(m[2]));
     if (p?.issue && job(p.issue)) return openIssue(p.issue, 'changes', { replace: false });
     go(`#pr/${m[1]}/${m[2]}`, { replace: false });
@@ -2237,7 +1953,7 @@ const changeActions = {
   },
 };
 
-Object.assign(actions, relActions, changeActions);
+Object.assign(actions, changeActions);
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
@@ -2254,9 +1970,11 @@ document.addEventListener('toggle', (e) => {
 }, true);
 document.addEventListener('change', (e) => {
   if (e.target.dataset.actChange === 'pick-run') { runOpen = e.target.value; renderDetail(); }
+  changeHandlers[e.target.dataset.actChange]?.(e.target);
 });
 document.addEventListener('input', (e) => {
   if (e.target.dataset.draft) drafts[e.target.dataset.draft] = e.target.value;
+  inputHandlers[e.target.dataset.actInput]?.(e.target);
   if (e.target.id === 'ceoText') store.set('factory.ceoDraft', e.target.value);
 });
 $('ceoText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); actions['ceo-send']($('ceoText'), document.querySelector('[data-act="ceo-send"]')); } });
@@ -2277,6 +1995,232 @@ document.addEventListener('keydown', (e) => {
   document.querySelector(`#list [data-n="${next}"]`)?.scrollIntoView({ block: 'nearest' });
 });
 
+
+// ---------- projects: the switcher, New project, Project settings ----------
+
+function renderProjectMenu() {
+  const cur = S.projects.find((p) => p.slug === S.current);
+  patch($('projName'), esc(cur?.name || 'Software factory'));
+  const rows = S.projects.map((p) => `<button data-act="project" data-slug="${esc(p.slug)}" ${p.slug === S.current ? 'aria-current="true"' : ''}>
+      ${icon(p.slug === S.current ? 'check' : 'folder')}<span class="grow">${esc(p.name)}</span>${p.needsYou ? `<span class="badge amber">${p.needsYou}</span>` : p.working ? `<span class="badge accent"><span class="dot live"></span>${p.working}</span>` : ''}</button>`).join('');
+  patch($('projMenu'), `${S.projects.length ? `<div class="menu-head">Projects</div>${rows}<div class="sep-line"></div>` : ''}
+    ${onMac ? `<button data-act="new-project">${icon('plus')}New project</button>` : ''}
+    ${cur ? `<button data-act="settings">${icon('folder')}Project settings</button>` : ''}`);
+}
+
+const closeMenus = () => { for (const id of ['projMenu', 'menu']) if ($(id).matches(':popover-open')) $(id).hidePopover(); };
+
+// New project: what the form holds while you fill it in (drafts keep the text fields).
+const np = { repos: null, loading: false, error: '', picked: [], issues: 'one', issuesRepo: '', root: '' };
+
+async function loadRepos(fresh) {
+  np.loading = true; np.error = ''; render();
+  try {
+    const res = await fetch(`/api/repos${fresh ? '?fresh=1' : ''}`);
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || res.statusText);
+    np.repos = out.repos;
+  } catch (err) { np.error = err.message; }
+  np.loading = false; render();
+}
+
+async function suggestLocal(r) {
+  try {
+    const out = await (await fetch(`/api/local?github=${encodeURIComponent(r.github)}`)).json();
+    if (out.local && r.local == null) { r.local = out.local; render(); }
+  } catch { /* no suggestion */ }
+}
+
+function renderNewProject(back) {
+  setDetailMode(false);
+  if (!np.repos && !np.loading && !np.error && onMac) loadRepos();
+  patch($('detailHead'), `${S.projects.length ? back : ''}<div class="detail-title"><h2>New project</h2></div>
+    <div class="detail-meta">One or more GitHub repositories the agents work on together, with one pull request per changed repository.</div>`);
+  if (!onMac) return patch($('detailBody'), placeholder('folder', 'Create projects on the Mac', 'A project makes the factory clone repositories and run commands on the Mac, so it is set up from the Mac’s own browser.'));
+  const q = (drafts.npFilter || '').toLowerCase();
+  const picked = new Set(np.picked.map((r) => r.github));
+  const list = (np.repos || []).filter((r) => !q || r.github.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)).slice(0, 80);
+  const repoList = np.error ? `<p class="bad">${esc(np.error)}</p>` : !np.repos ? '<p class="hint working">Reading your repositories from GitHub…</p>'
+    : `<ul class="picker">${list.map((r) => `<li><label><input type="checkbox" data-act="np-pick" data-gh="${esc(r.github)}" ${picked.has(r.github) ? 'checked' : ''}>
+        <span class="name"><span>${esc(r.github)}</span>${r.description ? `<span class="desc">${esc(r.description)}</span>` : ''}</span>
+        <span class="meta">${r.private ? 'private · ' : ''}${esc(r.defaultBranch)}</span></label></li>`).join('') || '<li><label class="muted">No repository matches.</label></li>'}</ul>`;
+  const pickedHtml = np.picked.length ? `<span class="flabel gap">In this project <span class="muted">${np.picked.length}</span></span><ul class="picked">${np.picked.map((r, i) => `<li>
+      <span><b>${esc(r.github)}</b> <span class="muted">· ${esc(r.defaultBranch)}</span></span>
+      <button class="btn ghost sm" data-act="np-unpick" data-gh="${esc(r.github)}" aria-label="Remove ${esc(r.github)}">${icon('x', 'sm')}</button>
+      <span class="local"><label class="sr" for="np-local-${i}">Your checkout of ${esc(r.github)}</label><input class="text" id="np-local-${i}" data-act-input="np-local" data-gh="${esc(r.github)}" value="${esc(r.local || '')}" placeholder="Your checkout, e.g. ~/code/${esc(r.github.split('/').pop())} (optional)" autocomplete="off" spellcheck="false"></span></li>`).join('')}</ul>
+      <p class="hint">Your checkout is only read: clones borrow its objects, and the setup copies the config files the app needs from it (.env.local and the like).</p>` : '';
+  const many = np.picked.length > 1;
+  const issuesRepo = np.issuesRepo && picked.has(np.issuesRepo) ? np.issuesRepo : np.picked[0]?.github || '';
+  patch($('detailBody'), `<div class="form">
+    <div class="field"><label for="npName">Name</label><input class="text" id="npName" data-draft="npName" value="${esc(drafts.npName || '')}" placeholder="e.g. Shop" autocomplete="off"></div>
+    <div class="field"><span class="flabel">Repositories</span>
+      <div class="pr-open"><input class="text" id="npFilter" data-draft="npFilter" data-act-input="np-filter" value="${esc(drafts.npFilter || '')}" placeholder="Filter your repositories" autocomplete="off" spellcheck="false"><button class="btn ghost" data-act="np-refresh" ${np.loading ? 'disabled aria-busy="true"' : ''}>${icon('refresh', 'sm')}Refresh</button></div>
+      ${repoList}${pickedHtml}</div>
+    ${np.picked.length ? `<div class="field"><span class="flabel">Issues</span>
+      <label class="choice"><input type="radio" name="npIssues" data-act="np-issues" value="one" ${np.issues !== 'all' ? 'checked' : ''}><span><b>From one repository</b>${many ? ` <select data-act-change="np-issues-repo" aria-label="The repository with the issues">${np.picked.map((r) => `<option ${r.github === issuesRepo ? 'selected' : ''}>${esc(r.github)}</option>`).join('')}</select>` : ` <span class="muted">${esc(issuesRepo)}</span>`}<span class="hint">Issues labelled “${esc(drafts.npLabel || 'factory')}” there; the work may change any of the repositories.</span></span></label>
+      ${many ? `<label class="choice"><input type="radio" name="npIssues" data-act="np-issues" value="all" ${np.issues === 'all' ? 'checked' : ''}><span><b>From all of them</b><span class="hint">Each repository’s own labelled issues.</span></span></label>` : ''}</div>` : ''}
+    ${many ? `<div class="field"><label for="npRoot">Layout on an agent’s machine</label><select id="npRoot" data-act-change="np-root"><option value="">Side by side: one folder per repository</option>${np.picked.map((r) => `<option value="${esc(r.github)}" ${np.root === r.github ? 'selected' : ''}>Nested in ${esc(r.github.split('/').pop())}: the others inside its folder</option>`).join('')}</select>
+      <p class="hint">Nested suits a workspace repository whose CLAUDE.md and scripts expect the others inside it.</p></div>` : ''}
+    <details class="gap-list" id="npMore"><summary>${icon('chev', 'sm')}Label</summary><div class="field gap"><label for="npLabel">GitHub label</label><input class="text" id="npLabel" data-draft="npLabel" value="${esc(drafts.npLabel || 'factory')}" autocomplete="off" spellcheck="false"><p class="hint">The label that hands an issue to the factory. Its status labels (factory:ready, factory:qa…) are created next to it.</p></div></details>
+    <div><div class="actions"><button class="btn primary" data-act="np-create" ${np.picked.length ? '' : 'disabled'}>${icon('check', 'sm')}Create and set up</button></div>
+      <p class="hint gap">Then the setup agent reads the repositories and asks you, in its terminal, how to run the app: services and ports, database, config files. You review what it proposes before anything is saved.</p></div>
+  </div>`);
+}
+
+// Project settings: the run setup (the setup agent's talk, then its proposal) and the project's definition.
+let rtFor = null; // what the run setup editor was filled from, so a new proposal refills it
+function runtimeDrafts() {
+  const pr = S.setup?.proposal;
+  const key = `${S.current}:${pr ? `p${S.setup.endedAt}` : 'cur'}`;
+  if (rtFor === key) return;
+  rtFor = key;
+  const rt = pr ? pr.runtime : S.project.runtime;
+  drafts.rt = rt ? JSON.stringify(rt, null, 2) : '';
+  drafts.brief = pr ? pr.brief : S.project.notes.brief;
+  drafts.security = pr ? pr.security : S.project.notes.security;
+}
+
+function runtimeSummary(rt) {
+  if (!rt) return '';
+  const row = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
+  const mono = (t) => `<span class="mono">${esc(t)}</span>`;
+  return `<dl class="kv">
+    ${row('Services', (rt.services || []).map((x) => `${esc(x.label || x.key)} ${mono(`:${x.base}`)}${x.open ? ' <span class="muted">opens</span>' : ''}`).join(' · '))}
+    ${row('Install', (rt.install || []).map((i) => mono(`${i.cwd ? `${i.cwd}: ` : ''}${i.run}`)).join('<br>'))}
+    ${row('Start', rt.start && mono(rt.start))}${row('Stop', rt.stop && mono(rt.stop))}
+    ${row('Database', rt.db && `copy of ${mono(rt.db.source)} per agent, in docker ${mono(rt.db.container)}`)}
+    ${row('Config files', (rt.localFiles || []).map((f) => mono(`${f.repo}/${f.path}`)).join(', '))}
+    ${row('Environment', Object.keys(rt.env || {}).map(mono).join(', '))}
+    ${row('Blocked hosts', (rt.forbiddenHosts || []).map(mono).join(', '))}</dl>
+    <p class="hint gap-lg">Each agent's machine runs the services on its own ports (base + 100 per machine), the preview too.</p>`;
+}
+
+function renderSettings(back) {
+  const P = S.project;
+  if (!P) return renderNewProject(back);
+  const su = S.setup;
+  const live = su?.running ? run(su.runId) : null;
+  const head = (meta) => patch($('detailHead'), `${back}<div class="detail-title"><h2>${esc(P.name)} settings</h2></div><div class="detail-meta">${meta}</div>`);
+  if (live && !live.endedAt) {
+    head(`${sep([`<span class="badge violet"><span class="dot live"></span>Setup agent</span>`, 'Answer its questions in the terminal; tell it when the setup is settled'])} <button class="btn danger sm" data-act="setup-stop">${icon('stop', 'sm')}Stop</button>`);
+    runOpen = live.id;
+    return showRun([live]);
+  }
+  setDetailMode(false);
+  runtimeDrafts();
+  head(sep([`${P.repos.length} ${P.repos.length === 1 ? 'repository' : 'repositories'}`, P.issues.mode === 'all' ? 'issues from every repository' : `issues from ${esc(P.issues.repo)}`, P.root ? `nested in ${esc(P.root)}` : 'side by side']));
+  const pr = su?.proposal;
+  const errs = pr && su.errors?.length ? `<ul class="errors">${su.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : '';
+  const fresh = !pr && !P.runtime && !drafts.rtOpen;
+  const editor = onMac && fresh ? `<div class="actions"><button class="btn primary" data-act="setup-start">${icon('chat', 'sm')}Start the setup agent</button><button class="btn ghost" data-act="rt-open">Write it by hand</button></div>
+      <p class="hint gap">The agent reads the repositories, works out how the app starts, and asks you what it can't tell: whether to run it, which database to copy, where your config files are.</p>`
+    : onMac ? `
+      <div class="field gap-lg"><label for="rtEdit">Edit the setup <span class="muted">JSON</span></label><textarea class="code" id="rtEdit" data-draft="rt" spellcheck="false" placeholder="{ }">${esc(drafts.rt || '')}</textarea>
+        <p class="hint">Empty: the factory doesn't run the app (no preview); agents still build and test.</p></div>
+      <div class="field-row gap-lg"><div class="field"><label for="briefEdit">What QA checks</label><textarea class="notes" id="briefEdit" data-draft="brief">${esc(drafts.brief || '')}</textarea></div>
+        <div class="field"><label for="secEdit">Security notes</label><textarea class="notes" id="secEdit" data-draft="security">${esc(drafts.security || '')}</textarea></div></div>
+      <div class="actions"><button class="btn primary" data-act="setup-save">${icon('check', 'sm')}Save run setup</button>
+        <button class="btn" data-act="setup-start">${icon('chat', 'sm')}${pr || P.runtime ? 'Talk it over again' : 'Start the setup agent'}</button>
+        ${pr ? `<button class="btn ghost" data-act="setup-discard">Discard the proposal</button>` : ''}</div>`
+    : '<p class="hint gap">Edit the run setup from the Mac: it is the commands the factory runs there.</p>';
+  const setup = pr
+    ? `<section class="block"><h3>Proposed run setup <span class="badge amber">not saved</span></h3>
+        ${pr.summary ? `<p class="prose">${esc(pr.summary)}</p>` : ''}${errs ? `<div class="gap">${errs}</div>` : ''}
+        <div class="box gap">${runtimeSummary(pr.runtime)}</div>${editor}</section>`
+    : `<section class="block"><h3>Run setup ${P.hasRuntime ? '' : '<span class="badge">none</span>'}</h3>
+        ${su?.error ? `<p class="bad">${esc(cap(su.error))}.</p>` : ''}
+        ${P.runtime ? `<div class="box">${runtimeSummary(P.runtime)}</div>` : '<p class="prose">How the factory runs this project on an agent’s machine. Without one, agents build and test but there is no preview and no browser check.</p>'}
+        ${editor}</section>`;
+  const locals = P.repos.map((r) => `<div class="field"><label for="loc-${esc(r.name)}">${esc(r.github)} <span class="muted">· ${esc(r.defaultBranch)}</span></label><input class="text" id="loc-${esc(r.name)}" data-draft="loc:${esc(r.name)}" value="${esc(drafts[`loc:${r.name}`] ?? r.local ?? '')}" placeholder="Your checkout (optional)" autocomplete="off" spellcheck="false" ${onMac ? '' : 'disabled'}></div>`).join('');
+  const issuesMode = drafts.psIssues ?? P.issues.mode;
+  const project = `<section class="block"><h3>Project</h3><div class="form">
+      <div class="field-row"><div class="field"><label for="psName">Name</label><input class="text" id="psName" data-draft="psName" value="${esc(drafts.psName ?? P.name)}" ${onMac ? '' : 'disabled'}></div>
+        <div class="field"><label for="psLabel">GitHub label</label><input class="text" id="psLabel" data-draft="psLabel" value="${esc(drafts.psLabel ?? P.label)}" spellcheck="false" ${onMac ? '' : 'disabled'}></div></div>
+      <div class="field-row"><div class="field"><label for="psIssues">Issues</label><select id="psIssues" data-act-change="ps-issues" ${onMac ? '' : 'disabled'}>
+          ${P.repos.map((r) => `<option value="one:${esc(r.github)}" ${issuesMode === 'one' && (drafts.psIssuesRepo ?? P.issues.repo) === r.github ? 'selected' : ''}>From ${esc(r.github)}</option>`).join('')}
+          ${P.repos.length > 1 ? `<option value="all" ${issuesMode === 'all' ? 'selected' : ''}>From all of them</option>` : ''}</select></div>
+        ${P.repos.length > 1 ? `<div class="field"><label for="psRoot">Layout</label><select id="psRoot" data-act-change="ps-root" ${onMac ? '' : 'disabled'}><option value="">Side by side</option>${P.repos.map((r) => `<option value="${esc(r.name)}" ${(drafts.psRoot ?? P.root ?? '') === r.name ? 'selected' : ''}>Nested in ${esc(r.name)}</option>`).join('')}</select></div>` : ''}</div>
+      <div class="field"><span class="flabel">Your checkouts</span><p class="hint">Only read: clones borrow their objects, and config files are copied from them.</p></div>
+      ${locals}
+      ${onMac ? `<div class="actions"><button class="btn" data-act="ps-save">Save project</button></div>` : ''}</div></section>`;
+  const danger = onMac ? `<section class="block"><h3>Remove</h3><div class="box danger-zone"><p class="hint">Takes the project off the factory and stops its sessions. Its folder moves to ~/.software-factory/removed; nothing on GitHub changes.</p><button class="btn danger" data-act="ps-remove">Remove ${esc(P.name)}</button></div></section>` : '';
+  patch($('detailBody'), `${setup}${project}${danger}`);
+}
+
+function addPicked(github) {
+  const r = (np.repos || []).find((x) => x.github === github);
+  if (!r || np.picked.some((x) => x.github === github)) return;
+  const item = { github, defaultBranch: r.defaultBranch, local: null };
+  np.picked.push(item);
+  suggestLocal(item);
+}
+
+const projectActions = {
+  project: (el) => { closeMenus(); if (el.dataset.slug !== S.current) switchProject(el.dataset.slug); },
+  'new-project': () => { closeMenus(); go('#new', { replace: false }); },
+  settings: () => { closeMenus(); go('#settings', { replace: route.kind !== 'home' }); },
+  'np-refresh': () => loadRepos(true),
+  'rt-open': () => { drafts.rtOpen = '1'; render(); $('rtEdit')?.focus(); },
+  'np-pick': (el) => { if (el.checked) addPicked(el.dataset.gh); else np.picked = np.picked.filter((x) => x.github !== el.dataset.gh); render(); },
+  'np-unpick': (el) => { np.picked = np.picked.filter((x) => x.github !== el.dataset.gh); if (np.root === el.dataset.gh) np.root = ''; render(); },
+  'np-issues': (el) => { np.issues = el.value; render(); },
+  'np-create': async (el, btn) => {
+    const name = (drafts.npName || '').trim();
+    if (!name) { $('npName')?.focus(); return toast('Give the project a name', 'error'); }
+    const issuesRepo = np.issuesRepo && np.picked.some((r) => r.github === np.issuesRepo) ? np.issuesRepo : np.picked[0].github;
+    const body = {
+      name, label: (drafts.npLabel || 'factory').trim(),
+      repos: np.picked.map((r) => ({ github: r.github, defaultBranch: r.defaultBranch, ...(r.local?.trim() ? { local: r.local.trim() } : {}) })),
+      issues: np.issues === 'all' && np.picked.length > 1 ? { mode: 'all' } : { mode: 'one', repo: issuesRepo },
+      root: np.root ? np.root.split('/').pop() : null,
+    };
+    const out = await post('/api/projects', body, btn);
+    if (out?.slug) switchProject(out.slug, '#settings');
+  },
+  'setup-start': async (el, btn) => { if (await post('/api/setup/start', {}, btn)) toast('The setup agent is starting: answer it in the terminal'); },
+  'setup-stop': async (el, btn) => { if (await ask('Stop the setup agent?', '<p>Whatever it has not proposed yet is lost; you can start it again.</p>', 'Stop')) post('/api/setup/stop', {}, btn); },
+  'setup-discard': (el, btn) => { rtFor = null; post('/api/setup/discard', {}, btn); },
+  'setup-save': async (el, btn) => {
+    let runtime = null;
+    const text = (drafts.rt || '').trim();
+    if (text) {
+      try { runtime = JSON.parse(text); } catch (err) { $('rtEdit')?.focus(); return toast(`The run setup isn't valid JSON: ${err.message}`, 'error'); }
+    }
+    if (await post('/api/setup/save', { runtime, brief: drafts.brief || '', security: drafts.security || '' }, btn)) { rtFor = null; toast('Run setup saved: the next sessions use it'); }
+  },
+  'ps-save': async (el, btn) => {
+    const P = S.project;
+    const [mode, repo] = (drafts.psIssuesSel || (P.issues.mode === 'all' ? 'all' : `one:${P.issues.repo}`)).split(/:(.*)/);
+    const locals = Object.fromEntries(P.repos.filter((r) => drafts[`loc:${r.name}`] !== undefined).map((r) => [r.name, drafts[`loc:${r.name}`].trim()]));
+    const body = { name: (drafts.psName ?? P.name).trim(), label: (drafts.psLabel ?? P.label).trim(), issues: mode === 'all' ? { mode: 'all' } : { mode: 'one', repo }, root: drafts.psRoot ?? P.root ?? '', locals };
+    if (await post('/api/project/settings', body, btn)) {
+      for (const k of Object.keys(drafts)) if (/^(ps|loc:)/.test(k)) delete drafts[k];
+      toast('Project saved');
+    }
+  },
+  'ps-remove': async (el, btn) => {
+    const P = S.project;
+    if (!(await ask(`Remove ${P.name}?`, `<p>Its sessions stop and it leaves the factory. Its folder (machines, board, notes) moves to <span class="mono">~/.software-factory/removed</span>; nothing on GitHub changes.</p>`, 'Remove project'))) return;
+    if (await post('/api/project/remove', {}, btn)) {
+      const next = S.projects.find((p) => p.slug !== P.slug);
+      store.set('factory.project', next?.slug || '');
+      location.href = next ? `/?project=${encodeURIComponent(next.slug)}` : '/#new';
+    }
+  },
+};
+// Selects and text inputs that act as you change them.
+const changeHandlers = {
+  'np-issues-repo': (el) => { np.issuesRepo = el.value; },
+  'np-root': (el) => { np.root = el.value; },
+  'ps-issues': (el) => { drafts.psIssuesSel = el.value; drafts.psIssues = el.value === 'all' ? 'all' : 'one'; drafts.psIssuesRepo = el.value.split(/:(.*)/)[1]; },
+  'ps-root': (el) => { drafts.psRoot = el.value; },
+};
+const inputHandlers = {
+  'np-filter': () => render(),
+  'np-local': (el) => { const r = np.picked.find((x) => x.github === el.dataset.gh); if (r) r.local = el.value; },
+};
+Object.assign(actions, projectActions);
+
 // ---------- start ----------
 
 sideTab = store.get('factory.sideTab') || 'ceo';
@@ -2285,16 +2229,19 @@ $('ceoText').value = store.get('factory.ceoDraft') || '';
 setPanel(panelPref(), false);
 route = parseHash();
 
-const events = new EventSource('/api/events');
+const events = new EventSource(pq('/api/events'));
 events.onmessage = (e) => {
   const first = !S;
   S = JSON.parse(e.data);
   reachable = true;
-  if (!S.releases?.gcloud?.login?.waiting) loginUrl = null; // that sign-in ended: its link is dead
+  // A page for a project that isn't there (removed, or never chosen): the first one, or New project when there is none.
+  if (!S.current && S.projects.length) return switchProject(S.projects[0].slug, location.hash);
+  if (S.current) store.set('factory.project', S.current);
+  if (first && !S.projects.length && route.kind !== 'new') { history.replaceState(null, '', '#new'); route = parseHash(); }
   // On a wide screen, open on the first thing that needs you (or the latest work) instead of an empty pane.
   if (first && route.kind === 'home' && !PHONE.matches) {
     const pick = attention()[0] || S.jobs.filter((j) => j.run).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (pick) return openIssue(pick.issue, null, { replace: true });
+    if (pick) return openIssue(pick.id, null, { replace: true });
   }
   if (first) onRoute(); else render();
 };

@@ -1,5 +1,5 @@
 ---
-name: Collie factory
+name: Software factory
 description: The factory's single control surface; an inbox of decisions, not a board.
 colors:
   accent: "#0f766e"
@@ -179,7 +179,7 @@ components:
     padding: "10px 12px"
 ---
 
-# Design System: Collie factory
+# Design System: Software factory
 
 ## Overview
 
@@ -315,8 +315,29 @@ A 2px-padded group on surface 2 with a hairline; 24px (32px coarse) buttons in 5
 ### Doing now
 One line: a small activity glyph in accent (an alert glyph and amber when the agent waits on the owner), the current step in 12px mono with an ellipsis, then its age in ink 3. Under a list row it indents to the title; in the detail header it is prefixed with the agent's name.
 
-### Releases view
-The detail pane's service view, opened from the strip badge (`Releases · N changes to ship`; accent with a live dot while deploying; amber when sign-in expired), the overflow menu, or a queue row. One hairline container with a row per service and a cell per environment; each cell carries its own actions (the next action next to the thing). A cell: the short SHA in 550 mono linked to the commit, its age, a 12px meta line, an amber **Drift** badge plus note when Cloud Run disagrees with the record, and a chevron disclosure of the changes it lacks (commits on a 1px rule, PRs linked). Deploy jobs list below with a step tracker: done steps in ink 2 with a green check, the current one in accent with a live dot, a failed one red. Production deploys and rollbacks confirm in the dialog with a typed word. At 767px and below each row stacks its environments, each labelled.
+### Project switcher
+The wordmark slot in the top bar is a ghost button: the brand mark, the current project's name (ellipsised, at most
+45% of the bar) and a chevron rotated down. It opens a native popover anchored top-left (240px): a "Projects" label in
+12px ink 3, one row per project (a check on the current one, in 550; an amber count badge when something needs the
+owner there, else an accent live badge with the number in progress), a hairline, then New project (Mac only) and
+Project settings. Switching loads the page for that project: every stream starts over.
+
+### Forms: New project and Project settings
+They open in the detail pane like Pull requests, as a single column capped at 760px. Fields stack label (12px / 550,
+ink 2) over control over hint (12px ink 3), 18px between fields; two short fields share a row from 440px up. The
+repository picker is the bordered picker list (checkbox, name over a one-line ink-3 description, "private · main" on
+the right) under a filter input with Refresh; picked repositories follow as a bordered list, each with a mono input
+for the owner's checkout (prefilled when found). Issues are two radio choices with a hint each; layout is a select.
+The label hides in a chevron disclosure. One primary action at the end, with a hint saying what happens next.
+
+### Run setup review
+While the setup agent talks, Settings is in terminal mode: the header carries a violet live "Setup agent" badge, the
+instruction and a small danger Stop. Afterwards it is a document: "Proposed run setup" with an amber "not saved"
+badge, the agent's summary as prose, validation problems as a red-wash list, a bordered key/value summary (12px ink-3
+terms, mono values) of services and ports, install, start, stop, database, config files, environment and blocked
+hosts, then the editable JSON (mono textarea, 260px tall) and the QA brief and security notes side by side. Save run
+setup is the primary; Talk it over again and Discard follow. A project without a run setup leads with Start the setup
+agent and keeps the editor behind "Write it by hand". Remove sits last in a bordered row with a danger button.
 
 ### Changes view (diff digest)
 An issue's **Changes** tab (after Overview, badge = group count, live dot while summarising) and the **Pull requests** view (overflow menu; `#pr/owner/repo/N` for a PR written by hand). Top to bottom: a stats line (PR links, files, green `+` / red `−` counts, age, a Unified / Split segmented control shown from 1024px, *Summarise again*); a What / Why / How definition list (12px ink-3 terms in a 40px column, body text in ink; stacked on phones); **Look closely** as a criteria list with amber alert icons, a mono `repo/path:line` and a small *Show* button that scrolls to the hunk and rings it in accent for 1.2s; **Changes** as a link list of groups (risk badge only for medium/high, file count, a green check once reviewed); then one hairline `details` per group: chevron, 13px title, kind badge, risk badge, and a *Mark reviewed* toggle (green wash when pressed; a reviewed group folds and its title drops to ink 3). Inside: Why / How, the files in 12px mono (six shown, the rest folded), up to three key hunks, the other hunks folded and drawn only when opened. **Not worth reading** folds lockfiles, generated, binary, moved (dimmed) and whitespace-only changes. On a Needs-you issue that passed QA, a box with the reviewed count, *Approve and merge* and *Send back* closes the view.

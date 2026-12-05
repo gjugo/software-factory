@@ -1,0 +1,241 @@
+// Projects: what the factory works on. A project is one or more GitHub repos, worked together: an agent checks all of
+// them out side by side in its machine (or nested in one "root" repo), builds an issue across them, and opens one PR
+// per changed repo. Each project lives in ~/.software-factory/projects/<slug>/:
+//
+//   project.json          the definition below (written by the dashboard's New project form and the setup agent)
+//   state.json            the board: jobs, chat, audits (the server's)
+//   brief.md              what QA checks on this project (the setup agent's proposal, yours to edit)
+//   security.md           the app, its attack surface and what to test (likewise)
+//   security-baseline.md  accepted security findings
+//   test-accounts.json    optional; agents read it only through bin/account.mjs
+//   machines/<agent>/     the agents' clones and worktrees (machines.mjs)
+//
+// project.json:
+//   { slug, name, label, createdAt,
+//     repos: [{ name, github: "owner/repo", defaultBranch, local?: "~/path/to/your/checkout" }],
+//     root: null | "<repo name>",            // null: repos side by side; else the others are nested inside it
+//     issues: { mode: "one", repo: "owner/repo" } | { mode: "all" },
+//     mergeOrder?: ["<repo name>", …],       // default: the repos' order, root last
+//     runtime?: { … see RUNTIME_FIELDS } }
+//
+// Everything here is pure (no I/O) except load/save/list at the bottom, so it can be tested on its own.
+import fs from 'node:fs';
+import path from 'node:path';
+import { expandHome } from './util.mjs';
+
+export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const REPO_NAME_RE = /^[\w.-]{1,100}$/;
+const GITHUB_RE = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+const KEY_RE = /^[a-z][a-z0-9]{0,15}$/;
+const ENV_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
+
+/** "My Shop 2" → "my-shop-2". */
+export const slugify = (name) =>
+  String(name ?? '').toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+
+/** The repos whose issues the factory reads. */
+export const issueRepos = (def) => (def.issues?.mode === 'all' ? def.repos.map((r) => r.github) : [def.issues.repo]);
+
+/** A repo of the project, by its GitHub name or its short name. */
+export const repoBy = (def, nameOrGithub) => def.repos.find((r) => r.github === nameOrGithub || r.name === nameOrGithub);
+
+/** Where each repo sits inside a machine's work folder (relative), and where sessions run. */
+export function layout(def) {
+  const rel = {};
+  for (const r of def.repos) rel[r.name] = def.root ? (r.name === def.root ? '' : r.name) : r.name;
+  return { rel, cwd: '' }; // the session runs in the work folder: the root worktree, or the folder holding the repos
+}
+
+/** Repos in the order their worktrees are made: the root first, since the others live inside it. */
+export const prepareOrder = (def) => [...def.repos].sort((a, b) => (b.name === def.root) - (a.name === def.root));
+
+/** The order PRs merge in when the developer names none: mergeOrder, then the rest as listed, the root last. */
+export function mergeOrder(def) {
+  const listed = (def.mergeOrder ?? []).filter((n) => repoBy(def, n));
+  const rest = def.repos.map((r) => r.name).filter((n) => !listed.includes(n));
+  return [...listed, ...rest.filter((n) => n !== def.root), ...rest.filter((n) => n === def.root)];
+}
+
+/**
+ * A job's id inside its project, safe in a URL and a folder name: the issue number when all issues come from one repo,
+ * else "<repo name>-<number>" (two repos may both have a #12).
+ */
+export const jobId = (def, issueRepo, number) => (def.issues?.mode === 'all' ? `${repoBy(def, issueRepo)?.name ?? 'x'}-${number}` : String(number));
+
+/** A machine's ports: each service's base + 100 × index. Index 0 (CEO, setup) has none. */
+export function ports(def, index) {
+  if (!index) return {};
+  return Object.fromEntries((def.runtime?.services ?? []).map((s) => [s.key, s.base + 100 * index]));
+}
+
+/** Database names for a machine, from the runtime's templates. */
+export function dbNames(def, agent) {
+  const db = def.runtime?.db;
+  if (!db) return {};
+  const t = (s) => (s ? fill(s, { agent, slug: def.slug }).replace(/[^\w-]/g, '_') : '');
+  return { dev: t(db.dev || '{{slug}}_{{agent}}'), test: t(db.test) };
+}
+
+/** {{agent}}, {{slug}}, {{index}}, {{port.<key>}}, {{db.dev}}, {{db.test}}, {{services}} filled in. */
+export function fill(text, vars) {
+  return String(text).replace(/\{\{([\w.]+)\}\}/g, (m, k) => {
+    const v = k.split('.').reduce((o, p) => (o == null ? undefined : o[p]), vars);
+    return v == null ? m : String(v);
+  });
+}
+
+/** The template vars of one machine. */
+export function machineVars(def, agent, index) {
+  const p = ports(def, index);
+  return { agent, slug: def.slug, index, port: p, db: dbNames(def, agent), services: Object.keys(p).join(' ') };
+}
+
+/** The environment a machine's processes get from the project: FACTORY_PORT_<KEY> per service, then runtime.env. */
+export function runtimeEnv(def, agent, index) {
+  const vars = machineVars(def, agent, index);
+  const out = {};
+  for (const [k, port] of Object.entries(vars.port)) out[`FACTORY_PORT_${k.toUpperCase()}`] = String(port);
+  if (vars.db.dev) out.FACTORY_DEV_DB = vars.db.dev;
+  if (vars.db.test) out.FACTORY_TEST_DB = vars.db.test;
+  if (!index) return out; // no stack on the CEO's or setup machine: the templates would point at nothing
+  for (const [k, v] of Object.entries(def.runtime?.env ?? {})) out[k] = fill(v, vars);
+  return out;
+}
+
+// ---------- validation ----------
+
+const isStr = (v, max = 2000) => typeof v === 'string' && v.length <= max;
+
+/** Problems with a project definition (without its runtime), as sentences; [] when it is fine. */
+export function validateProject(def) {
+  const e = [];
+  if (!def || typeof def !== 'object') return ['not an object'];
+  if (!SLUG_RE.test(def.slug ?? '')) e.push('slug: lowercase letters, digits and dashes, up to 40');
+  if (!isStr(def.name, 80) || !def.name.trim()) e.push('name is required (up to 80 characters)');
+  if (!/^[\w.:-]{1,40}$/.test(def.label ?? '')) e.push('label: letters, digits, . : - only');
+  if (!Array.isArray(def.repos) || !def.repos.length) return [...e, 'pick at least one repository'];
+  if (def.repos.length > 12) e.push('at most 12 repositories');
+  const names = new Set();
+  for (const r of def.repos) {
+    if (!GITHUB_RE.test(r.github ?? '')) e.push(`repository "${r.github}": owner/name`);
+    if (!REPO_NAME_RE.test(r.name ?? '') || r.name.startsWith('.')) e.push(`repository name "${r.name}" is not a folder name`);
+    if (names.has(r.name)) e.push(`two repositories are called ${r.name}`);
+    names.add(r.name);
+    if (!/^[\w./-]{1,200}$/.test(r.defaultBranch ?? '')) e.push(`${r.name}: default branch missing`);
+    if (r.local != null && !isStr(r.local, 500)) e.push(`${r.name}: local path too long`);
+  }
+  if (def.root != null && !names.has(def.root)) e.push(`root "${def.root}" is not one of the repositories`);
+  const mode = def.issues?.mode;
+  if (mode === 'one') {
+    if (!def.repos.some((r) => r.github === def.issues.repo)) e.push('the issues repository must be one of the project’s');
+  } else if (mode !== 'all') e.push('issues: one repository or all of them');
+  for (const n of def.mergeOrder ?? []) if (!names.has(n)) e.push(`mergeOrder: ${n} is not one of the repositories`);
+  if (def.runtime != null) e.push(...validateRuntime(def.runtime, def));
+  return e;
+}
+
+/** Problems with a runtime (what the setup agent proposes, or you edit), as sentences. */
+export function validateRuntime(rt, def) {
+  const e = [];
+  if (!rt || typeof rt !== 'object' || Array.isArray(rt)) return ['runtime: not an object'];
+  const known = new Set(['services', 'install', 'start', 'stop', 'env', 'db', 'localFiles', 'e2e', 'testAccounts', 'forbiddenHosts', 'notes']);
+  for (const k of Object.keys(rt)) if (!known.has(k)) e.push(`runtime: unknown field "${k}"`);
+  const keys = new Set();
+  const used = new Set();
+  for (const s of rt.services ?? []) {
+    if (!KEY_RE.test(s.key ?? '')) e.push(`service key "${s.key}": lowercase letters and digits, starting with a letter`);
+    if (keys.has(s.key)) e.push(`two services are called ${s.key}`);
+    keys.add(s.key);
+    if (!Number.isInteger(s.base) || s.base < 1024 || s.base > 60000) e.push(`${s.key}: base port between 1024 and 60000`);
+    // Machine n gets base + 100n: two bases within 100 of each other's multiples would collide.
+    else if (used.has(s.base % 100)) e.push(`${s.key}: base port ${s.base} collides with another service's (same last two digits)`);
+    else used.add(s.base % 100);
+    if (s.ready != null && !/^\/[\w./?=&%-]*$/.test(s.ready)) e.push(`${s.key}: ready must be a path like /health`);
+    if (s.label != null && !isStr(s.label, 60)) e.push(`${s.key}: label too long`);
+  }
+  if (!Array.isArray(rt.services ?? [])) e.push('services: a list');
+  for (const f of ['start', 'stop']) if (rt[f] != null && (!isStr(rt[f], 1000) || !rt[f].trim())) e.push(`${f}: a command`);
+  if (rt.start && !(rt.services ?? []).length) e.push('start needs at least one service (its port is how the factory knows it is up)');
+  for (const i of rt.install ?? []) {
+    if (!isStr(i.run, 1000) || !i.run.trim()) e.push('install: each step needs a command');
+    if (i.cwd != null && (!isStr(i.cwd, 200) || i.cwd.split('/').includes('..') || i.cwd.startsWith('/'))) e.push(`install: cwd "${i.cwd}" must be a path inside the work folder`);
+  }
+  for (const [k, v] of Object.entries(rt.env ?? {})) {
+    if (!ENV_RE.test(k)) e.push(`env: ${k} is not an environment variable name`);
+    if (!isStr(v, 1000)) e.push(`env: ${k} must be text`);
+    if (/^(PATH|HOME|NODE_OPTIONS|LD_PRELOAD|DYLD_\w+|GH_\w+|GITHUB_TOKEN|FACTORY_\w+)$/.test(k)) e.push(`env: ${k} is the factory's to set`);
+  }
+  if (rt.db != null) {
+    const d = rt.db;
+    if (d.kind !== 'postgres-docker') e.push('db: only kind "postgres-docker" for now');
+    for (const f of ['container', 'user', 'source']) if (!/^[\w.-]{1,63}$/.test(d[f] ?? '')) e.push(`db.${f}: a name`);
+    for (const f of ['dev', 'test']) if (d[f] != null && !/^[\w{}.-]{1,63}$/.test(d[f])) e.push(`db.${f}: a name template like {{slug}}_{{agent}}`);
+  }
+  for (const f of rt.localFiles ?? []) {
+    if (def && !repoBy(def, f.repo)) e.push(`localFiles: ${f.repo} is not one of the repositories`);
+    if (!isStr(f.path, 300) || !f.path || f.path.startsWith('/') || f.path.split('/').includes('..')) e.push(`localFiles: "${f.path}" must be a path inside the repo`);
+    if (f.from != null && !isStr(f.from, 500)) e.push('localFiles: from too long');
+  }
+  for (const h of rt.forbiddenHosts ?? []) {
+    try {
+      new RegExp(h, 'i');
+    } catch {
+      e.push(`forbiddenHosts: "${h}" is not a regular expression`);
+    }
+  }
+  if (rt.testAccounts != null && typeof rt.testAccounts !== 'object') e.push('testAccounts: an object (or leave it out)');
+  if (rt.e2e != null && !isStr(rt.e2e, 2000)) e.push('e2e: text');
+  if (rt.notes != null && !isStr(rt.notes, 20000)) e.push('notes: text, up to 20000 characters');
+  return e;
+}
+
+/** A definition with its defaults filled in, from what the New project form sends. */
+export function newProject({ name, slug, repos, root, issues, label }) {
+  const def = {
+    slug: slug || slugify(name),
+    name: String(name ?? '').trim(),
+    label: label || 'factory',
+    createdAt: Date.now(),
+    repos: (repos ?? []).map((r) => ({ name: r.name || String(r.github).split('/').pop(), github: r.github, defaultBranch: r.defaultBranch || 'main', ...(r.local ? { local: r.local } : {}) })),
+    root: root || null,
+    issues: issues?.mode === 'all' ? { mode: 'all' } : { mode: 'one', repo: issues?.repo || repos?.[0]?.github },
+  };
+  return def;
+}
+
+// ---------- files ----------
+
+export const projectsDir = (home) => path.join(home, 'projects');
+export const projectDir = (home, slug) => path.join(projectsDir(home), slug);
+
+export function loadProjects(home) {
+  const dir = projectsDir(home);
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const slug of fs.readdirSync(dir).sort()) {
+    const file = path.join(dir, slug, 'project.json');
+    if (!SLUG_RE.test(slug) || !fs.existsSync(file)) continue;
+    try {
+      const def = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const errors = validateProject(def);
+      if (errors.length) console.warn(`project ${slug} skipped: ${errors.join('; ')}`);
+      else out.push(def);
+    } catch (err) {
+      console.warn(`project ${slug} skipped: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+export function saveProject(home, def) {
+  const errors = validateProject(def);
+  if (errors.length) throw new Error(errors.join('; '));
+  const dir = projectDir(home, def.slug);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'project.json');
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(def, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/** A repo's checkout on your laptop, when the definition names one and it is there. */
+export const localPath = (r) => (r.local ? expandHome(r.local) : null);

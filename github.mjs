@@ -1,5 +1,5 @@
 // Every GitHub call the factory makes, through the gh CLI (so it reuses your `gh auth login`).
-// Issues live in config.issueRepo (eon-ideas/collie); pull requests in each child repo.
+// Issue calls take the issue's repo (a project reads issues from one of its repos, or from all); PR calls the PR's.
 import fs from 'node:fs';
 import path from 'node:path';
 import { must, run } from './util.mjs';
@@ -7,15 +7,14 @@ import { must, run } from './util.mjs';
 export const EVIDENCE_BRANCH = 'factory-qa-evidence';
 
 /** Marks every comment the factory posts, so a reply from a person can be told apart (they share one gh login). */
-export const FACTORY_MARK = '<!-- collie-factory -->';
+export const FACTORY_MARK = '<!-- software-factory -->';
 /**
- * A comment the factory posted: it ends with the mark, or with the `<sub>` footer of one from before the mark existed.
- * Only the last line counts, so a person's quote-reply of a factory comment still reads as a reply. The footer test
- * can go once no open issue waits in Needs info on an unmarked comment.
+ * A comment the factory posted: it ends with the mark. Only the last line counts, so a person's quote-reply of a factory
+ * comment still reads as a reply.
  */
 export const isFactoryComment = (body = '') => {
   const last = body.trimEnd().split('\n').pop();
-  return last === FACTORY_MARK || /^<sub>[^<]*\bcollie factory\b/.test(last);
+  return last === FACTORY_MARK;
 };
 
 /** Images pasted into issue text. They only open with a GitHub login (private repo), so agents can't see them as links. */
@@ -41,12 +40,11 @@ const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif',
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
-export function createGithub(config) {
-  const R = config.issueRepo;
+export function createGithub({ label }) {
   const gh = (args, input) => must('gh', args, { input });
   const json = async (args) => JSON.parse(await gh(args));
   const api = (method, path, body) => gh(['api', '-X', method, path, ...(body ? ['--input', '-'] : [])], body ? JSON.stringify(body) : undefined);
-  let evidenceBranch = null; // the evidence branch's check, once per server run
+  const evidenceBranch = new Map(); // repo → its evidence branch's check, once per server run
 
   return {
     async authStatus() {
@@ -54,41 +52,41 @@ export function createGithub(config) {
       return { ok: r.code === 0, text: (r.stdout + r.stderr).trim() };
     },
 
-    async ensureLabels() {
+    async ensureLabels(R) {
       const labels = [
-        [config.label, '0e8a16', 'Work for the collie factory'],
-        ...Object.entries(STATUS_COLUMNS).map(([column, [color, description]]) => [`${config.label}:${column}`, color, description]),
-        [`${config.label}:plan`, '0052cc', 'Plan first: the factory posts a plan to approve before anyone builds it'],
-        [`${config.label}:plan-approved`, '0e8a16', 'Approves the factory plan on this issue (the factory takes the label off again)'],
+        [label, '0e8a16', 'Work for the software factory'],
+        ...Object.entries(STATUS_COLUMNS).map(([column, [color, description]]) => [`${label}:${column}`, color, description]),
+        [`${label}:plan`, '0052cc', 'Plan first: the factory posts a plan to approve before anyone builds it'],
+        [`${label}:plan-approved`, '0e8a16', 'Approves the factory plan on this issue (the factory takes the label off again)'],
         ['security', 'b60205', 'Security finding'],
       ];
       for (const [name, color, description] of labels) await run('gh', ['label', 'create', name, '-R', R, '--color', color, '--description', description, '--force']);
     },
 
     /** Open issues with the factory label. */
-    openIssues: () => json(['issue', 'list', '-R', R, '--label', config.label, '--state', 'open', '--limit', '200', '--json', 'number,title,body,labels,author,url,updatedAt,comments']),
+    openIssues: (R) => json(['issue', 'list', '-R', R, '--label', label, '--state', 'open', '--limit', '200', '--json', 'number,title,body,labels,author,url,updatedAt,comments']),
 
     /** Numbers of every open issue (dependencies may point at issues without the label). */
-    openIssueNumbers: async () => new Set((await json(['issue', 'list', '-R', R, '--state', 'open', '--limit', '1000', '--json', 'number'])).map((i) => i.number)),
+    openIssueNumbers: async (R) => new Set((await json(['issue', 'list', '-R', R, '--state', 'open', '--limit', '1000', '--json', 'number'])).map((i) => i.number)),
 
     /** Creates an issue; returns its number. */
-    async createIssue({ title, body, labels }) {
+    async createIssue(R, { title, body, labels }) {
       const out = await gh(['issue', 'create', '-R', R, '--title', title, '--body-file', '-', ...labels.flatMap((l) => ['--label', l])], body);
       return Number(out.trim().split('/').pop());
     },
-    editBody: (n, body) => gh(['issue', 'edit', String(n), '-R', R, '--body-file', '-'], body),
+    editBody: (R, n, body) => gh(['issue', 'edit', String(n), '-R', R, '--body-file', '-'], body),
     /** Adds and removes labels in one edit. */
-    editLabels: (n, add, remove) =>
+    editLabels: (R, n, add, remove) =>
       gh(['issue', 'edit', String(n), '-R', R, ...add.flatMap((l) => ['--add-label', l]), ...remove.flatMap((l) => ['--remove-label', l])]),
     /** Comments on an issue; returns the comment's URL. */
-    comment: async (n, body) => (await gh(['issue', 'comment', String(n), '-R', R, '--body-file', '-'], `${body}\n\n${FACTORY_MARK}`)).trim(),
-    /** Replaces the body of an issue comment, given its URL (…#issuecomment-<id>). */
+    comment: async (R, n, body) => (await gh(['issue', 'comment', String(n), '-R', R, '--body-file', '-'], `${body}\n\n${FACTORY_MARK}`)).trim(),
+    /** Replaces the body of an issue comment, given its URL (https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>). */
     editComment: (url, body) => {
-      const id = String(url).match(/#issuecomment-(\d+)$/)?.[1];
-      if (!id) throw new Error(`not a comment URL: ${url}`);
-      return api('PATCH', `repos/${R}/issues/comments/${id}`, { body: `${body}\n\n${FACTORY_MARK}` });
+      const m = String(url).match(/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/\d+#issuecomment-(\d+)$/);
+      if (!m) throw new Error(`not a comment URL: ${url}`);
+      return api('PATCH', `repos/${m[1]}/issues/comments/${m[2]}`, { body: `${body}\n\n${FACTORY_MARK}` });
     },
-    closeIssue: (n, comment) => gh(['issue', 'close', String(n), '-R', R, '--comment', `${comment}\n\n${FACTORY_MARK}`]),
+    closeIssue: (R, n, comment) => gh(['issue', 'close', String(n), '-R', R, '--comment', `${comment}\n\n${FACTORY_MARK}`]),
 
     /** Pull requests (any state) whose head is `branch`. */
     prsForBranch: (repo, branch) => json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft']),
@@ -104,13 +102,24 @@ export function createGithub(config) {
     prComment: (repo, n, body) => gh(['pr', 'comment', String(n), '-R', repo, '--body-file', '-'], body),
     prMerge: (repo, n) => gh(['pr', 'merge', String(n), '-R', repo, '--squash', '--delete-branch']),
 
-    /** Uploads one image (QA screenshot, plan mockup) to the evidence branch of the issue repo; returns a URL that renders in comments. */
-    async uploadEvidence(filePath, buffer) {
-      evidenceBranch ??= ensureEvidenceBranch().catch((err) => {
-        evidenceBranch = null; // checked again on the next upload
+    /** Repos you can pick for a project: yours and your organisations', newest first. */
+    async repoList() {
+      const me = (await gh(['api', 'user', '--jq', '.login'])).trim();
+      const orgs = (await gh(['api', 'user/orgs', '--paginate', '--jq', '.[].login'])).split('\n').filter(Boolean);
+      const lists = await Promise.all([me, ...orgs].map((o) => json(['repo', 'list', o, '--limit', '300', '--no-archived', '--json', 'nameWithOwner,defaultBranchRef,isPrivate,description,pushedAt']).catch(() => [])));
+      return lists.flat().map((r) => ({ github: r.nameWithOwner, defaultBranch: r.defaultBranchRef?.name || 'main', private: r.isPrivate, description: r.description ?? '', pushedAt: r.pushedAt }))
+        .sort((a, b) => String(b.pushedAt).localeCompare(String(a.pushedAt)));
+    },
+    /** One repo's default branch, or null when gh can't see it. */
+    defaultBranch: async (repo) => (await run('gh', ['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])).stdout.trim() || null,
+
+    /** Uploads one image (QA screenshot, plan mockup) to the evidence branch of the issue's repo; returns a URL that renders in comments. */
+    async uploadEvidence(R, filePath, buffer) {
+      if (!evidenceBranch.has(R)) evidenceBranch.set(R, ensureEvidenceBranch(R).catch((err) => {
+        evidenceBranch.delete(R); // checked again on the next upload
         throw err;
-      });
-      await evidenceBranch;
+      }));
+      await evidenceBranch.get(R);
       const out = JSON.parse(await api('PUT', `repos/${R}/contents/${filePath}`, { message: `Factory evidence: ${filePath}`, content: buffer.toString('base64'), branch: EVIDENCE_BRANCH }));
       return `${out.content.html_url}?raw=true`;
     },
@@ -144,11 +153,11 @@ export function createGithub(config) {
   };
 
   // An orphan branch: evidence never shares history with the code and is never merged.
-  async function ensureEvidenceBranch() {
+  async function ensureEvidenceBranch(R) {
     if ((await run('gh', ['api', `repos/${R}/branches/${EVIDENCE_BRANCH}`])).code === 0) return;
-    const readme = '# QA evidence\n\nScreenshots attached to QA reports by the collie factory. No shared history with the code; never merged.\n';
+    const readme = '# QA evidence\n\nScreenshots attached to QA reports by the software factory. No shared history with the code; never merged.\n';
     const tree = JSON.parse(await api('POST', `repos/${R}/git/trees`, { tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: readme }] }));
-    const commit = JSON.parse(await api('POST', `repos/${R}/git/commits`, { message: 'QA evidence branch (collie factory)', tree: tree.sha, parents: [] }));
+    const commit = JSON.parse(await api('POST', `repos/${R}/git/commits`, { message: 'QA evidence branch (software factory)', tree: tree.sha, parents: [] }));
     await api('POST', `repos/${R}/git/refs`, { ref: `refs/heads/${EVIDENCE_BRANCH}`, sha: commit.sha });
   }
 }

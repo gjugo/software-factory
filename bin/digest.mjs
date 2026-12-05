@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The diff digest from a terminal: node factory/bin/digest.mjs <PR link>… [--force]
+// The diff digest from a terminal: node bin/digest.mjs <PR link>… [--force]
 // Several links make one digest (an issue's PRs across repos). Prints where the JSON went and a short summary; the
-// dashboard's Pull requests view shows the same digest (it shares the cache in ~/.collie-factory/digests).
+// results go to ~/.software-factory/digests (the dashboard keeps its own, per project).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,13 +23,13 @@ const refs = args
     return { repo: m[1], number: Number(m[2]) };
   });
 if (!refs.length) {
-  console.error('usage: node factory/bin/digest.mjs <PR link>… [--force]');
+  console.error('usage: node bin/digest.mjs <PR link>… [--force]');
   process.exit(2);
 }
 
 const home = expandHome(process.env.FACTORY_HOME ?? config.home);
 const digests = createDigests({
-  gh: createGithub(config), dir: path.join(home, 'digests'), system: rolePrompt(FACTORY, 'digest', {}), claude: config.claude, model: config.model, digest: config.digest,
+  gh: createGithub({ label: 'factory' }), dir: path.join(home, 'digests'), system: rolePrompt(FACTORY, 'digest', {}), claude: config.claude, model: config.model, digest: config.digest,
   env: sessionEnv(process.env, {}),
 });
 

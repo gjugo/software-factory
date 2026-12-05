@@ -1,44 +1,46 @@
 // Preview: run an issue's change on this laptop so you can click through it yourself before approving.
 //
-// The preview has a machine of its own, ~/.collie-factory/machines/preview/, laid out like an agent's (clones,
-// worktrees, its own database collie_preview, copied afresh from yours on every start) on its own ports, so it never
-// touches your checkout or a working agent. One issue at a time: starting another stops the first. Start checks out
-// the issue's PR branches (main for repos without a PR), installs the frontends' dependencies, runs
-// `scripts/dev.sh start api ui admin`, and opens the storefront and admin in your browser once all three answer. The
-// services keep running until you stop the preview, the issue merges or closes, or the factory stops.
+// Each project has a preview machine, projects/<slug>/machines/preview/, laid out like an agent's (clones, worktrees,
+// its own database when the project has one, copied afresh from yours on every start) on its own ports, so it never
+// touches your checkouts or a working agent. One preview at a time across all projects: starting another stops the
+// first. Start checks out the issue's PR branches (the default branch for repos without a PR), runs the project's
+// install steps and its start command (runtime.install, runtime.start), and opens the services marked "open" in your
+// browser once every service answers on its port. The services keep running until you stop the preview, the issue
+// merges or closes, or the factory stops.
+//
+// The start command may return once the services run in the background (a dev script), or keep running in the
+// foreground (npm run dev, docker compose up): either works. Stopping runs runtime.stop, kills the start command's
+// process group and anything still listening on the preview's ports.
 //
 // Starts and stops run one after another through a queue: the database copy and the checkout can't be interrupted, so
 // a click that arrives meanwhile cancels what it can at once (the running command, the wait for the services) and
 // waits for the rest before touching the machine.
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import { oneLine, run } from './util.mjs';
 
 const NAME = 'preview';
-const SERVICES = [
-  { key: 'api', ready: '/q/health/ready' },
-  { key: 'ui', ready: '/hr' },
-  { key: 'admin', ready: '/' },
-];
-const FRONTENDS = ['collie-ui', 'collie-admin'];
 
-export function createPreview({ config, machines, openLog, onChange, activity }) {
-  const index = config.preview?.index ?? 9;
-  if (index <= config.agents.length) throw new Error(`config.preview.index (${index}) must be above the agents' machines (1–${config.agents.length}), or their ports collide`);
+export function createPreview({ config, openLog, onChange, activity }) {
+  const index = config.preview?.index ?? 19;
+  const firstAgent = (config.indexBase ?? 0) + 1;
+  const lastAgent = (config.indexBase ?? 0) + config.agents.length;
+  if (index >= firstAgent && index <= lastAgent) throw new Error(`config.preview.index (${index}) must be outside the agents' machines (${firstAgent}–${lastAgent}), or their ports collide`);
   const openBrowser = config.preview?.openBrowser ?? true;
   const waitMs = (config.preview?.waitMinutes ?? 10) * 60_000;
-  const ports = machines.ports(index);
-  const url = (key) => `http://localhost:${ports[key]}`;
-  const work = machines.workDir(NAME);
 
   // status: off | preparing | installing | starting | running | failed | stopping
-  let cur = { issue: null, status: 'off', step: '', error: '', startedAt: 0, runId: null, up: {} };
+  let cur = { project: null, job: null, issue: null, status: 'off', step: '', error: '', startedAt: 0, runId: null, up: {} };
+  let owner = null; // the project the preview machine in use belongs to: { def, machines }
   let gen = 0; // bumps on every start/stop: a start that is no longer the latest gives up at its next step
-  let child = null; // the setup command running right now (pnpm, dev.sh), killed at once by a newer click
+  let child = null; // the setup command running right now (install, start), killed at once by a newer click
+  let server = null; // the start command, when it stays in the foreground
   let session = null; // { log, end(ok) }: the current preview's output, open until it fails or stops
   let queue = Promise.resolve();
 
+  const services = (p = owner) => p?.def.runtime?.services ?? [];
+  const portsOf = (p = owner) => (p ? p.machines.ports(index) : {});
+  const url = (key, p = owner) => `http://localhost:${portsOf(p)[key]}`;
   const set = (patch) => {
     Object.assign(cur, patch);
     onChange();
@@ -63,34 +65,51 @@ export function createPreview({ config, machines, openLog, onChange, activity })
     if (child) kill(child);
   }
 
-  /** Runs a setup command with its output in `log`; killable by interrupt(). Resolves with the exit code. */
-  function stream(log, cmd, args, opts) {
+  /**
+   * Runs a shell command with its output in `log`. Resolves with the exit code, or, with `background`, once it has
+   * exited or `background` ms have passed (then it is the foreground server, killed when the preview stops).
+   */
+  function stream(log, command, opts) {
     return new Promise((resolve) => {
-      const p = spawn(cmd, args, { ...opts, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const p = spawn('bash', ['-c', command], { ...opts, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       child = p;
-      const timer = setTimeout(() => kill(p), opts.timeoutMs ?? 900_000);
+      const timer = opts.background ? null : setTimeout(() => kill(p), opts.timeoutMs ?? 900_000);
       const out = (k) => (d) => log.push(k, String(d).replace(/\x1b\[[0-9;]*m/g, '').replace(/\n$/, ''));
       p.stdout.on('data', out('text'));
       p.stderr.on('data', out('result'));
+      let settled = false;
       const done = (code) => {
         clearTimeout(timer);
         if (child === p) child = null;
-        resolve(code);
+        if (server === p) server = null;
+        if (!settled) {
+          settled = true;
+          resolve(code);
+        } else if (code && !p.stopping) log.push('error', `✗ the start command exited (${code})`); // not when the preview stopped it
       };
       p.on('error', (err) => {
         log.push('error', `✗ ${err.message}`);
         done(-1);
       });
       p.on('close', (code) => done(code ?? -1));
+      if (opts.background) {
+        setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          if (child === p) child = null;
+          server = p;
+          resolve(null); // still running: a foreground server
+        }, opts.background);
+      }
     });
   }
 
-  /** Which services answer on their port (any HTTP response counts, as in dev.sh). */
+  /** Which services answer on their port (any HTTP response counts). */
   async function probe() {
     const up = {};
-    await Promise.all(SERVICES.map(async (s) => {
+    await Promise.all(services().map(async (s) => {
       try {
-        await fetch(url(s.key) + s.ready, { signal: AbortSignal.timeout(3000) });
+        await fetch(url(s.key) + (s.ready ?? '/'), { signal: AbortSignal.timeout(3000) });
         up[s.key] = true;
       } catch {
         up[s.key] = false;
@@ -99,38 +118,37 @@ export function createPreview({ config, machines, openLog, onChange, activity })
     return up;
   }
 
-  /** dev.sh keeps a pid file per service it started; a service without a live one isn't coming up. */
-  function launched(key) {
-    try {
-      process.kill(Number(fs.readFileSync(path.join(work, '.dev', `${key}.pid`), 'utf8')), 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   /** Stops every service of the preview machine and ends the current session. */
   async function halt(wasRunning) {
-    if (fs.existsSync(work)) await machines.release(NAME, index).catch(() => undefined);
+    if (server) {
+      server.stopping = true;
+      kill(server);
+    }
+    server = null;
+    if (owner) await owner.machines.release(NAME, index).catch(() => undefined);
     endSession(wasRunning);
   }
 
-  /** Starts the preview of `job`, after stopping whatever ran before. Returns at once; progress is in the snapshot. */
-  function start(job) {
+  /** Starts the preview of `job` in `project` ({ def, machines }), after stopping whatever ran before. Returns at once. */
+  function start(project, job) {
+    const rt = project.def.runtime;
+    if (!rt?.start || !rt.services?.length) throw new Error(`${project.def.name} has no run setup yet: set it up in the project's settings`);
     if (!job.branch || !job.prs?.length) throw new Error(`#${job.issue} has no pull request to preview yet`);
-    if (['merged', 'closed'].includes(job.column)) throw new Error(`#${job.issue} is ${job.column}: preview main from your own checkout`);
+    if (['merged', 'closed'].includes(job.column)) throw new Error(`#${job.issue} is ${job.column}: preview its default branch from your own checkout`);
     const mine = ++gen;
     interrupt();
     const wasRunning = cur.status === 'running';
-    if (cur.status !== 'off') set({ status: 'stopping', step: cur.issue === job.issue ? 'stopping, to start again' : `stopping #${cur.issue}'s preview first`, up: {} });
+    const same = cur.project === project.def.slug && cur.job === job.id;
+    if (cur.status !== 'off') set({ status: 'stopping', step: same ? 'stopping, to start again' : `stopping #${cur.issue}'s preview first`, up: {} });
     enqueue(async () => {
       if (mine !== gen) return;
       await halt(wasRunning);
       if (mine !== gen) return;
-      const s = openLog(job);
+      owner = project;
+      const s = openLog(project, job);
       session = s;
-      set({ issue: job.issue, status: 'preparing', step: '', error: '', startedAt: Date.now(), runId: s.id, up: {} });
-      activity(`preview of #${job.issue} starting (${url('ui')}, ${url('admin')})`);
+      set({ project: project.def.slug, job: job.id, issue: job.issue, status: 'preparing', step: '', error: '', startedAt: Date.now(), runId: s.id, up: {} });
+      activity(`preview of #${job.issue} starting (${services().map((x) => url(x.key)).join(', ')})`);
       try {
         await bringUp(job, mine, s.log);
       } catch (err) {
@@ -145,55 +163,60 @@ export function createPreview({ config, machines, openLog, onChange, activity })
   }
 
   async function bringUp(job, mine, log) {
+    const { def, machines } = owner;
+    const rt = def.runtime;
     const note = (t) => log.push('system', t);
-    const withPr = new Set(job.prs.map((p) => config.repos.find((r) => r.github === p.repo)?.name).filter(Boolean));
-    const plan = Object.fromEntries(config.repos.map((r) => [r.name, { detach: withPr.has(r.name) ? `origin/${job.branch}` : 'origin/main' }]));
-    note(`── preview of #${job.issue}: ${[...withPr].map((r) => `${r} @ ${job.branch}`).join(', ')}; the rest @ main`);
+    const repoOf = (github) => def.repos.find((r) => r.github === github);
+    const withPr = new Set(job.prs.map((p) => repoOf(p.repo)?.name).filter(Boolean));
+    const plan = Object.fromEntries(def.repos.map((r) => [r.name, { detach: withPr.has(r.name) ? `origin/${job.branch}` : `origin/${r.defaultBranch}` }]));
+    note(`── preview of #${job.issue}: ${[...withPr].map((r) => `${r} @ ${job.branch}`).join(', ')}; the rest @ their default branch`);
 
     // Every start begins from a fresh copy of your dev database: nothing one preview created or migrated leaks into the next.
-    set({ step: `copying your database ${config.db.source} → collie_${NAME}` });
-    note(`── fresh database: ${config.db.source} → collie_${NAME}`);
-    await machines.refreshDatabase(NAME);
-    if (mine !== gen) return;
+    if (rt.db) {
+      set({ step: `copying your database ${rt.db.source}` });
+      note(`── fresh database from ${rt.db.source}`);
+      await machines.refreshDatabase(NAME);
+      if (mine !== gen) return;
+    }
     set({ step: 'checking out the PR branches' });
-    await machines.prepare(NAME, plan, note);
+    const work = await machines.prepare(NAME, plan, note);
     if (mine !== gen) return;
 
-    const env = { ...process.env, ...machines.env(NAME, index) };
-    set({ status: 'installing', step: 'installing the frontends\' dependencies' });
-    for (const dir of FRONTENDS) {
-      note(`── pnpm install in ${dir}`); // CI=true: no "remove node_modules?" prompt, which has no terminal to answer
-      const code = await stream(log, 'pnpm', ['install', '--frozen-lockfile'], { cwd: path.join(work, dir), env: { ...env, CI: 'true' } });
+    const env = { ...process.env, ...machines.env(NAME, index), CI: 'true' }; // CI: no prompts, nobody to answer them
+    set({ status: 'installing', step: 'installing dependencies' });
+    for (const step of rt.install ?? []) {
+      note(`── ${step.cwd ? `${step.cwd}: ` : ''}${step.run}`);
+      const code = await stream(log, step.run, { cwd: path.join(work, step.cwd ?? ''), env });
       if (mine !== gen) return;
-      if (code !== 0) throw new Error(`pnpm install failed in ${dir} (exit ${code})`);
+      if (code !== 0) throw new Error(`"${step.run}" failed${step.cwd ? ` in ${step.cwd}` : ''} (exit ${code})`);
     }
 
-    set({ status: 'starting', step: 'starting api, ui and admin' });
-    note('── scripts/dev.sh start api ui admin');
-    const code = await stream(log, 'bash', ['scripts/dev.sh', 'start', 'api', 'ui', 'admin'], { cwd: work, env, timeoutMs: 900_000 });
+    set({ status: 'starting', step: 'starting the services' });
+    const command = machines.fill(rt.start, NAME, index);
+    note(`── ${command}`);
+    // A command still running after 5 s is taken as a foreground server; one that ended has started them in the background.
+    const code = await stream(log, command, { cwd: work, env, background: 5000 });
     if (mine !== gen) return;
+    if (code) throw new Error(`the start command failed (exit ${code}): see the output above`);
 
-    // dev.sh gives up waiting after 3 minutes, and a first build (Maven downloading everything) can take longer: a
-    // service still starting is waited for. One that dev.sh refused (port taken, missing config) or that died fails
-    // now, even when something answers on its port: that something isn't this issue's code.
+    // A first build can take long: services still starting are waited for, up to waitMinutes.
     const deadline = Date.now() + waitMs;
     let up = await probe();
     for (;;) {
-      const dead = SERVICES.map((s) => s.key).filter((k) => !launched(k));
-      if (dead.length) throw new Error(`${dead.join(', ')} did not start${code ? ` (dev.sh exit ${code})` : ''}: see the output above and ${path.join(work, '.dev', 'logs')}`);
-      const down = SERVICES.map((s) => s.key).filter((k) => !up[k]);
+      const down = services().map((s) => s.key).filter((k) => !up[k]);
       if (!down.length) break;
-      if (Date.now() > deadline) throw new Error(`${down.join(', ')} did not answer within ${waitMs / 60_000} minutes; see ${path.join(work, '.dev', 'logs')}`);
+      if (code === null && !server) throw new Error(`the start command exited before ${down.join(', ')} answered: see the output above`);
+      if (Date.now() > deadline) throw new Error(`${down.join(', ')} did not answer within ${waitMs / 60_000} minutes: see the output above`);
       set({ up, step: `waiting for ${down.join(', ')}` });
       await new Promise((ok) => setTimeout(ok, 3000));
       if (mine !== gen) return;
       up = await probe();
     }
     set({ status: 'running', step: '', up });
-    note(`✓ running: storefront ${url('ui')} · admin ${url('admin')} · api ${url('api')}`);
-    note(`  service logs: ${path.join(work, '.dev', 'logs')}`);
+    note(`✓ running: ${services().map((s) => `${s.label || s.key} ${url(s.key)}`).join(' · ')}`);
     activity(`preview of #${job.issue} is running`);
-    if (openBrowser) for (const key of ['ui', 'admin']) await run('open', [url(key)]);
+    const open = services().filter((s) => s.open);
+    if (openBrowser) for (const s of open.length ? open : services().slice(0, 1)) await run('open', [url(s.key)]);
   }
 
   /** Stops the preview. Resolves once its services are down. */
@@ -208,7 +231,7 @@ export function createPreview({ config, machines, openLog, onChange, activity })
     return enqueue(async () => {
       await halt(wasRunning);
       if (mine !== gen) return; // a newer start has taken over
-      set({ issue: null, status: 'off', step: '', error: '', runId: null, up: {} });
+      set({ project: null, job: null, issue: null, status: 'off', step: '', error: '', runId: null, up: {} });
       activity(`preview of #${issue} stopped: ${why}`);
     });
   }
@@ -216,9 +239,16 @@ export function createPreview({ config, machines, openLog, onChange, activity })
   return {
     start,
     stop,
-    /** Clears what a factory that died left running on the preview machine. */
-    cleanup: () => enqueue(() => halt(false)),
-    issue: () => cur.issue,
-    snapshot: () => ({ ...cur, ports, urls: { api: url('api'), ui: url('ui'), admin: url('admin') }, logs: path.join(work, '.dev', 'logs') }),
+    /** Clears what a factory that died left running on each project's preview ports. */
+    cleanup: (projects) => enqueue(async () => {
+      for (const p of projects) await p.machines.release(NAME, index).catch(() => undefined);
+    }),
+    /** Whose preview runs: { project, job } or null. */
+    current: () => (cur.project ? { project: cur.project, job: cur.job } : null),
+    index,
+    snapshot: () => ({
+      ...cur,
+      services: services().map((s) => ({ key: s.key, label: s.label || s.key, url: url(s.key), open: !!s.open })),
+    }),
   };
 }

@@ -227,7 +227,8 @@ export function sessionEnv(base, extra) {
 
 /**
  * Starts a session. opts: { claude, cwd, env, prompt, systemFile, settingsFile, mcpFile, sessionId | resume, model,
- * disallowedTools, timeoutMs, log, terminal, token, onActivity(now | null), talkingMs }. talkingMs: a session opened for
+ * disallowedTools, timeoutMs, log, terminal, token, onActivity(now | null), talkingMs, endOnReport }. endOnReport: a talk
+ * ends as soon as a turn ends with its JSON report, instead of waiting talkingMs for another message. talkingMs: a session opened for
  * you to talk to (a plan discussion) waits that long for your first message, and that long after each one. The settings file must report to
  * /api/hooks/<token> (hookSettings). Without sessionId or resume it makes a new session id. Returns { kill(reason),
  * done: Promise<result>, pid, sessionId } where result is { ok, text, sessionId, costUsd, turns, error }.
@@ -256,6 +257,7 @@ export function startSession(opts) {
   let stoppedAt = 0; // its last turn ended then (0: working)
   let failure = '';
   let reportText = ''; // the last turn that ended with a JSON report: talking to the agent afterwards doesn't lose it
+  let turnReported = false; // the last turn ended with a report (endOnReport: the talk is over)
   let officePrompt = true; // the first prompt is the factory's; later ones are yours
   const nudged = new Set();
   let trustKeys = 0;
@@ -343,7 +345,8 @@ export function startSession(opts) {
         const text = String(b.last_assistant_message ?? '').trim();
         if (text) {
           result.text = text;
-          if (parseReport(text)) reportText = text;
+          turnReported = !!parseReport(text);
+          if (turnReported) reportText = text;
           const lines = text.split('\n');
           for (const [i, l] of lines.slice(0, 30).entries()) log.push('text', `${i === 0 ? '● ' : '  '}${l}`);
           if (lines.length > 30) log.push('text', `  … (${lines.length - 30} more lines)`);
@@ -408,7 +411,7 @@ export function startSession(opts) {
     if (!stoppedAt) return;
     const t = Date.now();
     if (t - stoppedAt < FINISH_GRACE_MS) return;
-    if (t - term.inputAt < talkingMs) {
+    if (t - term.inputAt < talkingMs && !(opts.endOnReport && turnReported)) {
       if (!nudged.has('talking')) {
         nudged.add('talking');
         now({ text: 'Waiting for you in the terminal', idle: true, waiting: true });
@@ -467,8 +470,8 @@ const allow = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDec
 export function refusal(toolName) {
   const message =
     toolName === 'Bash'
-      ? `The collie factory refused this command: Claude Code could not tell what it does, and nobody is there to approve it. Don't retry it as it is. ${SHELL_RULE}`
-      : `The collie factory refused this ${toolName || 'tool'} call: it needed a person's approval and nobody is there to give it. Do it another way, or report it as blocked.`;
+      ? `The software factory refused this command: Claude Code could not tell what it does, and nobody is there to approve it. Don't retry it as it is. ${SHELL_RULE}`
+      : `The software factory refused this ${toolName || 'tool'} call: it needed a person's approval and nobody is there to give it. Do it another way, or report it as blocked.`;
   return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message } } };
 }
 

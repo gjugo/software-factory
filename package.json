@@ -1,8 +1,8 @@
 {
-  "name": "collie-factory",
+  "name": "software-factory",
   "private": true,
   "type": "module",
-  "description": "The collie factory's server: its few dependencies give each agent a real terminal (pseudo-terminal + an xterm mirror).",
+  "description": "The software factory's server: its few dependencies give each agent a real terminal (pseudo-terminal + an xterm mirror).",
   "engines": {
     "node": ">=22"
   },

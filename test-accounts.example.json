@@ -1,9 +1,8 @@
 {
   "accounts": {
-    "consumerA": { "role": "consumer", "email": "you+consumer-a@example.com", "password": "" },
-    "consumerB": { "role": "consumer", "email": "you+consumer-b@example.com", "password": "" },
-    "providerA": { "role": "provider (Stripe test Connect onboarded)", "email": "you+provider-a@example.com", "password": "" },
-    "providerB": { "role": "provider (Stripe test Connect onboarded)", "email": "you+provider-b@example.com", "password": "" },
+    "userA": { "role": "user", "email": "you+user-a@example.com", "password": "" },
+    "userB": { "role": "user", "email": "you+user-b@example.com", "password": "" },
     "admin": { "role": "admin", "email": "you+admin@example.com", "password": "" }
-  }
+  },
+  "token": { "kind": "firebase", "apiKeyFile": "web/.env.local", "apiKeyVar": "NEXT_PUBLIC_FIREBASE_API_KEY" }
 }

@@ -1,80 +1,97 @@
-// Agents' machines, as in the original factory: every agent has a folder of its own, ~/.collie-factory/machines/<name>/,
-// with its own clones of the four repos and one worktree of each, laid out like your collie root:
+// Agents' machines: every agent has a folder of its own per project,
+// ~/.software-factory/projects/<slug>/machines/<agent>/, with its own clone of each of the project's repos and one
+// worktree of each:
 //
-//   repos/<repo>/                 the agent's clone (no checkout of its own), fetched before every task
-//   work/collie/                  worktree of eon-ideas/collie          ← every session runs here
-//   work/collie/collie-api/       worktree of collie-api                  (nested, like your real checkout;
-//   work/collie/collie-ui/        worktree of collie-ui                    collie's .gitignore ignores them)
-//   work/collie/collie-admin/     worktree of collie-admin
+//   repos/<repo>/              the agent's clone (no checkout of its own), fetched before every task
+//   work/<slug>/               where every session runs:
+//     side by side (no root)     work/<slug>/<repo>/ for each repo, plus a CLAUDE.md the factory writes about them
+//     nested (root set)          work/<slug>/ is the root repo's worktree; the others are work/<slug>/<repo>/
 //   tmp/   leftovers/
 //
-// Worktrees are re-pointed per task (node_modules, target/ and the local config files stay), and each machine runs its
-// own stack on its own ports with its own databases, so nothing it does touches your checkout or another agent.
+// Worktrees are re-pointed per task (node_modules, build output and the local config files stay), and each machine
+// runs its own stack on its own ports with its own databases, so nothing it does touches your checkouts or another
+// agent's.
 import fs from 'node:fs';
 import path from 'node:path';
-import { must, run } from './util.mjs';
+import { dbNames, fill, layout, localPath, machineVars, ports as projectPorts, prepareOrder, repoBy, runtimeEnv } from './projects.mjs';
+import { expandHome, must, run } from './util.mjs';
 
-export function createMachines({ config, home, collieRoot, factoryDir }) {
-  const repos = config.repos; // collie first: the children's worktrees live inside its worktree
-  const machineDir = (name) => path.join(home, 'machines', name);
-  const workDir = (name) => path.join(machineDir(name), 'work', 'collie');
-  const repoWork = (name, repo) => path.join(workDir(name), repo.path);
+/**
+ * project: { def, dir } (the definition may change while the server runs: it is read on every call).
+ * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock).
+ */
+export function createMachines({ project, home, factoryDir }) {
+  const def = () => project.def;
+  const machineDir = (name) => path.join(project.dir, 'machines', name);
+  const workDir = (name) => path.join(machineDir(name), 'work', def().slug);
+  const repoWork = (name, repo) => path.join(workDir(name), layout(def()).rel[repo.name]);
   const clone = (name, repo) => path.join(machineDir(name), 'repos', repo.name);
+  const base = (repo) => `origin/${repo.defaultBranch}`;
   const git = (cwd, args, timeoutMs = 300_000) => must('git', ['-C', cwd, ...args], { timeoutMs });
 
-  /** Machine n (1-based) gets API 8080+100n, UI 3000+100n, admin 3001+100n. The CEO's machine gets none. */
-  const ports = (index) => ({ api: 8080 + 100 * index, ui: 3000 + 100 * index, admin: 3001 + 100 * index });
+  const ports = (index) => projectPorts(def(), index);
 
   function env(name, index) {
     const tmp = path.join(machineDir(name), 'tmp');
     fs.mkdirSync(tmp, { recursive: true });
-    const p = ports(index);
     return {
       FACTORY_MACHINE: name,
       FACTORY_HOME: home,
+      FACTORY_PROJECT: def().slug,
+      FACTORY_PROJECT_DIR: project.dir,
       FACTORY_BIN: path.join(factoryDir, 'bin'),
       FACTORY_WORKDIR: workDir(name),
       FACTORY_TMP: tmp,
+      FACTORY_FORBIDDEN_HOSTS: (def().runtime?.forbiddenHosts ?? []).join('\n'),
       TMPDIR: tmp,
-      COLLIE_API_PORT: String(p.api),
-      COLLIE_UI_PORT: String(p.ui),
-      COLLIE_ADMIN_PORT: String(p.admin),
-      COLLIE_DEV_DB: `collie_${name}`,
-      FACTORY_TEST_DB: `eservices-test-${name}`,
-      // @QuarkusTest would otherwise take 8081 on every machine at once
-      QUARKUS_HTTP_TEST_PORT: '0',
-      QUARKUS_HTTP_TEST_SSL_PORT: '0',
+      ...runtimeEnv(def(), name, index),
       // long test runs (integration tests, E2E waiting for its lock) need more than Claude Code's 2-minute Bash default
       BASH_DEFAULT_TIMEOUT_MS: '600000',
       BASH_MAX_TIMEOUT_MS: '3600000',
     };
   }
 
+  /** The URL a machine clones a repo from: your checkout's origin when you have one (same protocol you use), else HTTPS. */
+  async function remoteUrl(repo) {
+    const local = localPath(repo);
+    if (local && fs.existsSync(path.join(local, '.git'))) {
+      const r = await run('git', ['-C', local, 'remote', 'get-url', 'origin']);
+      if (r.code === 0 && r.stdout.trim()) return r.stdout.trim();
+    }
+    return `https://github.com/${repo.github}.git`;
+  }
+
   /**
    * Puts every worktree where the task needs it. `plan[repoName]` is { branch, from } (check out `branch` from `from`),
    * { branch, from, keep: true, owner } (the local `branch` as it is, unless `from` has commits it lacks: unpushed work
-   * stays; on another machine than `owner`'s, `owner`'s local branch is fetched first) or { detach: 'origin/main' }.
-   * Repos missing from the plan are detached at origin/main.
+   * stays; on another machine than `owner`'s, `owner`'s local branch is fetched first) or { detach: <ref> }.
+   * Repos missing from the plan are detached at their default branch. Returns the session's working folder.
    */
   async function prepare(name, plan, note = () => undefined) {
+    const d = def();
     fs.mkdirSync(path.join(machineDir(name), 'repos'), { recursive: true });
-    for (const repo of repos) {
+    fs.mkdirSync(workDir(name), { recursive: true });
+    for (const repo of prepareOrder(d)) {
       const dir = repoWork(name, repo);
       if (!fs.existsSync(clone(name, repo))) {
         note(`cloning ${repo.github} for ${name}…`);
-        const local = path.join(collieRoot, repo.path);
-        const url = (await must('git', ['-C', local, 'remote', 'get-url', 'origin'])).trim();
-        await must('git', ['clone', '--no-checkout', '--reference-if-able', local, '--dissociate', url, clone(name, repo)], { timeoutMs: 900_000 });
+        const local = localPath(repo);
+        const ref = local && fs.existsSync(path.join(local, '.git')) ? ['--reference-if-able', local, '--dissociate'] : [];
+        await must('git', ['clone', '--no-checkout', ...ref, await remoteUrl(repo), clone(name, repo)], { timeoutMs: 900_000 });
       }
       await git(clone(name, repo), ['fetch', '--prune', '--quiet', 'origin']);
       if (!fs.existsSync(path.join(dir, '.git'))) {
         await git(clone(name, repo), ['worktree', 'prune']);
-        await git(clone(name, repo), ['worktree', 'add', '--detach', '--quiet', dir, 'origin/main']);
+        // The root's worktree goes into the work folder, which may already hold files (the other repos' worktrees, the
+        // factory's CLAUDE.md), so it is checked out next to it and moved in.
+        if (fs.existsSync(dir) && fs.readdirSync(dir).length) await adoptFolder(clone(name, repo), dir, base(repo));
+        else await git(clone(name, repo), ['worktree', 'add', '--detach', '--quiet', dir, base(repo)]);
       }
+      if (repo.name === d.root) excludeNested(clone(name, repo));
       await saveLeftovers(name, repo, dir);
       await git(dir, ['reset', '--hard', '--quiet']);
-      await git(dir, ['clean', '-fdq']); // untracked only: ignored files (node_modules, target, .env.local) stay
-      const want = plan[repo.name] ?? { detach: 'origin/main' };
+      await git(dir, ['clean', '-fdq']); // untracked only: ignored files (node_modules, build output, .env.local) and nested repos stay
+      const want = plan[repo.name] ?? { detach: base(repo) };
       if (want.detach) await git(dir, ['checkout', '--quiet', '--detach', want.detach]);
       else {
         const local = `refs/heads/${want.branch}`;
@@ -82,14 +99,54 @@ export function createMachines({ config, home, collieRoot, factoryDir }) {
         if (want.keep && want.owner && want.owner !== name) from = (await fetchOwnerBranch(dir, clone(want.owner, repo), want.branch)) ?? from;
         if (want.keep && (await refExists(dir, local)) && (!from || (await isAncestor(dir, from, local)))) await git(dir, ['checkout', '--quiet', want.branch]);
         else {
-          await keepCommits(dir, want.branch, from ?? 'origin/main', note);
-          await git(dir, ['checkout', '--quiet', '-B', want.branch, from ?? 'origin/main']);
+          await keepCommits(dir, want.branch, from ?? base(repo), note);
+          await git(dir, ['checkout', '--quiet', '-B', want.branch, from ?? base(repo)]);
         }
       }
     }
+    if (!d.root) writeWorkspaceNote(name);
     copyLocalFiles(name);
     await ensureDatabases(name, note);
     return workDir(name);
+  }
+
+  /** A worktree into a folder that already has files: checked out next to it, then its .git and files moved in. */
+  async function adoptFolder(cloneDir, dir, ref) {
+    const tmp = `${dir}.adopt-${Date.now()}`;
+    await git(cloneDir, ['worktree', 'add', '--detach', '--quiet', tmp, ref]);
+    for (const f of fs.readdirSync(tmp)) {
+      const to = path.join(dir, f);
+      if (fs.existsSync(to)) fs.rmSync(to, { recursive: true, force: true }); // the repo's own file wins over the factory's note
+      fs.renameSync(path.join(tmp, f), to);
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+    await git(cloneDir, ['worktree', 'repair', dir]);
+  }
+
+  /** The root repo ignores the nested repos' folders (in its clone's info/exclude, not in its .gitignore). */
+  function excludeNested(cloneDir) {
+    const file = path.join(cloneDir, '.git', 'info', 'exclude');
+    const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const want = def().repos.filter((r) => r.name !== def().root).map((r) => `/${r.name}/`).filter((l) => !have.split('\n').includes(l));
+    if (!want.length) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${have.trimEnd()}\n# software factory: the project's other repos\n${want.join('\n')}\n`);
+  }
+
+  /** Side by side, the work folder is no repo: a CLAUDE.md there tells every session what the repos are. */
+  function writeWorkspaceNote(name) {
+    const d = def();
+    const lines = [
+      `# ${d.name}`,
+      '',
+      "This folder is not a repository: it holds the project's repositories side by side, written by the software factory.",
+      "Each repository's own CLAUDE.md (and README) is the authority on its builds, tests and conventions.",
+      '',
+      ...d.repos.map((r) => `- \`${r.name}/\`: ${r.github} (default branch ${r.defaultBranch})`),
+      ...(d.runtime?.notes ? ['', '## Notes', '', d.runtime.notes] : []),
+      '',
+    ];
+    fs.writeFileSync(path.join(workDir(name), 'CLAUDE.md'), lines.join('\n'));
   }
 
   const refExists = async (dir, ref) => (await run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', ref])).code === 0;
@@ -121,14 +178,14 @@ export function createMachines({ config, home, collieRoot, factoryDir }) {
 
   /**
    * The work a session left in this machine's clones on `branch`: [{ repo, commits }] for each repo whose local branch
-   * has commits origin/main lacks. Read-only, so it is safe while the machine is busy.
+   * has commits its default branch lacks. Read-only, so it is safe while the machine is busy.
    */
   async function aheadOfMain(name, branch) {
     const out = [];
-    for (const repo of repos) {
+    for (const repo of def().repos) {
       const dir = repoWork(name, repo);
       if (!fs.existsSync(path.join(dir, '.git')) || !(await refExists(dir, `refs/heads/${branch}`))) continue;
-      const n = await countBetween(dir, 'origin/main', `refs/heads/${branch}`);
+      const n = await countBetween(dir, base(repo), `refs/heads/${branch}`);
       if (n) out.push({ repo: repo.github, commits: n });
     }
     return out;
@@ -141,7 +198,7 @@ export function createMachines({ config, home, collieRoot, factoryDir }) {
    */
   async function dropBranches(name, branches) {
     let dropped = 0;
-    for (const repo of repos) {
+    for (const repo of def().repos) {
       if (!fs.existsSync(clone(name, repo))) continue;
       const dir = repoWork(name, repo);
       const head = (await run('git', ['-C', dir, 'symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
@@ -160,12 +217,14 @@ export function createMachines({ config, home, collieRoot, factoryDir }) {
     fs.writeFileSync(path.join(out, `${repo.name}-${Date.now()}.patch`), diff.stdout);
   }
 
-  /** Your gitignored local config (.env.local, application.properties, service account), copied once per machine. */
+  /** Your gitignored local config (.env.local, application properties, keys), copied once per machine. */
   function copyLocalFiles(name) {
-    for (const rel of config.localFiles) {
-      const src = path.join(collieRoot, rel);
-      const dst = path.join(workDir(name), rel);
-      if (fs.existsSync(src) && !fs.existsSync(dst)) {
+    for (const f of def().runtime?.localFiles ?? []) {
+      const repo = repoBy(def(), f.repo);
+      if (!repo) continue;
+      const src = f.from ? expandHome(f.from) : localPath(repo) && path.join(localPath(repo), f.path);
+      const dst = path.join(repoWork(name, repo), f.path);
+      if (src && fs.existsSync(src) && !fs.existsSync(dst)) {
         fs.mkdirSync(path.dirname(dst), { recursive: true });
         fs.copyFileSync(src, dst);
         fs.chmodSync(dst, 0o600);
@@ -173,15 +232,16 @@ export function createMachines({ config, home, collieRoot, factoryDir }) {
     }
   }
 
-  // ---------- databases: collie_<name> (a copy of your local dev database) and eservices-test-<name> (empty) ----------
+  // ---------- databases (runtime.db): <dev> a copy of your local dev database, <test> empty ----------
 
-  const psql = (sql) => run('docker', ['exec', config.db.container, 'psql', '-U', config.db.user, '-tAc', sql]);
+  const psql = (sql) => run('docker', ['exec', def().runtime.db.container, 'psql', '-U', def().runtime.db.user, '-tAc', sql]);
   const dbExists = async (db) => (await psql(`select 1 from pg_database where datname='${db}'`)).stdout.trim() === '1';
 
   async function ensureDatabases(name, note, refresh = false) {
-    if (name === 'ceo') return; // the CEO only reads code
-    const { COLLIE_DEV_DB: dev, FACTORY_TEST_DB: test } = env(name, 0);
-    const { container: c, user: u, source } = config.db;
+    const db = def().runtime?.db;
+    if (!db || name === 'ceo' || name === 'setup') return; // they only read code
+    const { dev, test } = dbNames(def(), name);
+    const { container: c, user: u, source } = db;
     // --force: a service that is still shutting down may hold a connection
     if (refresh && (await dbExists(dev))) await must('docker', ['exec', c, 'dropdb', '--force', '-U', u, dev]);
     if (!(await dbExists(dev))) {
@@ -189,25 +249,34 @@ export function createMachines({ config, home, collieRoot, factoryDir }) {
       await must('docker', ['exec', c, 'createdb', '-U', u, dev]);
       await must('docker', ['exec', c, 'sh', '-c', `pg_dump -U ${u} ${source} | psql -q -U ${u} ${dev}`], { timeoutMs: 900_000 });
     }
-    if (!(await dbExists(test))) await must('docker', ['exec', c, 'createdb', '-U', u, test]);
+    if (test && !(await dbExists(test))) await must('docker', ['exec', c, 'createdb', '-U', u, test]);
   }
 
-  /** After a session: stop the machine's stack, and anything else still listening on its ports. */
+  /** After a session: run the project's stop command, then stop anything still listening on the machine's ports. */
   async function release(name, index) {
-    if (name === 'ceo') return;
+    if (!index) return;
     const e = { ...process.env, ...env(name, index) };
-    if (fs.existsSync(path.join(workDir(name), 'scripts', 'dev.sh'))) await run('bash', ['scripts/dev.sh', 'stop'], { cwd: workDir(name), env: e, timeoutMs: 60_000 });
-    for (const port of Object.values(ports(index))) {
-      const pids = (await run('lsof', [`-ti:${port}`, '-sTCP:LISTEN'])).stdout.split('\n').filter(Boolean);
-      for (const pid of pids) {
-        try {
-          process.kill(Number(pid), 'SIGTERM');
-        } catch {
-          // already gone
-        }
+    const stop = def().runtime?.stop;
+    if (stop && fs.existsSync(workDir(name))) await run('bash', ['-c', stop], { cwd: workDir(name), env: e, timeoutMs: 60_000 });
+    await killPorts(Object.values(ports(index)));
+  }
+
+  /** A runtime command with this machine's {{port.x}}, {{services}}, {{db.dev}}… filled in. */
+  const fillFor = (text, name, index) => fill(text, machineVars(def(), name, index));
+
+  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), machineDir };
+}
+
+/** Stops whatever listens on these ports. */
+export async function killPorts(list) {
+  for (const port of list) {
+    const pids = (await run('lsof', [`-ti:${port}`, '-sTCP:LISTEN'])).stdout.split('\n').filter(Boolean);
+    for (const pid of pids) {
+      try {
+        process.kill(Number(pid), 'SIGTERM');
+      } catch {
+        // already gone
       }
     }
   }
-
-  return { workDir, ports, env, prepare, release, dropBranches, aheadOfMain, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), machineDir };
 }

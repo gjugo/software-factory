@@ -21,7 +21,7 @@ export const SHELL_RULE =
   'Write Bash commands Claude Code can read: plain POSIX sh syntax, one step per command. The shell may be zsh, which does not word-split an unquoted $VAR: quote variables and never rely on splitting. No zsh-only expansions (${(f)…}, ${=…}, glob qualifiers), no arrays built from $(…), no eval or nested quoting tricks. Anything longer goes in a script file in $FACTORY_TMP, run with sh or node.';
 
 /** Signs the CEO's needs-info comments; the one kind of factory comment the sessions are shown. */
-export const CEO_SIGNATURE = "The collie factory's CEO";
+export const CEO_SIGNATURE = "The software factory's CEO";
 const MAX_COMMENT = 4000;
 /** One comment as a session reads it: who, when (UTC), and the text, cut when long. */
 const commentText = (c) => {
@@ -43,7 +43,7 @@ const commentsBlock = (job) =>
 const issueBlock = (job) => {
   const comments = commentsBlock(job);
   const labels = job.ghLabels?.length ? `Labels: ${job.ghLabels.join(', ')}` : '';
-  return [`Issue #${job.issue}: ${job.title}`, job.url, ...(labels ? [labels] : []), '', job.body?.trim() || '(no description)', ...(comments ? ['', 'Comments (decisions made here override the description):', '', comments] : [])].join('\n');
+  return [`Issue ${job.repo ?? ''}#${job.issue}: ${job.title}`, job.url, ...(labels ? [labels] : []), '', job.body?.trim() || '(no description)', ...(comments ? ['', 'Comments (decisions made here override the description):', '', comments] : [])].join('\n');
 };
 /** The plan the manager approved, with its mockups as files on this laptop; '' when the issue had no plan stage. */
 const planBlock = (job) => {
@@ -96,7 +96,7 @@ export function continueTask(job, why, resumed) {
   return joinLines([
     resumed
       ? 'Your session ended before you opened a pull request, so the build is not finished.'
-      : `You are finishing the build of issue #${job.issue}. The previous session ended before opening a pull request. Its commits are on ${job.branch}, checked out in your workspace: read the issue, then run git log origin/main..HEAD in each repo to see what was done.`,
+      : `You are finishing the build of issue #${job.issue}. The previous session ended before opening a pull request. Its commits are on ${job.branch}, checked out in your workspace: read the issue, then run git log origin/<default branch>..HEAD in each repo to see what was done.`,
     '',
     why,
     '',
@@ -160,7 +160,7 @@ export function planTask(job, { resumed, discuss, note }) {
 
 export function ceoTask({ inbox, chat, board, workers, maxWorkers }) {
   const parts = [`The board now:\n${board}`, `Agents working at once: ${workers} (max ${maxWorkers}).`];
-  if (inbox.length) parts.push(`New issues to triage:\n\n${inbox.map((j) => issueBlock(j)).join('\n\n---\n\n')}`);
+  if (inbox.length) parts.push(`New issues to triage (each with its id in brackets: use it as "issue" in your report):\n\n${inbox.map((j) => `[${j.id ?? j.issue}] ${issueBlock(j)}`).join('\n\n---\n\n')}`);
   else parts.push('No new issues to triage.');
   if (chat.length) parts.push(`The manager's message${chat.length > 1 ? 's' : ''} (you may file issues for what they ask):\n${chat.map((c) => `> ${c.text}`).join('\n\n')}`);
   else parts.push('No message from the manager: do not file new issues.');
@@ -179,4 +179,46 @@ export function imagesNote(images) {
   ].join('\n');
 }
 
-export const auditTask = () => 'Run the full security audit of collie as your instructions describe, then end with your JSON report.';
+export const auditTask = (name) => `Run the full security audit of ${name} as your instructions describe, then end with your JSON report.`;
+
+// ---------- the project, as the role prompts describe it ----------
+
+/** The repos and how they sit in the workspace. */
+export function reposBlock(def, workdir) {
+  const where = (r) => (def.root ? (r.name === def.root ? workdir : `${workdir}/${r.name}`) : `${workdir}/${r.name}`);
+  return joinLines([
+    def.root
+      ? `${workdir} is a worktree of ${repoOf(def, def.root).github}; the project's other repos are worktrees nested inside it.`
+      : `${workdir} holds the project's repos side by side (the folder itself is no repo; its CLAUDE.md lists them).`,
+    ...def.repos.map((r) => `- ${r.name}: ${r.github}, default branch ${r.defaultBranch}, at ${where(r)}`),
+    'Read the CLAUDE.md (and README) of every repo you touch before you touch it: they are the authority on builds, test gates and conventions.',
+  ]);
+}
+const repoOf = (def, name) => def.repos.find((r) => r.name === name);
+
+/**
+ * How to run the project on this machine: its ports, start and stop, databases, E2E and test accounts, from the
+ * project's runtime (the setup agent's proposal, as the manager saved it).
+ */
+export function runtimeBlock(def, { ports, db, env, start, stop, accounts }) {
+  const rt = def.runtime ?? {};
+  const services = rt.services ?? [];
+  if (!services.length) {
+    return joinLines([
+      'This project has no run setup in the factory: there is no stack to start for you. Verify with each repo\'s own builds and tests, and by reading the code. Never leave a long-running server behind.',
+      rt.notes ? `\nProject notes:\n${rt.notes}` : '',
+    ]);
+  }
+  const envKeys = Object.keys(rt.env ?? {});
+  return joinLines([
+    `Your stack has its own ports, never the defaults: ${services.map((s) => `${s.label || s.key} http://localhost:${ports[s.key]} ($FACTORY_PORT_${s.key.toUpperCase()})`).join(', ')}.`,
+    start ? `Start it from your workspace with: ${start}` : 'Start the services you need yourself, on those ports.',
+    'Start only what the work needs (nothing for unit tests, lint and type checks), and stop it before you finish' + (stop ? `: ${stop}.` : '.') + ' The factory also stops anything still listening on your ports after the session.',
+    db.dev ? `Databases (Postgres in the shared docker container "${rt.db.container}"): your dev database ${db.dev} ($FACTORY_DEV_DB, a copy of the manager's local ${rt.db.source})${db.test ? `, your test database ${db.test} ($FACTORY_TEST_DB)` : ''}. Never touch another database.` : '',
+    envKeys.length ? `Set in your environment for the project's scripts: ${envKeys.map((k) => `${k}=${env[k] ?? ''}`).join(', ')}.` : '',
+    `E2E runs only through the factory's lock (one E2E run at a time on this laptop): "$FACTORY_BIN/e2e.sh" <the E2E command>. Waiting for the lock is expected.${rt.e2e ? ` ${rt.e2e}` : ''}`,
+    accounts ? 'Test accounts: node "$FACTORY_BIN/account.mjs" list | <role> email | <role> password | <role> token. Never read the accounts file itself.' : 'There are no test accounts configured: use what the local stack creates, or sign up fresh accounts on your own stack.',
+    `Browser checks: the Playwright tools (mcp__playwright__*) against your ports.`,
+    rt.notes ? `\nProject notes (from the project's setup):\n${rt.notes}` : '',
+  ]);
+}

@@ -68,10 +68,10 @@ test('planImages keeps image files inside the allowed folders only, symlinks out
 });
 
 test("the planner may write in its run's output folder, not in the repos", () => {
-  const env = { FACTORY_ROLE: 'plan', FACTORY_WORKDIR: '/m/work/collie', FACTORY_TMP: '/m/tmp', FACTORY_OUT: '/runs/r1/out' };
+  const env = { FACTORY_ROLE: 'plan', FACTORY_WORKDIR: '/m/work/shop', FACTORY_TMP: '/m/tmp', FACTORY_OUT: '/runs/r1/out' };
   assert.equal(check({ tool_name: 'Write', tool_input: { file_path: '/runs/r1/out/home.txt' } }, env), null);
   assert.match(check({ tool_name: 'Write', tool_input: { file_path: '/runs/r2/out/x.txt' } }, env), /don't change files/);
-  assert.match(check({ tool_name: 'Edit', tool_input: { file_path: '/m/work/collie/collie-ui/app/page.tsx' } }, env), /don't change files/);
+  assert.match(check({ tool_name: 'Edit', tool_input: { file_path: '/m/work/shop/web/app/page.tsx' } }, env), /don't change files/);
   assert.match(check({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' } }, env), /don't commit/);
 });
 

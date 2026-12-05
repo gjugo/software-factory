@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-11-17T10:08:44.062Z",
-  "title": "Design System: Collie factory",
+  "title": "Design System: Software factory",
   "extensions": {
     "colorMeta": {
       "accent": {
@@ -634,7 +634,7 @@
       "kind": "custom",
       "refersTo": "terminal",
       "description": "Live session output; dark palette in both schemes.",
-      "html": "<div class=\"ds-term\">Reading collie-ui/src/app/page.tsx\n<span class=\"ds-tool\">→ Bash pnpm test</span>\n<span class=\"ds-dim\">  41 passed</span>\n<span class=\"ds-err\">error: lint failed</span></div>",
+      "html": "<div class=\"ds-term\">Reading web/src/app/page.tsx\n<span class=\"ds-tool\">→ Bash pnpm test</span>\n<span class=\"ds-dim\">  41 passed</span>\n<span class=\"ds-err\">error: lint failed</span></div>",
       "css": ".ds-term{background:var(--term-bg,#0d0e10);color:var(--term-text,#d6d8dd);font:12px/1.55 ui-monospace,Menlo,monospace;padding:12px 16px 24px 24px;white-space:pre-wrap;border-radius:6px}.ds-tool{color:var(--term-tool,#8cc4ff)}.ds-dim{color:var(--term-dim,#8b9099)}.ds-err{color:var(--term-error,#ff8f86)}"
     }
   ],

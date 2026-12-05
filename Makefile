@@ -1,15 +1,15 @@
-# Start, stop and watch the collie factory server. Run from factory/ (`make start`) or anywhere (`make -C factory start`).
+# Start, stop and watch the software factory server. Run from the repo (`make start`) or anywhere (`make -C <repo> start`).
 # Flags for start: `make start DRY=1` (dry run), `make start LAN=1` (dashboard on the local network).
 
-# Port and state folder come from config.json (FACTORY_HOME overrides the folder), as in server.mjs.
-PORT     := $(shell node -p "require('./config.json').port")
+# Port and state folder come from config.json and ~/.software-factory/config.json (FACTORY_HOME overrides the folder).
 HOME_DIR := $(or $(FACTORY_HOME),$(shell node -p "require('./config.json').home.replace(/^~/, require('os').homedir())"))
+PORT     := $(shell node -p "try { require('$(HOME_DIR)/config.json').port ?? require('./config.json').port } catch { require('./config.json').port }")
 LOG      := $(HOME_DIR)/server.log
 URL      := http://127.0.0.1:$(PORT)
 FLAGS    := $(if $(DRY),--dry-run) $(if $(LAN),--lan)
 UP       := curl -sf -o /dev/null $(URL)/api/state
 
-.PHONY: start stop restart status logs open help
+.PHONY: start stop restart status logs open help test
 .DEFAULT_GOAL := help
 
 help:
@@ -23,9 +23,6 @@ help:
 # gh sign-in is checked by the server itself; a failed start shows its message from the log.
 start:
 	@if $(UP); then echo "Already running: $(URL)"; exit 0; fi; \
-	node bin/gcloud-check.mjs || { \
-	  if [ -t 0 ]; then echo "Opening gcloud auth login..."; gcloud auth login || exit 1; \
-	  else echo "Sign in later from the dashboard, or run gcloud auth login."; fi; }; \
 	[ -d node_modules/@lydell/node-pty ] || npm ci --no-fund --no-audit; \
 	mkdir -p $(HOME_DIR); \
 	nohup node server.mjs $(FLAGS) >> $(LOG) 2>&1 & \
@@ -48,3 +45,6 @@ logs:
 
 open:
 	@open $(URL)
+
+test:
+	@node --test

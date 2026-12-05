@@ -1,0 +1,84 @@
+// Small helpers shared by the factory's modules: running commands, slugs, reading an agent's JSON report.
+import { spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+
+/** Runs a command and collects its output. Never throws: look at `code`. */
+export function run(cmd, args, { cwd, input, env, timeoutMs = 120_000 } = {}) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    const p = spawn(cmd, args, { cwd, env: env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    };
+    p.stdout.on('data', (d) => (stdout += d));
+    p.stderr.on('data', (d) => (stderr += d));
+    p.on('error', (err) => {
+      stderr += err.message;
+      finish(-1);
+    });
+    p.on('close', (code) => finish(code ?? -1));
+    p.stdin.on('error', () => undefined);
+    p.stdin.end(input ?? '');
+  });
+}
+
+/** Like run(), but returns stdout and throws with stderr when the command fails. */
+export async function must(cmd, args, opts) {
+  const r = await run(cmd, args, opts);
+  if (r.code !== 0) throw new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+  return r.stdout;
+}
+
+export const expandHome = (p) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+
+export const slug = (s) =>
+  String(s)
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/[\s_-]+/g, '-')
+    .slice(0, 40)
+    .replace(/-+$/, '') || 'work';
+
+/** Joins lines, collapsing the runs of blank lines that empty optional parts leave behind. */
+export const joinLines = (lines) => lines.filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+
+export const oneLine = (s, n = 200) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/** The JSON report an agent ends its final message with (the last ```json block), or null. */
+export function parseReport(text) {
+  const blocks = [...String(text ?? '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
+  for (const m of blocks.reverse()) {
+    try {
+      return JSON.parse(m[1]);
+    } catch {
+      // try the one before
+    }
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Replaces every given secret in a text with its first 4 characters and "…[redacted]". */
+export function redactor(secrets) {
+  const list = [...new Set(secrets.filter((s) => s && s.length >= 6))].sort((a, b) => b.length - a.length);
+  return (text) => {
+    let out = String(text ?? '');
+    for (const s of list) out = out.split(s).join(`${s.slice(0, 4)}…[redacted]`);
+    return out;
+  };
+}

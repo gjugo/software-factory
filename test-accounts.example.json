@@ -1,0 +1,9 @@
+{
+  "accounts": {
+    "consumerA": { "role": "consumer", "email": "you+consumer-a@example.com", "password": "" },
+    "consumerB": { "role": "consumer", "email": "you+consumer-b@example.com", "password": "" },
+    "providerA": { "role": "provider (Stripe test Connect onboarded)", "email": "you+provider-a@example.com", "password": "" },
+    "providerB": { "role": "provider (Stripe test Connect onboarded)", "email": "you+provider-b@example.com", "password": "" },
+    "admin": { "role": "admin", "email": "you+admin@example.com", "password": "" }
+  }
+}

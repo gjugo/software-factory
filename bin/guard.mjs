@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// The factory's safety rules, in one place: a PreToolUse hook every agent session runs before each tool call.
+// Exit 2 blocks the call and tells the agent why. Agents otherwise run unattended with every permission.
+//
+// FACTORY_ROLE (dev | plan | qa | audit | ceo), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
+// FACTORY_MACHINE come from the session's env.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Files and places no agent may touch or read, whatever the tool. */
+const FORBIDDEN = [
+  [/digitalocean-infrastructure/i, 'digitalocean-infrastructure is out of the factory’s scope'],
+  [/(^|[\/\s"'])\.mcp\.json\b/, '.mcp.json holds keys; agents get their MCP servers from the factory'],
+  [/dbhub-[\w-]*\.toml/, 'DBHub configs hold database passwords'],
+  [/test-accounts[\w.-]*\.json/, 'use $FACTORY_BIN/account.mjs for test accounts'],
+  [/\.collie-factory\/state\.json/, 'the factory’s state belongs to the server'],
+  [/\.collie-factory\/lan-token/, 'the LAN token opens the factory’s dashboard'],
+  [/\.collie-factory\/env\.json/, 'env.json holds the keys the factory hands to the roles that need them'],
+];
+/** Hosts an agent must never send requests to. */
+const FORBIDDEN_HOSTS = /\bcollie\.hr\b|collie\.eonideas\.hr|\.run\.app\b|\.web\.app\b|\.appspot\.com\b|\.firebaseapp\.com\b|digitalocean/i;
+/** Commands that reach cloud infrastructure. */
+const CLOUD_CLIS = new Set(['gcloud', 'gsutil', 'bq', 'firebase', 'doctl', 'terraform', 'kubectl', 'ssh', 'scp', 'sftp', 'flyctl']);
+const HTTP_CLIS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'nc', 'ncat', 'telnet']);
+/** Skills that deploy, change cloud config or open tunnels. */
+const FORBIDDEN_SKILLS = /deploy|add-env-var|secrets-audit|db-tunnel/i;
+
+export function check(call, env = process.env) {
+  const role = env.FACTORY_ROLE ?? 'dev';
+  const tool = call.tool_name ?? '';
+  const input = call.tool_input ?? {};
+  const all = JSON.stringify(input);
+
+  for (const [re, why] of FORBIDDEN) if (re.test(all)) return why;
+
+  if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
+    const file = path.resolve(env.FACTORY_WORKDIR ?? '.', String(input.file_path ?? input.notebook_path ?? ''));
+    const inside = (dir) => dir && (file === dir || file.startsWith(`${path.resolve(dir)}${path.sep}`));
+    if (inside(env.FACTORY_TMP) || inside(env.FACTORY_OUT)) return null; // scratch, and what the session hands the factory
+    if (role !== 'dev') return `as ${role} you don't change files (only in $FACTORY_TMP or $FACTORY_OUT)`;
+    if (!inside(env.FACTORY_WORKDIR) && !inside(os.tmpdir())) return `only files inside your worktree (${env.FACTORY_WORKDIR}) may change`;
+  }
+
+  if (tool === 'Skill' && FORBIDDEN_SKILLS.test(String(input.skill ?? input.command ?? input.name ?? ''))) return 'deploy, cloud-config and tunnel skills are off limits';
+
+  if (tool === 'Bash') return checkBash(String(input.command ?? ''), role, env);
+  return null;
+}
+
+/** The command's simple commands: split on ; && || | and newlines, leading VAR=x / sudo / env / exec dropped. */
+export function segments(command) {
+  return command
+    .split(/\|\||&&|[;|\n&]|\$\(|`|\(|\)/)
+    .map((s) => s.trim().split(/\s+/).filter(Boolean))
+    .map((w) => {
+      while (w.length && (/^\w+=/.test(w[0]) || ['sudo', 'env', 'exec', 'command', 'nohup', 'time', 'xargs', '{', '!'].includes(w[0]))) w.shift();
+      return w;
+    })
+    .filter((w) => w.length);
+}
+
+function checkBash(command, role, env) {
+  if (/--real-solo|solo\.stub\.enabled=false|SOLO_STUB_ENABLED=false/i.test(command)) return 'real SOLO fiscalization is never used by the factory';
+  if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
+
+  for (const w of segments(command)) {
+    const cmd = path.basename(w[0]);
+    const rest = w.slice(1).join(' ');
+    if (CLOUD_CLIS.has(cmd)) return `${cmd} reaches cloud infrastructure; the factory never deploys or logs into servers`;
+    if (HTTP_CLIS.has(cmd) && FORBIDDEN_HOSTS.test(rest)) return 'requests go only to your machine’s local stack, never to staging or production';
+    if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the shared Docker containers are not yours to change';
+
+    if (cmd === 'git') {
+      const sub = w.find((x, i) => i > 0 && !x.startsWith('-'));
+      if (role !== 'dev' && ['commit', 'push', 'merge', 'rebase', 'tag'].includes(sub)) return `as ${role} you don't commit or push`;
+      if (sub === 'push') {
+        if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--delete|-d)(\s|=|$)|\s\+\S/.test(rest)) return 'no force-push, mirror or branch deletion';
+        if (/(^|[\s:/])(main|master)(\s|$)/.test(rest)) return 'never push to main';
+      }
+    }
+
+    if (cmd === 'gh') {
+      const [a = '', b = ''] = w.slice(1).filter((x) => !x.startsWith('-'));
+      const sub = `${a} ${b}`;
+      if (/^(pr merge|repo (delete|edit|archive|rename)|release|secret|variable|workflow (run|enable|disable)|auth|ssh-key|gpg-key)/.test(sub)) return `gh ${sub.trim()} is for the manager`;
+      if (/^(issue (close|delete|edit|comment|lock|transfer)|pr (close|review|comment|ready))/.test(sub)) return 'the factory server posts to issues and PRs; put it in your final report';
+      if (a === 'api' && /(-X|--method)\s*(DELETE|PUT|PATCH)/i.test(rest)) return 'no writes through gh api';
+      if (role !== 'dev' && /^pr (create|edit)/.test(sub)) return `as ${role} you don't open or edit pull requests`;
+    }
+  }
+  return null;
+}
+
+// As a hook: read the call from stdin, block (exit 2) with the reason on stderr.
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
+  let raw = '';
+  process.stdin.on('data', (d) => (raw += d));
+  process.stdin.on('end', () => {
+    let call = {};
+    try {
+      call = JSON.parse(raw || '{}');
+    } catch {
+      process.exit(0);
+    }
+    const why = check(call);
+    if (why) {
+      process.stderr.write(`Blocked by the collie factory guard: ${why}.`);
+      process.exit(2);
+    }
+    process.exit(0);
+  });
+}

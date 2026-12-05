@@ -1,0 +1,689 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-17T10:08:44.062Z",
+  "title": "Design System: Collie factory",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Deep Teal",
+        "canonical": "#0f766e",
+        "dark": "#3cc4b3",
+        "tonalRamp": [
+          "oklch(15% 0.086 186.4)",
+          "oklch(26% 0.086 186.4)",
+          "oklch(37% 0.086 186.4)",
+          "oklch(48% 0.086 186.4)",
+          "oklch(59% 0.086 186.4)",
+          "oklch(70% 0.086 186.4)",
+          "oklch(82% 0.086 186.4)",
+          "oklch(95% 0.086 186.4)"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Teal Ink",
+        "canonical": "#0f766e",
+        "dark": "#5fd3c3",
+        "tonalRamp": [
+          "oklch(15% 0.086 186.4)",
+          "oklch(26% 0.086 186.4)",
+          "oklch(37% 0.086 186.4)",
+          "oklch(48% 0.086 186.4)",
+          "oklch(59% 0.086 186.4)",
+          "oklch(70% 0.086 186.4)",
+          "oklch(82% 0.086 186.4)",
+          "oklch(95% 0.086 186.4)"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Teal Wash",
+        "canonical": "#e3f3f0",
+        "dark": "rgba(60, 196, 179, .13)",
+        "tonalRamp": [
+          "oklch(15% 0.017 183.5)",
+          "oklch(26% 0.017 183.5)",
+          "oklch(37% 0.017 183.5)",
+          "oklch(48% 0.017 183.5)",
+          "oklch(59% 0.017 183.5)",
+          "oklch(70% 0.017 183.5)",
+          "oklch(82% 0.017 183.5)",
+          "oklch(95% 0.017 183.5)"
+        ]
+      },
+      "on-accent": {
+        "role": "primary",
+        "displayName": "On Teal",
+        "canonical": "#ffffff",
+        "dark": "#062520",
+        "tonalRamp": [
+          "oklch(15% 0.000 89.9)",
+          "oklch(26% 0.000 89.9)",
+          "oklch(37% 0.000 89.9)",
+          "oklch(48% 0.000 89.9)",
+          "oklch(59% 0.000 89.9)",
+          "oklch(70% 0.000 89.9)",
+          "oklch(82% 0.000 89.9)",
+          "oklch(95% 0.000 89.9)"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Needs-you Amber",
+        "canonical": "#a85507",
+        "dark": "#f2ad4e",
+        "tonalRamp": [
+          "oklch(15% 0.133 54.0)",
+          "oklch(26% 0.133 54.0)",
+          "oklch(37% 0.133 54.0)",
+          "oklch(48% 0.133 54.0)",
+          "oklch(59% 0.133 54.0)",
+          "oklch(70% 0.133 54.0)",
+          "oklch(82% 0.133 54.0)",
+          "oklch(95% 0.133 54.0)"
+        ]
+      },
+      "amber-soft": {
+        "role": "secondary",
+        "displayName": "Amber Wash",
+        "canonical": "#fcf1df",
+        "dark": "rgba(242, 173, 78, .13)",
+        "tonalRamp": [
+          "oklch(15% 0.027 80.3)",
+          "oklch(26% 0.027 80.3)",
+          "oklch(37% 0.027 80.3)",
+          "oklch(48% 0.027 80.3)",
+          "oklch(59% 0.027 80.3)",
+          "oklch(70% 0.027 80.3)",
+          "oklch(82% 0.027 80.3)",
+          "oklch(95% 0.027 80.3)"
+        ]
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "Failing Red",
+        "canonical": "#b42318",
+        "dark": "#ff8a80",
+        "tonalRamp": [
+          "oklch(15% 0.160 29.5)",
+          "oklch(26% 0.160 29.5)",
+          "oklch(37% 0.160 29.5)",
+          "oklch(48% 0.160 29.5)",
+          "oklch(59% 0.160 29.5)",
+          "oklch(70% 0.160 29.5)",
+          "oklch(82% 0.160 29.5)",
+          "oklch(95% 0.160 29.5)"
+        ]
+      },
+      "red-soft": {
+        "role": "secondary",
+        "displayName": "Red Wash",
+        "canonical": "#fdecea",
+        "dark": "rgba(255, 138, 128, .13)",
+        "tonalRamp": [
+          "oklch(15% 0.019 25.6)",
+          "oklch(26% 0.019 25.6)",
+          "oklch(37% 0.019 25.6)",
+          "oklch(48% 0.019 25.6)",
+          "oklch(59% 0.019 25.6)",
+          "oklch(70% 0.019 25.6)",
+          "oklch(82% 0.019 25.6)",
+          "oklch(95% 0.019 25.6)"
+        ]
+      },
+      "green": {
+        "role": "secondary",
+        "displayName": "Passed Green",
+        "canonical": "#157a3c",
+        "dark": "#6ad48e",
+        "tonalRamp": [
+          "oklch(15% 0.130 150.7)",
+          "oklch(26% 0.130 150.7)",
+          "oklch(37% 0.130 150.7)",
+          "oklch(48% 0.130 150.7)",
+          "oklch(59% 0.130 150.7)",
+          "oklch(70% 0.130 150.7)",
+          "oklch(82% 0.130 150.7)",
+          "oklch(95% 0.130 150.7)"
+        ]
+      },
+      "green-soft": {
+        "role": "secondary",
+        "displayName": "Green Wash",
+        "canonical": "#e5f5eb",
+        "dark": "rgba(106, 212, 142, .13)",
+        "tonalRamp": [
+          "oklch(15% 0.021 158.6)",
+          "oklch(26% 0.021 158.6)",
+          "oklch(37% 0.021 158.6)",
+          "oklch(48% 0.021 158.6)",
+          "oklch(59% 0.021 158.6)",
+          "oklch(70% 0.021 158.6)",
+          "oklch(82% 0.021 158.6)",
+          "oklch(95% 0.021 158.6)"
+        ]
+      },
+      "violet": {
+        "role": "secondary",
+        "displayName": "CEO Violet",
+        "canonical": "#6b3fc9",
+        "dark": "#b39dfa",
+        "tonalRamp": [
+          "oklch(15% 0.160 292.1)",
+          "oklch(26% 0.160 292.1)",
+          "oklch(37% 0.160 292.1)",
+          "oklch(48% 0.160 292.1)",
+          "oklch(59% 0.160 292.1)",
+          "oklch(70% 0.160 292.1)",
+          "oklch(82% 0.160 292.1)",
+          "oklch(95% 0.160 292.1)"
+        ]
+      },
+      "violet-soft": {
+        "role": "secondary",
+        "displayName": "Violet Wash",
+        "canonical": "#f0ebfc",
+        "dark": "rgba(179, 157, 250, .14)",
+        "tonalRamp": [
+          "oklch(15% 0.023 299.4)",
+          "oklch(26% 0.023 299.4)",
+          "oklch(37% 0.023 299.4)",
+          "oklch(48% 0.023 299.4)",
+          "oklch(59% 0.023 299.4)",
+          "oklch(70% 0.023 299.4)",
+          "oklch(82% 0.023 299.4)",
+          "oklch(95% 0.023 299.4)"
+        ]
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Page",
+        "canonical": "#f6f6f7",
+        "dark": "#0e0f11",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#ffffff",
+        "dark": "#16171a",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Surface 2",
+        "canonical": "#f0f0f2",
+        "dark": "#1b1c20",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover",
+        "canonical": "#ebebee",
+        "dark": "#222328",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e3e3e7",
+        "dark": "#28292e",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#cfcfd5",
+        "dark": "#3a3b42",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#18181b",
+        "dark": "#ececef",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#4b4b53",
+        "dark": "#b9b9c0",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "text-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#6a6a73",
+        "dark": "#8f8f98",
+        "tonalRamp": [
+          "#18181b",
+          "#4b4b53",
+          "#6a6a73",
+          "#cfcfd5",
+          "#e3e3e7",
+          "#ebebee",
+          "#f0f0f2",
+          "#f6f6f7"
+        ]
+      },
+      "term-bg": {
+        "role": "neutral",
+        "displayName": "Terminal Black",
+        "canonical": "#0d0e10",
+        "dark": "#0a0b0d",
+        "tonalRamp": [
+          "oklch(15% 0.005 264.4)",
+          "oklch(26% 0.005 264.4)",
+          "oklch(37% 0.005 264.4)",
+          "oklch(48% 0.005 264.4)",
+          "oklch(59% 0.005 264.4)",
+          "oklch(70% 0.005 264.4)",
+          "oklch(82% 0.005 264.4)",
+          "oklch(95% 0.005 264.4)"
+        ]
+      },
+      "term-text": {
+        "role": "neutral",
+        "displayName": "Terminal Text",
+        "canonical": "#d6d8dd",
+        "dark": "#d6d8dd",
+        "tonalRamp": [
+          "oklch(15% 0.007 268.5)",
+          "oklch(26% 0.007 268.5)",
+          "oklch(37% 0.007 268.5)",
+          "oklch(48% 0.007 268.5)",
+          "oklch(59% 0.007 268.5)",
+          "oklch(70% 0.007 268.5)",
+          "oklch(82% 0.007 268.5)",
+          "oklch(95% 0.007 268.5)"
+        ]
+      },
+      "term-dim": {
+        "role": "neutral",
+        "displayName": "Terminal Dim",
+        "canonical": "#8b9099",
+        "dark": "#8b9099",
+        "tonalRamp": [
+          "oklch(15% 0.015 262.4)",
+          "oklch(26% 0.015 262.4)",
+          "oklch(37% 0.015 262.4)",
+          "oklch(48% 0.015 262.4)",
+          "oklch(59% 0.015 262.4)",
+          "oklch(70% 0.015 262.4)",
+          "oklch(82% 0.015 262.4)",
+          "oklch(95% 0.015 262.4)"
+        ]
+      },
+      "term-tool": {
+        "role": "tertiary",
+        "displayName": "Terminal Tool Blue",
+        "canonical": "#8cc4ff",
+        "dark": "#8cc4ff",
+        "tonalRamp": [
+          "oklch(15% 0.102 250.5)",
+          "oklch(26% 0.102 250.5)",
+          "oklch(37% 0.102 250.5)",
+          "oklch(48% 0.102 250.5)",
+          "oklch(59% 0.102 250.5)",
+          "oklch(70% 0.102 250.5)",
+          "oklch(82% 0.102 250.5)",
+          "oklch(95% 0.102 250.5)"
+        ]
+      },
+      "term-error": {
+        "role": "tertiary",
+        "displayName": "Terminal Error",
+        "canonical": "#ff8f86",
+        "dark": "#ff8f86",
+        "tonalRamp": [
+          "oklch(15% 0.137 25.6)",
+          "oklch(26% 0.137 25.6)",
+          "oklch(37% 0.137 25.6)",
+          "oklch(48% 0.137 25.6)",
+          "oklch(59% 0.137 25.6)",
+          "oklch(70% 0.137 25.6)",
+          "oklch(82% 0.137 25.6)",
+          "oklch(95% 0.137 25.6)"
+        ]
+      },
+      "term-system": {
+        "role": "tertiary",
+        "displayName": "Terminal System",
+        "canonical": "#b9a6ff",
+        "dark": "#b9a6ff",
+        "tonalRamp": [
+          "oklch(15% 0.126 293.0)",
+          "oklch(26% 0.126 293.0)",
+          "oklch(37% 0.126 293.0)",
+          "oklch(48% 0.126 293.0)",
+          "oklch(59% 0.126 293.0)",
+          "oklch(70% 0.126 293.0)",
+          "oklch(82% 0.126 293.0)",
+          "oklch(95% 0.126 293.0)"
+        ]
+      }
+    },
+    "colorSchemes": {
+      "mechanism": "All color tokens are CSS custom properties on :root, overridden wholesale under @media (prefers-color-scheme: dark). Frontmatter values are the light scheme; colorMeta.<key>.dark is the dark twin."
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Issue title",
+        "purpose": "The selected issue title in the detail pane; balanced wrap."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Dialog titles and empty-state headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text, 13px (14px at 767px and below), tabular numerals; prose capped at 72-80ch."
+      },
+      "body-strong": {
+        "displayName": "Row title",
+        "purpose": "Queue, list, criteria and run row titles."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Block headings in the detail pane."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Metadata, buttons at small size, group heads (600), hints, agent strip."
+      },
+      "badge": {
+        "displayName": "Badge",
+        "purpose": "Pill badges."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Terminal, code blocks, SHAs; 11.5px in the phone terminal."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 0 0 1px rgba(16, 16, 20, .07), 0 2px 4px rgba(16, 16, 20, .06), 0 10px 24px rgba(16, 16, 20, .1)",
+        "dark": "0 0 0 1px rgba(255, 255, 255, .08), 0 2px 4px rgba(0, 0, 0, .4), 0 12px 28px rgba(0, 0, 0, .5)",
+        "purpose": "Menus, confirm dialog, toasts, overlay side panel. Nothing at rest."
+      },
+      {
+        "name": "selected-lift",
+        "value": "0 1px 2px rgba(0, 0, 0, .05)",
+        "purpose": "The selected list row only."
+      },
+      {
+        "name": "focus",
+        "value": "0 0 0 2px var(--surface), 0 0 0 4px var(--accent)",
+        "purpose": "Every :focus-visible."
+      },
+      {
+        "name": "input-focus",
+        "value": "0 0 0 3px var(--accent-soft)",
+        "purpose": "Textarea focus halo, with an accent border."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-soft",
+        "value": "cubic-bezier(.2, .8, .2, 1)",
+        "purpose": "Sheets, the phone detail slide and toasts."
+      },
+      {
+        "name": "state-fast",
+        "value": "150ms",
+        "purpose": "Button colour and the disclosure chevron."
+      },
+      {
+        "name": "sheet",
+        "value": "200ms",
+        "purpose": "Side panel overlay (1279px and below); toast rise."
+      },
+      {
+        "name": "view-slide",
+        "value": "220ms",
+        "purpose": "Phone detail view sliding in from the right."
+      },
+      {
+        "name": "live-pulse",
+        "value": "1.8s ease-in-out infinite",
+        "purpose": "Live dot opacity pulse to .35."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Stops all transitions and the pulse."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "767px",
+        "purpose": "max-width: one view at a time; detail full-screen; body 14px."
+      },
+      {
+        "name": "tablet",
+        "value": "1279px",
+        "purpose": "max-width: side panel becomes an overlay sheet."
+      },
+      {
+        "name": "coarse-pointer",
+        "value": "(pointer: coarse)",
+        "purpose": "Tap token 30px to 40px; small buttons 26px to 34px."
+      }
+    ],
+    "icons": {
+      "source": "Inline SVG <symbol> sprite",
+      "grid": "24",
+      "stroke": "1.6, round caps and joins, no fill",
+      "sizes": [
+        "16px",
+        "14px"
+      ]
+    }
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default action button on the surface.",
+      "html": "<button class=\"ds-btn\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\"><path d=\"M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5\"/></svg>Retry</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;font:500 13px/1 var(--sans,system-ui);color:var(--text,#18181b);background:var(--surface,#fff);border:1px solid var(--line-strong,#cfcfd5);border-radius:6px;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}.ds-btn:hover{background:var(--hover,#ebebee)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--surface,#fff),0 0 0 4px var(--accent,#0f766e)}.ds-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one accent action in a group (Approve and merge, Send).",
+      "html": "<button class=\"ds-btn-primary\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\"><path d=\"M5 12.5l4.5 4.5L19 7.5\"/></svg>Approve and merge</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;font:500 13px/1 var(--sans,system-ui);color:var(--on-accent,#fff);background:var(--accent,#0f766e);border:1px solid var(--accent,#0f766e);border-radius:6px;cursor:pointer;transition:background-color .15s}.ds-btn-primary:hover{background:color-mix(in srgb,var(--accent,#0f766e) 88%,var(--text,#18181b))}.ds-btn-primary:focus-visible{outline:none;box-shadow:0 0 0 2px var(--surface,#fff),0 0 0 4px var(--accent,#0f766e)}.ds-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Stop, discard.",
+      "html": "<button class=\"ds-btn-danger\">Stop</button>",
+      "css": ".ds-btn-danger{display:inline-flex;align-items:center;min-height:30px;padding:0 12px;font:500 13px/1 var(--sans,system-ui);color:var(--red,#b42318);background:var(--surface,#fff);border:1px solid var(--line-strong,#cfcfd5);border-radius:6px;cursor:pointer;transition:background-color .15s,border-color .15s}.ds-btn-danger:hover{background:var(--red-soft,#fdecea);border-color:color-mix(in srgb,var(--red,#b42318) 40%,var(--line-strong,#cfcfd5))}.ds-btn-danger:focus-visible{outline:none;box-shadow:0 0 0 2px var(--surface,#fff),0 0 0 4px var(--accent,#0f766e)}"
+    },
+    {
+      "name": "State Badges",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Pill badges; soft tint with the hue as text, optional dot.",
+      "html": "<span class=\"ds-badge ds-amber\">Needs you</span> <span class=\"ds-badge ds-accent\"><span class=\"ds-dot\"></span>Building</span> <span class=\"ds-badge ds-green\">Merged</span> <span class=\"ds-badge ds-red\">Blocked</span> <span class=\"ds-badge\">Inbox</span>",
+      "css": ".ds-badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:99px;font:500 11.5px/1 var(--sans,system-ui);background:var(--surface-2,#f0f0f2);color:var(--text-2,#4b4b53)}.ds-amber{background:var(--amber-soft,#fcf1df);color:var(--amber,#a85507)}.ds-accent{background:var(--accent-soft,#e3f3f0);color:var(--accent-text,#0f766e)}.ds-green{background:var(--green-soft,#e5f5eb);color:var(--green,#157a3c)}.ds-red{background:var(--red-soft,#fdecea);color:var(--red,#b42318)}.ds-dot{width:7px;height:7px;border-radius:50%;background:currentColor}"
+    },
+    {
+      "name": "Queue Row",
+      "kind": "custom",
+      "refersTo": "queue-row",
+      "description": "Signature: one issue needing the owner, with its next action inline.",
+      "html": "<div class=\"ds-qrow\"><span class=\"ds-qico\"><svg viewBox=\"0 0 24 24\"><path d=\"M5 12.5l4.5 4.5L19 7.5\"/></svg></span><span class=\"ds-qtext\"><span class=\"ds-qtitle\"><span class=\"ds-muted\">#214</span> Show provider ratings on the service card</span><span class=\"ds-qmeta\">QA passed · QA round 2 · 2 PRs</span></span><button class=\"ds-qbtn\">Approve and merge</button></div>",
+      "css": ".ds-qrow{display:flex;align-items:center;gap:12px;padding:7px 8px;border-radius:6px;font:13px/1.5 var(--sans,system-ui);color:var(--text,#18181b);cursor:pointer}.ds-qrow:hover{background:var(--surface-2,#f0f0f2)}.ds-qico{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--green-soft,#e5f5eb);color:var(--green,#157a3c)}.ds-qico svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}.ds-qtext{flex:1;min-width:0;display:flex;flex-direction:column}.ds-qtitle{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-muted{color:var(--text-3,#6a6a73)}.ds-qmeta{color:var(--text-3,#6a6a73);font-size:12px}.ds-qbtn{min-height:26px;padding:0 8px;font:500 12px/1 var(--sans,system-ui);color:var(--on-accent,#fff);background:var(--accent,#0f766e);border:1px solid var(--accent,#0f766e);border-radius:6px;cursor:pointer}.ds-qbtn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--surface,#fff),0 0 0 4px var(--accent,#0f766e)}"
+    },
+    {
+      "name": "List Row",
+      "kind": "card",
+      "refersTo": "list-row",
+      "description": "Pipeline list row on the second surface; selected lifts onto the surface.",
+      "html": "<div class=\"ds-list\"><button class=\"ds-row\"><span class=\"ds-l1\"><span class=\"ds-num\">#212</span><span class=\"ds-t\">Refund flow for cancelled bookings</span><span class=\"ds-b\">In QA</span></span><span class=\"ds-l2\">Bruno working · api, ui · 2 PRs</span></button><button class=\"ds-row\" aria-current=\"true\"><span class=\"ds-l1\"><span class=\"ds-num\">#209</span><span class=\"ds-t\">Admin payouts table paging</span><span class=\"ds-b\">Building</span></span><span class=\"ds-l2\">Ana working · admin</span></button></div>",
+      "css": ".ds-list{background:var(--surface-2,#f0f0f2);padding:8px;font:13px/1.5 var(--sans,system-ui)}.ds-row{display:block;width:100%;text-align:left;font:inherit;color:var(--text,#18181b);background:none;border:1px solid transparent;border-radius:6px;padding:8px 10px;cursor:pointer}.ds-row:hover{background:var(--hover,#ebebee)}.ds-row[aria-current=\"true\"]{background:var(--surface,#fff);border-color:var(--line,#e3e3e7);box-shadow:0 1px 2px rgba(0,0,0,.05)}.ds-row:focus-visible{outline:none;box-shadow:0 0 0 2px var(--surface,#fff),0 0 0 4px var(--accent,#0f766e)}.ds-l1{display:flex;gap:8px}.ds-num{color:var(--text-3,#6a6a73);font-size:12px;min-width:26px}.ds-t{flex:1;font-weight:550}.ds-b{height:20px;padding:0 7px;border-radius:99px;font:500 11.5px/20px var(--sans,system-ui);background:var(--accent-soft,#e3f3f0);color:var(--accent-text,#0f766e)}.ds-l2{display:block;margin:4px 0 0 34px;color:var(--text-3,#6a6a73);font-size:12px}"
+    },
+    {
+      "name": "Tabs",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Detail and side-panel tabs with an accent underline.",
+      "html": "<div class=\"ds-tabs\"><button class=\"ds-tab\" aria-selected=\"true\">Overview</button><button class=\"ds-tab\">QA <span class=\"ds-tb\">2</span></button><button class=\"ds-tab\">Session</button><button class=\"ds-tab\">Issue</button></div>",
+      "css": ".ds-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line,#e3e3e7)}.ds-tab{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;font:500 13px var(--sans,system-ui);color:var(--text-3,#6a6a73);cursor:pointer}.ds-tab:hover{color:var(--text,#18181b)}.ds-tab[aria-selected=\"true\"]{color:var(--text,#18181b);border-bottom-color:var(--accent,#0f766e)}.ds-tab:focus-visible{outline:none;box-shadow:0 0 0 2px var(--surface,#fff),0 0 0 4px var(--accent,#0f766e);border-radius:6px}.ds-tb{height:18px;padding:0 6px;border-radius:99px;font:500 11.5px/18px var(--sans,system-ui);background:var(--surface-2,#f0f0f2);color:var(--text-2,#4b4b53)}"
+    },
+    {
+      "name": "Criteria List",
+      "kind": "custom",
+      "refersTo": "bordered-list",
+      "description": "Hairline container with hairline-divided acceptance criteria.",
+      "html": "<ul class=\"ds-crit\"><li><svg viewBox=\"0 0 24 24\" class=\"ds-ok\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M8 12.5l2.8 2.8L16.5 9.5\"/></svg><b>Ratings show on the card</b><p>Checked at 375 and 1280 wide.</p></li><li><svg viewBox=\"0 0 24 24\" class=\"ds-bad\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 9l6 6M15 9l-6 6\"/></svg><b>Empty state reads cleanly</b><p>Shows \"0.0\" instead of \"No ratings yet\".</p></li></ul>",
+      "css": ".ds-crit{list-style:none;margin:0;padding:0;border:1px solid var(--line,#e3e3e7);border-radius:8px;font:13px/1.5 var(--sans,system-ui);color:var(--text,#18181b)}.ds-crit li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:4px 10px;padding:11px 14px}.ds-crit li+li{border-top:1px solid var(--line,#e3e3e7)}.ds-crit svg{width:16px;height:16px;margin-top:2px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}.ds-ok{color:var(--green,#157a3c)}.ds-bad{color:var(--red,#b42318)}.ds-crit b{font-weight:550}.ds-crit p{grid-column:2;margin:0;color:var(--text-3,#6a6a73);font-size:12.5px}"
+    },
+    {
+      "name": "Textarea",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Send-back note and CEO composer.",
+      "html": "<textarea class=\"ds-input\" rows=\"3\" placeholder=\"What should change?\"></textarea>",
+      "css": ".ds-input{width:100%;font:13px/1.5 var(--sans,system-ui);color:var(--text,#18181b);background:var(--surface,#fff);border:1px solid var(--line-strong,#cfcfd5);border-radius:6px;padding:8px 10px;resize:vertical}.ds-input::placeholder{color:var(--text-3,#6a6a73)}.ds-input:focus{outline:none;border-color:var(--accent,#0f766e);box-shadow:0 0 0 3px var(--accent-soft,#e3f3f0)}"
+    },
+    {
+      "name": "Terminal",
+      "kind": "custom",
+      "refersTo": "terminal",
+      "description": "Live session output; dark palette in both schemes.",
+      "html": "<div class=\"ds-term\">Reading collie-ui/src/app/page.tsx\n<span class=\"ds-tool\">→ Bash pnpm test</span>\n<span class=\"ds-dim\">  41 passed</span>\n<span class=\"ds-err\">error: lint failed</span></div>",
+      "css": ".ds-term{background:var(--term-bg,#0d0e10);color:var(--term-text,#d6d8dd);font:12px/1.55 ui-monospace,Menlo,monospace;padding:12px 16px 24px 24px;white-space:pre-wrap;border-radius:6px}.ds-tool{color:var(--term-tool,#8cc4ff)}.ds-dim{color:var(--term-dim,#8b9099)}.ds-err{color:var(--term-error,#ff8f86)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Pro Tool",
+    "overview": "A single-operator console built to the Linear/GitHub bar: cool neutral surfaces, 1px hairlines, a 13px system-sans base, tabular numerals and sentence case everywhere. It is dense without being cramped, and it stays quiet so that the few things that need the owner stand out. Colour carries meaning, not decoration: one teal-green accent for primary action, selection and running work, and four state hues (amber, red, green, violet) used only for state.\n\nLight and dark are both first-class: the tokens on `:root` are swapped wholesale under `prefers-color-scheme: dark`. A laptop in a lit room and a phone on the couch at night get the same hierarchy. Depth comes from two surface layers and hairlines; shadow is reserved for things that float.",
+    "keyCharacteristics": [
+      "One accent, four state hues, everything else neutral.",
+      "13px base (14px on phones), weights 400 / 500 / 550 / 650, tabular numerals.",
+      "1px hairlines and 6px radii; pills only for badges.",
+      "Drawn stroke icons from one inline SVG sprite (24-unit grid, 1.6 stroke, round caps and joins).",
+      "Motion is state only, 150–220ms, and switches off under reduced motion."
+    ],
+    "rules": [
+      {
+        "name": "The State Only Rule",
+        "body": "Amber, red, green and violet appear only when they report a state. Nothing is coloured for emphasis or decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Accent Rule",
+        "body": "Teal-green means \"act here, selected, or running\". A screen has at most one primary button per action group.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "All labels, tabs, buttons and headings are sentence case. No uppercase, no tracking for emphasis; agent names are capitalised words, not caps.",
+        "section": "typography"
+      },
+      {
+        "name": "The Float Only Rule",
+        "body": "Surfaces at rest have no shadow. If it does not overlay other content, it gets a hairline, not a shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do take every colour from the `:root` tokens so the dark scheme follows for free.",
+      "Do keep state hues for state, as a soft tint with the hue as text.",
+      "Do draw icons as strokes in the inline sprite (24-unit grid, 1.6 stroke, round caps), at 16px or 14px.",
+      "Do separate with 1px hairlines and the second surface, and keep shadow for floating layers.",
+      "Do give every control the tap-size token, so coarse pointers get 40px.",
+      "Do show the next action next to the thing that needs it."
+    ],
+    "donts": [
+      "Don't add a second accent or colour anything for emphasis.",
+      "Don't use uppercase labels, letter-spaced captions, or kickers over headings.",
+      "Don't use emoji or text glyphs as icons.",
+      "Don't put shadows on resting cards or rows (only the selected row's 1px lift).",
+      "Don't animate anything that is not a state change, or exceed about 220ms."
+    ]
+  }
+}

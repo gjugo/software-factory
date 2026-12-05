@@ -1,0 +1,83 @@
+// node --test 'factory/*.test.mjs'
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AgentTerminal, describeTool, handleHook, hookSettings, refusal, sessionEnv } from './terminal.mjs';
+
+test('every tool call goes through the guard as well as the factory’s approval', () => {
+  const s = hookSettings({ hookUrl: 'http://127.0.0.1:1/api/hooks/t', guardCommand: 'node guard.mjs', statuslineCommand: 'node sl.mjs' });
+  const pre = s.hooks.PreToolUse[0].hooks;
+  assert.equal(pre[0].type, 'command');
+  assert.equal(pre[0].command, 'node guard.mjs');
+  assert.equal(pre[1].type, 'http');
+  for (const e of ['PostToolUse', 'Stop', 'StopFailure', 'UserPromptSubmit', 'Notification', 'PermissionRequest']) assert.equal(s.hooks[e][0].hooks[0].url, 'http://127.0.0.1:1/api/hooks/t');
+  assert.equal(s.statusLine.command, 'node sl.mjs');
+});
+
+test('an agent runs Claude Code’s classic renderer, so its terminal keeps scrollback, on your subscription', () => {
+  const env = sessionEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', CLAUDECODE: '1', CLAUDE_CONFIG_DIR: '/c' }, { GH_TOKEN: 'g' });
+  assert.equal(env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN, '1');
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.CLAUDECODE, undefined);
+  assert.equal(env.CLAUDE_CONFIG_DIR, '/c');
+  assert.equal(env.GH_TOKEN, 'g');
+});
+
+test('a hook for no session, or a malformed one, gets an empty answer', () => {
+  assert.deepEqual(handleHook('no-such-token', { hook_event_name: 'PreToolUse' }), {});
+  assert.deepEqual(handleHook('no-such-token', null), {});
+  assert.deepEqual(handleHook('no-such-token', []), {});
+});
+
+test('a tool call reads relative to the worktree', () => {
+  assert.equal(describeTool('Edit', { file_path: '/w/collie-ui/a.tsx' }, '/w'), 'Edit  collie-ui/a.tsx');
+  assert.equal(describeTool('Bash', { command: 'cd /w/collie-api && ./mvnw test' }, '/w'), 'Bash  cd collie-api && ./mvnw test');
+});
+
+test('a terminal without a running CLI refuses input and clamps sizes', () => {
+  const t = new AgentTerminal();
+  assert.equal(t.input('x'), false);
+  const sizes = [];
+  t.sink = { write() {}, resize: (c, r) => sizes.push([c, r]) };
+  assert.equal(t.input('x'), true);
+  t.resize(5000, 1);
+  assert.deepEqual(sizes, [[400, 5]]);
+  t.ended();
+  assert.equal(t.live, false);
+});
+
+test('a finished terminal keeps its screen and ignores what the CLI prints on the way out', async () => {
+  const t = new AgentTerminal();
+  t.write('the agent at work\r\n');
+  await t.ended('── session ended ──');
+  t.write('\x1b[2J\x1b[Hcleared on exit');
+  const snap = await t.snapshot();
+  assert.match(snap, /the agent at work/);
+  assert.match(snap, /session ended/);
+  assert.doesNotMatch(snap, /cleared on exit/);
+  await t.ended(); // again: nothing happens
+});
+
+test('a viewer sees a secret the CLI prints redacted', async () => {
+  const t = new AgentTerminal((s) => s.split('hunter2-secret').join('hunt…[redacted]'));
+  t.write('password: hunter2-secret\r\n');
+  assert.doesNotMatch(await t.snapshot(), /hunter2-secret/);
+  await t.ended();
+});
+
+test('what a viewer’s terminal answers by itself is not you typing', () => {
+  const t = new AgentTerminal();
+  t.sink = { write() {}, resize() {} };
+  t.input('\x1b[I\x1b[O\x1b[?1;2c\x1b]11;rgb:0000/0000/0000\x07');
+  assert.equal(t.inputAt, 0);
+  t.input('y\r');
+  assert.notEqual(t.inputAt, 0);
+  t.ended();
+});
+
+test('a permission question nobody can answer is refused with a way round', () => {
+  const bash = refusal('Bash').hookSpecificOutput;
+  assert.equal(bash.hookEventName, 'PermissionRequest');
+  assert.equal(bash.decision.behavior, 'deny');
+  assert.match(bash.decision.message, /POSIX sh/);
+  assert.match(refusal('Edit').hookSpecificOutput.decision.message, /another way/);
+});

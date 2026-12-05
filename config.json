@@ -1,0 +1,32 @@
+{
+  "port": 4617,
+  "issueRepo": "eon-ideas/collie",
+  "label": "factory",
+  "repos": [
+    { "name": "collie", "github": "eon-ideas/collie", "path": "" },
+    { "name": "collie-api", "github": "eon-ideas/collie-api", "path": "collie-api" },
+    { "name": "collie-ui", "github": "eon-ideas/collie-ui", "path": "collie-ui" },
+    { "name": "collie-admin", "github": "eon-ideas/collie-admin", "path": "collie-admin" }
+  ],
+  "localFiles": [
+    "collie-ui/.env.local",
+    "collie-admin/.env.local",
+    "collie-api/config/application.properties",
+    "collie-api/config/service-account.json"
+  ],
+  "agents": ["ana", "bruno", "cara", "dino"],
+  "maxWorkers": 4,
+  "preview": { "index": 9, "openBrowser": true, "waitMinutes": 10 },
+  "pollSeconds": 60,
+  "ceoEveryMinutes": 15,
+  "maxFixRounds": 3,
+  "autoMerge": false,
+  "sessionMinutes": { "build": 120, "fix": 90, "qa": 90, "ceo": 20, "audit": 180, "plan": 45 },
+  "digest": { "model": "", "minutes": 5, "maxDiffChars": 150000 },
+  "secretEnv": { "OPENAI_API_KEY": ["plan"] },
+  "model": "",
+  "db": { "container": "postgres", "user": "postgres", "source": "eservices" },
+  "home": "~/.collie-factory",
+  "claude": "claude",
+  "terminalApp": "Warp"
+}

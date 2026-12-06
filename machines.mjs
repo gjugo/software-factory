@@ -240,6 +240,8 @@ export function createMachines({ project, home, factoryDir }) {
     if (!db || SOLO_AGENTS.has(name)) return; // they only read code
     const { dev, test } = dbNames(def(), name);
     const { container: c, user: u, source } = db;
+    // Never the source itself: a refresh drops the machine's database first.
+    if ([dev, test].includes(source)) throw new Error(`${name}'s database name is the source database ${source}: fix runtime.db in the project's settings`);
     // --force: a service that is still shutting down may hold a connection
     if (refresh && (await dbExists(dev))) await must('docker', ['exec', c, 'dropdb', '--force', '-U', u, dev]);
     if (!(await dbExists(dev))) {

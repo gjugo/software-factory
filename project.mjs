@@ -1168,6 +1168,7 @@ export function createProject(initialDef, ctx) {
       digests.start(target, refs, job ? digestContext(job) : {}, { force: !!b.force });
     },
     'POST /api/machines/:name/refresh-db': async (b, name) => {
+      if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);
       if (busy[busyKey(name)]) throw new Error(`${name} is working`);
       if (!def().runtime?.db) throw new Error('this project has no database to copy');
       await machines.refreshDatabase(name);

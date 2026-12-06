@@ -2096,7 +2096,7 @@ function runtimeSummary(rt) {
     ${row('Install', (rt.install || []).map((i) => mono(`${i.cwd ? `${i.cwd}: ` : ''}${i.run}`)).join('<br>'))}
     ${row('Start', rt.start && mono(rt.start))}${row('Stop', rt.stop && mono(rt.stop))}
     ${row('Database', rt.db && `copy of ${mono(rt.db.source)} per agent, in docker ${mono(rt.db.container)}`)}
-    ${row('Config files', (rt.localFiles || []).map((f) => mono(`${f.repo}/${f.path}`)).join(', '))}
+    ${row('Config files', (rt.localFiles || []).map((f) => mono(`${f.repo}/${f.path}`) + (f.from ? ` from ${mono(f.from)}` : '')).join(', '))}
     ${row('Environment', Object.keys(rt.env || {}).map(mono).join(', '))}
     ${row('Blocked hosts', (rt.forbiddenHosts || []).map(mono).join(', '))}</dl>
     <p class="hint gap-lg">Each agent's machine runs the services on its own ports (base + 100 per machine), the preview too.</p>`;

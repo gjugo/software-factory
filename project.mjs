@@ -46,6 +46,7 @@ export function createProject(initialDef, ctx) {
   if (fs.existsSync(STATE_FILE)) state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) };
   recoverAfterRestart();
   let dirty = false;
+  let removed = false; // killAll: the project is being taken off the factory
 
   const digests = createDigests({
     gh, dir: dirs.digests, system: rolePrompt(FACTORY, 'digest', {}), claude: config.claude, model: config.model, digest: config.digest,
@@ -102,7 +103,7 @@ export function createProject(initialDef, ctx) {
    * the column when it runs, so a quick succession of moves ends on the last one. A failure is retried by the next poll.
    */
   function syncStatusLabel(job) {
-    if (DRY) return;
+    if (DRY || removed) return;
     const prev = labelQueue.get(job.id) ?? Promise.resolve();
     const next = prev.then(async () => {
       const want = statusLabel(job.column);
@@ -171,7 +172,7 @@ export function createProject(initialDef, ctx) {
   }
 
   async function poll() {
-    if (polling) return;
+    if (polling || removed) return;
     polling = true;
     try {
       const listedAt = Date.now();
@@ -226,7 +227,7 @@ export function createProject(initialDef, ctx) {
 
   /** The next thing `agent` can do here, as a function that starts it; null when there is nothing. */
   function pickWork(agent) {
-    if (state.paused) return null;
+    if (state.paused || removed) return null;
     const jobs = Object.values(state.jobs).filter((j) => !j.run);
     const active = ctx.activeAgents();
     const available = (name) => active.includes(name) && !busy[name];
@@ -385,7 +386,7 @@ export function createProject(initialDef, ctx) {
         log.close();
         ctx.trimRuns();
       }
-      if (!aborted && !ctx.stopping()) {
+      if (!aborted && !ctx.stopping() && !removed) {
         try {
           await o.after(res, report, shots, r);
         } catch (err) {
@@ -890,7 +891,7 @@ export function createProject(initialDef, ctx) {
   // ---------- the CEO ----------
 
   function maybeCeo() {
-    if (state.paused || busy[busyKey('ceo')] || Date.now() - state.ceo.failedAt < 5 * 60_000) return;
+    if (state.paused || removed || busy[busyKey('ceo')] || Date.now() - state.ceo.failedAt < 5 * 60_000) return;
     const inbox = Object.values(state.jobs).filter((j) => j.column === 'inbox');
     const chat = state.chat.filter((c) => c.from === 'manager' && !c.handled);
     // Nothing new: the CEO looks at the board now and then, and only while there is a board to look at.
@@ -1023,7 +1024,7 @@ export function createProject(initialDef, ctx) {
           return;
         }
         const runtime = sanitizeRuntime(report.runtime);
-        state.setup = { ...state.setup, error: null, proposal: { runtime, brief: redact(String(report.brief ?? '')), security: redact(String(report.security ?? '')), summary: redact(String(report.summary ?? '')) }, errors: validateRuntime(runtime, def()) };
+        state.setup = { ...state.setup, error: null, proposal: { runtime, brief: redact(String(report.brief ?? '')), security: redact(String(report.security ?? '')), summary: redact(String(report.summary ?? '')) }, errors: validateRuntime(runtime, def(), ctx.takenBases(SLUG)) };
         activity(`setup: a run setup is proposed${state.setup.errors.length ? ` (${state.setup.errors.length} problems to fix)` : ''}: review it in the project's settings`);
       },
     });
@@ -1042,6 +1043,9 @@ export function createProject(initialDef, ctx) {
     const next = { ...def() };
     if (runtime && Object.keys(runtime).length) next.runtime = sanitizeRuntime(runtime);
     else delete next.runtime;
+    // The other projects' ports: the agents are shared, so their machines must not collide (saveProject can't see them).
+    const clash = next.runtime ? validateRuntime(next.runtime, next, ctx.takenBases(SLUG)).filter((x) => x.includes('another project')) : [];
+    if (clash.length) throw new Error(clash.join('; '));
     setDef(next); // validates
     for (const [name, text] of [['brief.md', brief], ['security.md', security]]) if (typeof text === 'string') fs.writeFileSync(path.join(project.dir, name), `${text.trim()}\n`);
     readNotes();
@@ -1191,13 +1195,18 @@ export function createProject(initialDef, ctx) {
 
   /** A file of an issue's evidence (QA screenshots, plan mockups), or null. */
   function evidenceFile(id, folder, name) {
-    if (!state.jobs[id] && !fs.existsSync(path.join(dirs.evidence, id))) return null;
+    if (/^\.+$/.test(id) || (!state.jobs[id] && !fs.existsSync(path.join(dirs.evidence, id)))) return null;
     const file = path.join(dirs.evidence, id, folder, name);
     return fs.existsSync(file) ? file : null;
   }
 
-  /** Stop: kill this project's sessions; the server waits for them, then saves. */
+  /**
+   * The project leaves the factory: kill its sessions; the server waits for them, then saves and moves the folder. A
+   * session's after step (GitHub comments, labels, evidence files) is skipped from here on, since it would run against
+   * a project that is gone and recreate its folder.
+   */
   function killAll(why) {
+    removed = true;
     for (const r of runs.values()) if (r.project === SLUG) r.handle?.kill(why);
   }
 
@@ -1209,6 +1218,8 @@ export function createProject(initialDef, ctx) {
     slug: SLUG,
     machines,
     busyKey, poll, pickWork, maybeCeo, oldestWaiting, startSetup, saveRuntime, snapshot, summary, routes, routeContext, evidenceFile, flush, killAll, setDef, activity,
+    /** Jobs still on the board (not merged or closed). */
+    openJobs: () => Object.values(state.jobs).filter((j) => !['merged', 'closed'].includes(j.column)).length,
     previewLog: (job) => {
       const r = createRun('preview', 'you', job);
       changed();

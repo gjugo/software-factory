@@ -19,6 +19,23 @@ const FORBIDDEN = [
   [/\.software-factory\/env\.json/, 'env.json holds the keys the factory hands to the roles that need them'],
   [/\.software-factory\/projects\/[\w-]+\/project\.json/, 'the project’s run setup is the manager’s to change'],
 ];
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The rules above, under each variable every session has, with the files that may not be read below it. */
+const FACTORY_FILES = {
+  FACTORY_HOME: String.raw`(projects/[\w.-]+/)?state\.json|lan-token|env\.json|projects/[\w.-]+/project\.json`,
+  FACTORY_PROJECT_DIR: String.raw`state\.json|project\.json`,
+};
+/**
+ * The factory's own files reached through $FACTORY_HOME / $FACTORY_PROJECT_DIR or their values: the literal
+ * ".software-factory/" above misses both, and a home elsewhere (FACTORY_HOME=/tmp/…) entirely.
+ */
+function factoryFile(all, env) {
+  for (const [v, names] of Object.entries(FACTORY_FILES)) {
+    const roots = [String.raw`\$${v}\b`, String.raw`\$\{${v}\}`, ...(env[v] ? [escapeRe(env[v].replace(/\/+$/, ''))] : [])];
+    if (new RegExp(`(${roots.join('|')})/+(${names})(?![\\w.-])`).test(all)) return 'the factory’s state, keys, LAN token and the project’s run setup are the server’s, not yours to read or change';
+  }
+  return null;
+}
 /** Hosts an agent must never send requests to: cloud hosting everywhere, plus the project's own (runtime.forbiddenHosts). */
 const CLOUD_HOSTS = /\.run\.app\b|\.web\.app\b|\.appspot\.com\b|\.firebaseapp\.com\b|\.herokuapp\.com\b|\.vercel\.app\b|\.netlify\.app\b|\.fly\.dev\b|digitalocean/i;
 /** The project's hosts, one regular expression per line of FACTORY_FORBIDDEN_HOSTS. A bad one is skipped. */
@@ -31,7 +48,14 @@ function projectHosts(env) {
     }
   });
 }
-const forbiddenHost = (text, env) => CLOUD_HOSTS.test(text) || projectHosts(env).some((re) => re.test(text));
+/**
+ * Each pattern is tried on the whole argument text and on every host named in it, so one anchored at the host's end
+ * ("\.shop\.com$") still catches https://api.shop.com/path.
+ */
+const forbiddenHost = (text, env) => {
+  const hosts = [...text.matchAll(/(?:^|[\s"'=@/])([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=[:/\s"'?#]|$)/gi)].map((m) => m[1]);
+  return [CLOUD_HOSTS, ...projectHosts(env)].some((re) => re.test(text) || hosts.some((h) => re.test(h)));
+};
 /** Commands that reach cloud infrastructure. */
 const CLOUD_CLIS = new Set(['gcloud', 'gsutil', 'bq', 'firebase', 'doctl', 'terraform', 'kubectl', 'ssh', 'scp', 'sftp', 'flyctl']);
 const HTTP_CLIS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'nc', 'ncat', 'telnet']);
@@ -45,6 +69,8 @@ export function check(call, env = process.env) {
   const all = JSON.stringify(input);
 
   for (const [re, why] of FORBIDDEN) if (re.test(all)) return why;
+  const own = factoryFile(all, env);
+  if (own) return own;
 
   if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const file = path.resolve(env.FACTORY_WORKDIR ?? '.', String(input.file_path ?? input.notebook_path ?? ''));

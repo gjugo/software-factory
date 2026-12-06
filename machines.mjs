@@ -259,10 +259,27 @@ export function createMachines({ project, home, factoryDir }) {
     await killPorts(Object.values(ports(index)));
   }
 
+  /**
+   * The project's layout (its root) changed: every machine's work folder moves to its leftovers/, nothing deleted. The
+   * next prepare finds no worktree where the new layout wants one, prunes the moved ones from the clones (their local
+   * branches and commits live in the clones and stay) and checks them out afresh. Only while no session runs.
+   */
+  function resetLayout() {
+    const dir = path.join(project.dir, 'machines');
+    if (!fs.existsSync(dir)) return;
+    const stamp = new Date().toISOString().replace(/[-:.]/g, '');
+    for (const name of fs.readdirSync(dir)) {
+      const work = path.join(machineDir(name), 'work');
+      if (!fs.existsSync(work)) continue;
+      fs.mkdirSync(path.join(machineDir(name), 'leftovers'), { recursive: true });
+      fs.renameSync(work, path.join(machineDir(name), 'leftovers', `work-${stamp}`));
+    }
+  }
+
   /** A runtime command with this machine's {{port.x}}, {{services}}, {{db.dev}}… filled in. */
   const fillFor = (text, name, index) => fill(text, machineVars(def(), name, index));
 
-  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), machineDir };
+  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, resetLayout, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), machineDir };
 }
 
 /** Stops whatever listens on these ports. */

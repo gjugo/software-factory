@@ -132,11 +132,25 @@ export function validateProject(def) {
   return e;
 }
 
-/** Problems with a runtime (what the setup agent proposes, or you edit), as sentences. */
-export function validateRuntime(rt, def) {
+/**
+ * Problems with a runtime (what the setup agent proposes, or you edit), as sentences. takenBases: base % 100 of the
+ * other projects' services — the agents are shared, so machine n of two projects must not land on the same port.
+ */
+export function validateRuntime(rt, def, takenBases = new Set()) {
   const e = [];
   if (!rt || typeof rt !== 'object' || Array.isArray(rt)) return ['runtime: not an object'];
   for (const k of Object.keys(rt)) if (!RUNTIME_FIELDS.includes(k)) e.push(`runtime: unknown field "${k}"`);
+  // The lists are iterated below: a string or an object there is reported, not thrown on (or joined later).
+  let misshapen = false;
+  for (const f of ['services', 'install', 'localFiles', 'forbiddenHosts']) {
+    if (rt[f] == null) continue;
+    const text = f === 'forbiddenHosts';
+    if (!Array.isArray(rt[f])) e.push(`${f}: a list`);
+    else if (rt[f].some((x) => (text ? typeof x !== 'string' : !x || typeof x !== 'object'))) e.push(`${f}: each entry must be ${text ? 'text' : 'an object'}`);
+    else continue;
+    misshapen = true;
+  }
+  if (misshapen) return e;
   const keys = new Set();
   const used = new Set();
   for (const s of rt.services ?? []) {
@@ -146,11 +160,11 @@ export function validateRuntime(rt, def) {
     if (!Number.isInteger(s.base) || s.base < 1024 || s.base > 60000) e.push(`${s.key}: base port between 1024 and 60000`);
     // Machine n gets base + 100n: two bases within 100 of each other's multiples would collide.
     else if (used.has(s.base % 100)) e.push(`${s.key}: base port ${s.base} collides with another service's (same last two digits)`);
+    else if (takenBases.has(s.base % 100)) e.push(`${s.key}: base port ${s.base} collides with a service of another project (same last two digits): the agents are shared`);
     else used.add(s.base % 100);
     if (s.ready != null && !/^\/[\w./?=&%-]*$/.test(s.ready)) e.push(`${s.key}: ready must be a path like /health`);
     if (s.label != null && !isStr(s.label, 60)) e.push(`${s.key}: label too long`);
   }
-  if (!Array.isArray(rt.services ?? [])) e.push('services: a list');
   for (const f of ['start', 'stop']) if (rt[f] != null && (!isStr(rt[f], 1000) || !rt[f].trim())) e.push(`${f}: a command`);
   if (rt.start && !(rt.services ?? []).length) e.push('start needs at least one service (its port is how the factory knows it is up)');
   for (const i of rt.install ?? []) {
@@ -166,7 +180,13 @@ export function validateRuntime(rt, def) {
     const d = rt.db;
     if (d.kind !== 'postgres-docker') e.push('db: only kind "postgres-docker" for now');
     for (const f of ['container', 'user', 'source']) if (!/^[\w.-]{1,63}$/.test(d[f] ?? '')) e.push(`db.${f}: a name`);
-    for (const f of ['dev', 'test']) if (d[f] != null && !/^[\w{}.-]{1,63}$/.test(d[f])) e.push(`db.${f}: a name template like {{slug}}_{{agent}}`);
+    for (const f of ['dev', 'test']) {
+      if (d[f] == null) continue;
+      if (!/^[\w{}.-]{1,63}$/.test(d[f])) e.push(`db.${f}: a name template like {{slug}}_{{agent}}`);
+      // Without {{agent}} every machine shares one database, and a refresh (or every preview start) drops it, even
+      // the manager's own when the name is the source's.
+      else if (!d[f].includes('{{agent}}')) e.push(`db.${f}: must contain {{agent}}, so each machine has its own database`);
+    }
   }
   for (const f of rt.localFiles ?? []) {
     if (def && !repoBy(def, f.repo)) e.push(`localFiles: ${f.repo} is not one of the repositories`);

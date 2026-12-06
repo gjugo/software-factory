@@ -23,7 +23,8 @@ HOW THE FACTORY RUNS A PROJECT
 - "localFiles": gitignored config the repos need to run (.env.local, application properties, a service-account key),
   copied once per machine from the manager's own checkout (its path is the repo's "local" below), or from "from".
 - "forbiddenHosts": regular expressions for the project's staging and production hosts; agents are blocked from
-  sending requests there.
+  sending requests there. Each is tried on the command's arguments and on each host name in them, so "\.myapp\.com$"
+  matches https://api.myapp.com/x; never anchor one to a whole URL ("^https://…$").
 - Test accounts are optional: the manager keeps them in a file only bin/account.mjs reads.
 
 The repos' local checkouts on this laptop (may be empty): {{LOCALS}}
@@ -68,7 +69,9 @@ THE REPORT: one ```json block:
  "security":"markdown: what the app is, its users and roles, auth, money and personal data it handles, external services, and the project-specific things a security review must check"}
 Leave out of "runtime" what doesn't apply (no db, no services when the factory should not run the app). "key" is
 lowercase letters and digits. Base ports must differ in their last two digits (8080 and 3080 would collide on some
-machine). "ready" is a path that answers once the service is up.
+machine), also from the other projects' services, since the agents are shared. The db "dev" and "test" templates
+must contain {{agent}}, so every machine has databases of its own. "ready" is a path that answers once the service
+is up.
 
 RULES
 - {{SHELL_RULE}}

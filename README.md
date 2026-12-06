@@ -67,21 +67,22 @@ The run setup (`project.json` → `runtime`, every field optional):
 
 | Field | What it is |
 |---|---|
-| `services` | `[{ key, label, base, ready, open }]`: each service's base port (machine n runs it on base + 100 × n), the path that answers once it is up, whether the preview opens it in your browser |
+| `services` | `[{ key, label, base, ready, open }]`: each service's base port (machine n runs it on base + 100 × n; bases must differ in their last two digits, across every project too, since the agents are shared), the path that answers once it is up, whether the preview opens it in your browser |
 | `start`, `stop` | run from the work folder; `start` may daemonize or stay in the foreground; `{{services}}` expands to the service keys |
 | `install` | `[{ cwd, run }]`, before `start` in the preview (dependency installs) |
 | `env` | variables the project's scripts read, from templates: `{{port.<key>}}`, `{{db.dev}}`, `{{db.test}}`, `{{agent}}`, `{{slug}}`. The factory always sets `FACTORY_PORT_<KEY>`, `FACTORY_DEV_DB`, `FACTORY_TEST_DB` |
-| `db` | `{ kind: "postgres-docker", container, user, source, dev, test }`: each machine gets a copy of your local `source` database and an empty test database |
+| `db` | `{ kind: "postgres-docker", container, user, source, dev, test }`: each machine gets a copy of your local `source` database and an empty test database; the `dev`/`test` name templates must contain `{{agent}}` |
 | `localFiles` | `[{ repo, path, from? }]`: gitignored config copied once per machine, from your checkout or `from` |
-| `forbiddenHosts` | regular expressions for the project's staging and production; the guard blocks requests there |
+| `forbiddenHosts` | regular expressions for the project's staging and production, tried on a command's arguments and on each host in them; the guard blocks requests there |
 | `e2e`, `notes` | what agents are told about E2E, and anything else they should know (also in the side-by-side `CLAUDE.md`) |
 | `testAccounts` | a hint that accounts exist; the accounts themselves are in `projects/<slug>/test-accounts.json` (chmod 600, shaped like `test-accounts.example.json`), read by agents only through `bin/account.mjs` |
 
 Without a run setup a project still works: agents triage, plan, build, run each repo's own tests and open PRs, and QA
 checks what tests and code can show. There is just no preview and no browser check.
 
-**Project settings** also changes the name, label, issues, layout (while no session runs on the project) and your
-checkouts' paths. **Remove** stops the project's sessions and moves its folder to `~/.software-factory/removed/`;
+**Project settings** also changes the name, label, issues (switching between one repo and all of them only while no
+issue is open on the board, since it changes the jobs' ids), layout (while no session or preview runs on the project;
+each machine's old work folder moves to its `leftovers/`) and your checkouts' paths. **Remove** stops the project's sessions and moves its folder to `~/.software-factory/removed/`;
 nothing on GitHub changes and nothing is deleted.
 
 ## The agents and the workflow

@@ -77,6 +77,8 @@ const ctx = {
   scheduleTick: () => setTimeout(tick, 1000),
   trimRuns,
   secretsFor,
+  /** base % 100 of every other project's services: machine n of two projects must not share a port. */
+  takenBases: (slug) => new Set([...projects.values()].filter((p) => p.slug !== slug).flatMap((p) => (p.def.runtime?.services ?? []).map((s) => s.base % 100))),
   setWorkers: (w, who) => {
     const n = Math.max(1, Math.min(MAX_WORKERS, w));
     if (n !== state.settings.workers) activity(`${who}: ${n} agent${n > 1 ? 's' : ''} at once (was ${state.settings.workers})`);
@@ -261,8 +263,15 @@ function updateProject(p, b) {
   };
   if (!next.mergeOrder?.length) delete next.mergeOrder;
   assertCheckouts(next);
-  if (next.root !== cur.root && Object.values(busy).some((id) => runs.get(id)?.project === p.slug && !runs.get(id)?.endedAt)) throw new Error('change the layout while no session runs on this project');
+  const running = Object.values(busy).some((id) => runs.get(id)?.project === p.slug && !runs.get(id)?.endedAt);
+  if (next.root !== cur.root && (running || preview.current()?.project === p.slug)) throw new Error('change the layout while no session or preview runs on this project');
+  // A job's id depends on the issues mode (projects.mjs → jobId): switching it would re-file every open issue as new
+  // and close (and stop) the jobs under the old ids.
+  if ((next.issues?.mode === 'all') !== (cur.issues.mode === 'all') && p.openJobs() > 0) throw new Error('change where issues come from once no issue is open on the board (or keep the mode and pick one repository)');
   p.setDef(next);
+  if (next.root !== cur.root) p.machines.resetLayout(); // the worktrees sit where the old layout put them
+  // A new label, or a repo issues now come from, needs the factory's labels there, or every status sync fails.
+  if (!DRY && (next.label !== cur.label || JSON.stringify(next.issues) !== JSON.stringify(cur.issues))) p.ensureLabels().catch((err) => p.activity(`✗ could not create the labels: ${oneLine(err.message, 160)}`));
   activity(`project ${next.name}: settings saved`);
 }
 
@@ -271,6 +280,8 @@ async function removeProject(p) {
   p.killAll('the project was removed');
   if (preview.current()?.project === p.slug) await preview.stop('the project was removed');
   await waitForRuns((r) => r.project === p.slug);
+  // A session still running would keep working in a folder that is moved under it.
+  if ([...runs.values()].some((r) => r.project === p.slug && !r.endedAt)) throw new Error('its sessions are still stopping: remove it again in a moment');
   p.flush(true);
   projects.delete(p.slug);
   const to = path.join(HOME, 'removed', `${p.slug}-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}`);
@@ -371,7 +382,8 @@ async function handleRequest(req, res) {
       if (!onMac) return send(403, { error: 'hooks come from this machine only' });
       return send(200, handleHook(m[1], await readJson(req)));
     }
-    m = url.pathname.match(/^\/api\/evidence\/([\w-]+)\/(round-\d+|plan-v\d+)\/([\w-]+\.(md|png|jpe?g|webp))$/);
+    // A job id may hold a dot: "<repo name>-<n>" when issues come from every repo, and repo names may have dots.
+    m = url.pathname.match(/^\/api\/evidence\/([\w.-]+)\/(round-\d+|plan-v\d+)\/([\w-]+\.(md|png|jpe?g|webp))$/);
     if (req.method === 'GET' && m) {
       const file = p?.evidenceFile(m[1], m[2], m[3]);
       if (!file) return send(404, { error: 'not found' });

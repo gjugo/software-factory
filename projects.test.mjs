@@ -106,3 +106,22 @@ test('ports per machine, and the runtime env with its templates filled in', () =
 test('fill leaves unknown placeholders alone', () => {
   assert.equal(fill('{{a}}-{{b.c}}-{{zz}}', { a: 1, b: { c: 2 } }), '1-2-{{zz}}');
 });
+
+test("a database template without {{agent}} is refused: a refresh would drop a shared one, or the source itself", () => {
+  const rt = (dev, test) => ({ db: { kind: 'postgres-docker', container: 'pg', user: 'u', source: 'shop', dev, ...(test ? { test } : {}) } });
+  assert.match(validateRuntime(rt('shop'), collie()).join(' '), /db\.dev: must contain \{\{agent\}\}/);
+  assert.match(validateRuntime(rt('shop_{{agent}}', 'shop_test'), collie()).join(' '), /db\.test: must contain \{\{agent\}\}/);
+  assert.deepEqual(validateRuntime(rt('shop_{{agent}}', 'shop-test-{{agent}}'), collie()), []);
+});
+
+test('a runtime list given as text or an object is reported, not thrown on or crashed on later', () => {
+  assert.match(validateRuntime({ forbiddenHosts: 'staging.shop.com' }, collie()).join(' '), /forbiddenHosts: a list/);
+  assert.match(validateRuntime({ services: { api: 8080 } }, collie()).join(' '), /services: a list/);
+  assert.match(validateRuntime({ install: [null] }, collie()).join(' '), /install: each entry must be an object/);
+});
+
+test("a service whose machines would share ports with another project's is refused (the agents are shared)", () => {
+  const rt = { services: [{ key: 'web', base: 3100 }] };
+  assert.match(validateRuntime(rt, collie(), new Set([0])).join(' '), /collides with a service of another project/);
+  assert.deepEqual(validateRuntime(rt, collie(), new Set([80])), []);
+});

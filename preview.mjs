@@ -17,6 +17,7 @@
 // waits for the rest before touching the machine.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { repoBy } from './projects.mjs';
 import { oneLine, run } from './util.mjs';
 
 const NAME = 'preview';
@@ -166,8 +167,7 @@ export function createPreview({ config, openLog, onChange, activity }) {
     const { def, machines } = owner;
     const rt = def.runtime;
     const note = (t) => log.push('system', t);
-    const repoOf = (github) => def.repos.find((r) => r.github === github);
-    const withPr = new Set(job.prs.map((p) => repoOf(p.repo)?.name).filter(Boolean));
+    const withPr = new Set(job.prs.map((p) => repoBy(def, p.repo)?.name).filter(Boolean));
     const plan = Object.fromEntries(def.repos.map((r) => [r.name, { detach: withPr.has(r.name) ? `origin/${job.branch}` : `origin/${r.defaultBranch}` }]));
     note(`── preview of #${job.issue}: ${[...withPr].map((r) => `${r} @ ${job.branch}`).join(', ')}; the rest @ their default branch`);
 

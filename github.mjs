@@ -40,7 +40,9 @@ const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif',
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
-export function createGithub({ label }) {
+/** label: the factory label, or a function returning it (a project's label can change while the server runs). */
+export function createGithub({ label: labelOf }) {
+  const L = () => (typeof labelOf === 'function' ? labelOf() : labelOf);
   const gh = (args, input) => must('gh', args, { input });
   const json = async (args) => JSON.parse(await gh(args));
   const api = (method, path, body) => gh(['api', '-X', method, path, ...(body ? ['--input', '-'] : [])], body ? JSON.stringify(body) : undefined);
@@ -53,6 +55,7 @@ export function createGithub({ label }) {
     },
 
     async ensureLabels(R) {
+      const label = L();
       const labels = [
         [label, '0e8a16', 'Work for the software factory'],
         ...Object.entries(STATUS_COLUMNS).map(([column, [color, description]]) => [`${label}:${column}`, color, description]),
@@ -64,7 +67,7 @@ export function createGithub({ label }) {
     },
 
     /** Open issues with the factory label. */
-    openIssues: (R) => json(['issue', 'list', '-R', R, '--label', label, '--state', 'open', '--limit', '200', '--json', 'number,title,body,labels,author,url,updatedAt,comments']),
+    openIssues: (R) => json(['issue', 'list', '-R', R, '--label', L(), '--state', 'open', '--limit', '200', '--json', 'number,title,body,labels,author,url,updatedAt,comments']),
 
     /** Numbers of every open issue (dependencies may point at issues without the label). */
     openIssueNumbers: async (R) => new Set((await json(['issue', 'list', '-R', R, '--state', 'open', '--limit', '1000', '--json', 'number'])).map((i) => i.number)),

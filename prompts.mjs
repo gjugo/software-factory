@@ -2,19 +2,15 @@
 // with {{VARS}} filled in); the task prompts below say what to do this time.
 import fs from 'node:fs';
 import path from 'node:path';
-import { joinLines } from './util.mjs';
+import { layout, repoBy } from './projects.mjs';
+import { fill, joinLines } from './util.mjs';
 
 /** A role prompt from agents/<name>.md, without its leading comment, with {{VARS}} filled in. */
 export function rolePrompt(factoryDir, name, vars) {
   const raw = fs.readFileSync(path.join(factoryDir, 'agents', `${name}.md`), 'utf8');
-  return fill(raw.replace(/^<!--[\s\S]*?-->\n/, ''), vars);
+  return fill(raw.replace(/^<!--[\s\S]*?-->\n/, ''), vars, 2); // twice: a filled-in block carries vars of its own
 }
 
-/** Replaces {{NAME}} with vars.NAME (twice, so a filled-in block can carry vars of its own). */
-export function fill(text, vars) {
-  const once = (t) => t.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
-  return once(once(text));
-}
 
 /** How agents write shell commands, so Claude Code never stops to ask: role prompts place it, and a refused Bash call quotes it (subagents never see a role prompt). */
 export const SHELL_RULE =
@@ -185,16 +181,16 @@ export const auditTask = (name) => `Run the full security audit of ${name} as yo
 
 /** The repos and how they sit in the workspace. */
 export function reposBlock(def, workdir) {
-  const where = (r) => (def.root ? (r.name === def.root ? workdir : `${workdir}/${r.name}`) : `${workdir}/${r.name}`);
+  const rel = layout(def).rel;
+  const where = (r) => (rel[r.name] ? `${workdir}/${rel[r.name]}` : workdir);
   return joinLines([
     def.root
-      ? `${workdir} is a worktree of ${repoOf(def, def.root).github}; the project's other repos are worktrees nested inside it.`
+      ? `${workdir} is a worktree of ${repoBy(def, def.root).github}; the project's other repos are worktrees nested inside it.`
       : `${workdir} holds the project's repos side by side (the folder itself is no repo; its CLAUDE.md lists them).`,
     ...def.repos.map((r) => `- ${r.name}: ${r.github}, default branch ${r.defaultBranch}, at ${where(r)}`),
     'Read the CLAUDE.md (and README) of every repo you touch before you touch it: they are the authority on builds, test gates and conventions.',
   ]);
 }
-const repoOf = (def, name) => def.repos.find((r) => r.name === name);
 
 /**
  * How to run the project on this machine: its ports, start and stop, databases, E2E and test accounts, from the

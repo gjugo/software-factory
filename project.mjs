@@ -11,13 +11,13 @@ import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS }
 import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
-import { dbNames, issueRepos, jobId, localPath, mergeOrder, projectDir, repoBy, runtimeEnv, saveProject, validateRuntime } from './projects.mjs';
+import { dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
 const TALK_MINUTES = 120; // and lasts at most this long in all
 const MAX_CONTINUES = 1; // times a build that stopped before its PR is sent back to finish, before it waits for you
-const SOLO = new Set(['ceo', 'setup']); // per-project sessions outside the agent pool, on a machine without a stack
+const SOLO = SOLO_AGENTS;
 
 /**
  * def: the project.json. ctx: what the server shares (see server.mjs → ctx).
@@ -31,8 +31,8 @@ export function createProject(initialDef, ctx) {
   const dirs = { evidence: path.join(project.dir, 'evidence'), audits: path.join(project.dir, 'audits'), digests: path.join(project.dir, 'digests') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const machines = createMachines({ project, home: HOME, factoryDir: FACTORY });
-  let gh = createGithub({ label: def().label });
   const label = () => def().label;
+  const gh = createGithub({ label });
   const PLAN_LABEL = () => `${label()}:plan`; // you put it on an issue: plan first
   const APPROVE_LABEL = () => `${label()}:plan-approved`; // you put it on an issue in Plan review: approved (the factory takes it off)
   const redact = ctx.redact;
@@ -177,9 +177,9 @@ export function createProject(initialDef, ctx) {
       const listedAt = Date.now();
       const seen = new Set();
       const next = new Map();
-      for (const R of issueRepos(def())) {
-        const issues = await gh.openIssues(R);
-        next.set(R, await gh.openIssueNumbers(R));
+      const lists = await Promise.all(issueRepos(def()).map(async (R) => [R, ...(await Promise.all([gh.openIssues(R), gh.openIssueNumbers(R)]))]));
+      for (const [R, issues, numbers] of lists) {
+        next.set(R, numbers);
         for (const i of issues) {
           const id = jobId(def(), R, i.number);
           seen.add(id);
@@ -302,7 +302,7 @@ export function createProject(initialDef, ctx) {
       RUNTIME: runtimeBlock(d, {
         ports: p, db: dbNames(d, o.agent), env: runtimeEnv(d, o.agent, index),
         start: d.runtime?.start ? machines.fill(d.runtime.start, o.agent, index) : '', stop: d.runtime?.stop ? machines.fill(d.runtime.stop, o.agent, index) : '',
-        accounts: fs.existsSync(path.join(project.dir, 'test-accounts.json')),
+        accounts: hasAccounts,
       }),
       WORKERS: ctx.activeAgents().length, MAX_WORKERS: ctx.MAX_WORKERS, TOOLS: ctx.health.tools.join(', ') || 'none found',
       OUT_DIR: env.FACTORY_OUT, IMPECCABLE: ctx.IMPECCABLE, SHELL_RULE, REVIEW: read('review.md'),
@@ -402,7 +402,7 @@ export function createProject(initialDef, ctx) {
 
   const base = (r) => `origin/${r.defaultBranch}`;
   const allRepos = () => Object.fromEntries(def().repos.map((r) => [r.name, { detach: base(r) }]));
-  const repoOf = (github) => def().repos.find((r) => r.github === github);
+  const repoOf = (github) => repoBy(def(), github);
 
   // ---------- plan ----------
   // An issue with the <label>:plan label gets a plan before anyone builds it: a read-only session writes it (mockups
@@ -555,11 +555,8 @@ export function createProject(initialDef, ctx) {
   }
 
   async function findPrs(job) {
-    const out = [];
-    for (const r of def().repos) {
-      for (const p of await gh.prsForBranch(r.github, job.branch)) if (p.state === 'OPEN' || p.state === 'MERGED') out.push({ repo: r.github, number: p.number, url: p.url, isDraft: p.isDraft, state: p.state });
-    }
-    return out;
+    const lists = await Promise.all(def().repos.map((r) => gh.prsForBranch(r.github, job.branch)));
+    return def().repos.flatMap((r, i) => lists[i].filter((p) => p.state === 'OPEN' || p.state === 'MERGED').map((p) => ({ repo: r.github, number: p.number, url: p.url, isDraft: p.isDraft, state: p.state })));
   }
 
   /** After a build or a fix: what did the developer leave behind? */
@@ -690,9 +687,8 @@ export function createProject(initialDef, ctx) {
   }
 
   async function prHeads(job) {
-    const out = {};
-    for (const p of job.prs) out[`${p.repo}#${p.number}`] = (await gh.prView(p.repo, p.number)).headRefOid;
-    return out;
+    const views = await Promise.all(job.prs.map((p) => gh.prView(p.repo, p.number)));
+    return Object.fromEntries(job.prs.map((p, i) => [`${p.repo}#${p.number}`, views[i].headRefOid]));
   }
 
   // ---------- fix ----------
@@ -1038,8 +1034,7 @@ export function createProject(initialDef, ctx) {
   /** Only the runtime's known fields, in their expected shapes (the agent's JSON is data). */
   function sanitizeRuntime(rt) {
     if (!rt || typeof rt !== 'object') return {};
-    const pick = ['services', 'install', 'start', 'stop', 'env', 'db', 'localFiles', 'e2e', 'testAccounts', 'forbiddenHosts', 'notes'];
-    return Object.fromEntries(Object.entries(rt).filter(([k, v]) => pick.includes(k) && v != null && v !== ''));
+    return Object.fromEntries(Object.entries(rt).filter(([k, v]) => RUNTIME_FIELDS.includes(k) && v != null && v !== ''));
   }
 
   /** Saves a run setup (yours, or the proposal you edited) and the project's QA and security notes. */
@@ -1047,9 +1042,9 @@ export function createProject(initialDef, ctx) {
     const next = { ...def() };
     if (runtime && Object.keys(runtime).length) next.runtime = sanitizeRuntime(runtime);
     else delete next.runtime;
-    saveProject(HOME, next); // validates
-    project.def = next;
+    setDef(next); // validates
     for (const [name, text] of [['brief.md', brief], ['security.md', security]]) if (typeof text === 'string') fs.writeFileSync(path.join(project.dir, name), `${text.trim()}\n`);
+    readNotes();
     if (state.setup) state.setup = { ...state.setup, proposal: null, errors: [] };
     activity('run setup saved');
     changed();
@@ -1058,20 +1053,27 @@ export function createProject(initialDef, ctx) {
   /** The project's definition changed (settings): GitHub calls use the new label, machines the new layout. */
   function setDef(next) {
     saveProject(HOME, next);
-    if (next.label !== def().label) gh = createGithub({ label: next.label });
     project.def = next;
     changed();
   }
+
+  // The QA brief, security notes and whether test accounts exist: read on load and when saved, not on every broadcast.
+  let notes = {};
+  let hasAccounts = false;
+  function readNotes() {
+    const text = (n) => (fs.existsSync(path.join(project.dir, n)) ? fs.readFileSync(path.join(project.dir, n), 'utf8') : '');
+    notes = { brief: text('brief.md'), security: text('security.md') };
+    hasAccounts = fs.existsSync(path.join(project.dir, 'test-accounts.json'));
+  }
+  readNotes();
 
   // ---------- the dashboard ----------
 
   function snapshot() {
     const d = def();
-    const notes = Object.fromEntries(['brief.md', 'security.md'].map((n) => [n.replace('.md', ''), fs.existsSync(path.join(project.dir, n)) ? fs.readFileSync(path.join(project.dir, n), 'utf8') : '']));
     return {
-      project: { ...d, issueRepos: issueRepos(d), hasRuntime: !!d.runtime?.services?.length, notes, accounts: fs.existsSync(path.join(project.dir, 'test-accounts.json')), dir: project.dir },
+      project: { ...d, issueRepos: issueRepos(d), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
-      issueRepo: issueRepos(d).join(', '),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
       jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
       chat: state.chat.slice(-40),
@@ -1084,7 +1086,7 @@ export function createProject(initialDef, ctx) {
   function summary() {
     const jobs = Object.values(state.jobs);
     const count = (cols) => jobs.filter((j) => cols.includes(j.column)).length;
-    return { slug: SLUG, name: def().name, repos: def().repos.length, open: jobs.filter((j) => !['merged', 'closed'].includes(j.column)).length, needsYou: count(['needs-you', 'plan-review', 'needs-info']), working: count(['building', 'qa', 'fixing', 'planning']), hasRuntime: !!def().runtime?.services?.length, paused: !!state.paused };
+    return { slug: SLUG, name: def().name, repos: def().repos.length, open: jobs.filter((j) => !['merged', 'closed'].includes(j.column)).length, needsYou: count(['needs-you', 'plan-review', 'needs-info']), working: count(['building', 'qa', 'fixing', 'planning']), hasRuntime: hasRuntime(def()), paused: !!state.paused };
   }
 
   /** The dashboard's actions on this project: 'METHOD /path' → (body, ...ctx). Jobs and audit findings are looked up. */
@@ -1167,7 +1169,6 @@ export function createProject(initialDef, ctx) {
       await machines.refreshDatabase(name);
       activity(`${name}'s database copied again from ${def().runtime.db.source}`);
     },
-    'POST /api/setup/start': () => startSetup(),
     'POST /api/setup/stop': () => runs.get(state.setup?.runId)?.handle?.kill('stopped by you'),
     'POST /api/setup/discard': () => {
       if (state.setup) state.setup = { ...state.setup, proposal: null, errors: [] };
@@ -1207,10 +1208,7 @@ export function createProject(initialDef, ctx) {
     dir: project.dir,
     slug: SLUG,
     machines,
-    get gh() {
-      return gh;
-    },
-    poll, pickWork, maybeCeo, oldestWaiting, startSetup, saveRuntime, snapshot, summary, routes, routeContext, evidenceFile, flush, killAll, setDef, activity,
+    busyKey, poll, pickWork, maybeCeo, oldestWaiting, startSetup, saveRuntime, snapshot, summary, routes, routeContext, evidenceFile, flush, killAll, setDef, activity,
     previewLog: (job) => {
       const r = createRun('preview', 'you', job);
       changed();

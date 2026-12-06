@@ -26,7 +26,7 @@ import { createGithub } from './github.mjs';
 import { createGate, lanAddresses, lanToken, LOOPBACK } from './lan.mjs';
 import { createPreview } from './preview.mjs';
 import { createProject } from './project.mjs';
-import { loadProjects, newProject, projectDir, projectsDir, saveProject, validateProject } from './projects.mjs';
+import { assertCheckouts, loadProjects, newProject, projectDir, projectsDir, saveProject, SOLO_AGENTS } from './projects.mjs';
 import { expandHome, oneLine, redactor, run } from './util.mjs';
 
 const FACTORY = path.dirname(fileURLToPath(import.meta.url));
@@ -100,7 +100,6 @@ function addProject(def) {
   return p;
 }
 for (const def of loadProjects(HOME)) addProject(def);
-refreshRedactor();
 
 function refreshRedactor() {
   redactNow = redactor([...[...projects.values()].flatMap((p) => p.testAccountSecrets()), LAN_TOKEN, ...Object.values(SECRET_ENV).map((v) => v.value)]);
@@ -119,8 +118,9 @@ function changed(save = true) {
       fs.renameSync(`${STATE_FILE}.tmp`, STATE_FILE);
     }
     const cache = new Map();
+    const lock = sse.size ? e2eLockOwner() : null;
     for (const [res, slug] of sse) {
-      if (!cache.has(slug)) cache.set(slug, `data: ${JSON.stringify(snapshot(slug))}\n\n`);
+      if (!cache.has(slug)) cache.set(slug, `data: ${JSON.stringify(snapshot(slug, lock))}\n\n`);
       res.write(cache.get(slug));
     }
   }, 300);
@@ -164,14 +164,16 @@ function tick() {
 /** The dashboard's addresses on your network (--lan), worked out each time so they follow a Wi-Fi change. */
 const lanUrls = () => lanAddresses().map((a) => `http://${a}:${config.port}`);
 
-function snapshot(slug) {
-  const lockOwner = (() => {
-    try {
-      return fs.readFileSync(path.join(HOME, 'e2e.lock', 'owner'), 'utf8').trim().split(' ')[1] ?? '?';
-    } catch {
-      return null;
-    }
-  })();
+/** Who holds the laptop-wide E2E lock (bin/e2e.sh), or null. */
+function e2eLockOwner() {
+  try {
+    return fs.readFileSync(path.join(HOME, 'e2e.lock', 'owner'), 'utf8').trim().split(' ')[1] ?? '?';
+  } catch {
+    return null;
+  }
+}
+
+function snapshot(slug, lockOwner = e2eLockOwner()) {
   const p = projects.get(slug);
   const ps = p?.snapshot();
   const agentRow = (name, key = name, project = null) => {
@@ -185,7 +187,7 @@ function snapshot(slug) {
     now: Date.now(), dry: DRY, lan: LAN ? { urls: lanUrls() } : null, health, preview: preview.snapshot(), maxWorkers: MAX_WORKERS, settings: state.settings, e2eLock: lockOwner,
     projects: [...projects.values()].map((x) => x.summary()),
     current: p ? slug : null,
-    agents: [...config.agents.slice(0, MAX_WORKERS).map((n) => agentRow(n)), ...(p ? [agentRow('ceo', `ceo:${slug}`, slug)] : [])],
+    agents: [...config.agents.slice(0, MAX_WORKERS).map((n) => agentRow(n)), ...(p ? [agentRow('ceo', p.busyKey('ceo'), slug)] : [])],
     // This project's sessions, plus any agent session elsewhere that is running now (the agent strip links to it).
     runs: [...runs.values()].filter((r) => r.project === slug || !r.endedAt).sort((a, b) => b.startedAt - a.startedAt).map((r) => ({ id: r.id, project: r.project, kind: r.kind, agent: r.agent, issue: r.issue, job: r.job, startedAt: r.startedAt, endedAt: r.endedAt, ok: r.ok, cost: r.cost, now: r.now, terminal: !!r.term, sessionId: r.handle?.sessionId })),
     globalActivity: state.activity.slice(0, 30),
@@ -230,10 +232,8 @@ async function findLocal(github) {
 async function createNewProject(b) {
   const def = newProject(b);
   if (projects.has(def.slug) || fs.existsSync(projectDir(HOME, def.slug))) throw new Error(`a project called ${def.slug} exists already: pick another name`);
-  const errors = validateProject(def);
-  if (errors.length) throw new Error(errors.join('; '));
-  for (const r of def.repos) if (r.local && !fs.existsSync(path.join(expandHome(r.local), '.git'))) throw new Error(`${r.local} is not a git checkout`);
-  saveProject(HOME, def);
+  assertCheckouts(def);
+  saveProject(HOME, def); // validates
   const p = addProject(def);
   activity(`project ${def.name} created: ${def.repos.map((r) => r.github).join(', ')}`);
   if (!DRY) p.ensureLabels().catch((err) => p.activity(`✗ could not create the labels: ${oneLine(err.message, 160)}`));
@@ -260,7 +260,7 @@ function updateProject(p, b) {
     }),
   };
   if (!next.mergeOrder?.length) delete next.mergeOrder;
-  for (const r of next.repos) if (r.local && !fs.existsSync(path.join(expandHome(r.local), '.git'))) throw new Error(`${r.local} is not a git checkout`);
+  assertCheckouts(next);
   if (next.root !== cur.root && Object.values(busy).some((id) => runs.get(id)?.project === p.slug && !runs.get(id)?.endedAt)) throw new Error('change the layout while no session runs on this project');
   p.setDef(next);
   activity(`project ${next.name}: settings saved`);
@@ -270,8 +270,7 @@ function updateProject(p, b) {
 async function removeProject(p) {
   p.killAll('the project was removed');
   if (preview.current()?.project === p.slug) await preview.stop('the project was removed');
-  const deadline = Date.now() + 10_000;
-  while ([...runs.values()].some((r) => r.project === p.slug && !r.endedAt) && Date.now() < deadline) await new Promise((ok) => setTimeout(ok, 250));
+  await waitForRuns((r) => r.project === p.slug);
   p.flush(true);
   projects.delete(p.slug);
   const to = path.join(HOME, 'removed', `${p.slug}-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}`);
@@ -295,6 +294,7 @@ const macOnlyRoutes = {
   'POST /api/projects': (b) => createNewProject(b),
   'POST /api/project/settings': (b, p) => updateProject(p, b),
   'POST /api/project/remove': (b, p) => removeProject(p),
+  'POST /api/setup/start': (b, p) => p.startSetup(),
   'POST /api/setup/save': (b, p) => p.saveRuntime(b),
   'POST /api/agents/:name/open': (b, p, name) => openMachine(p, name, b.app === 'terminal' ? 'terminal' : 'folder'),
 };
@@ -305,7 +305,7 @@ const macOnlyRoutes = {
  */
 function openMachine(p, name, app) {
   if (!p) throw new Error('no project');
-  if (!config.agents.includes(name) && !['ceo', 'setup', 'preview'].includes(name)) throw new Error(`no agent called ${name}`);
+  if (!config.agents.includes(name) && !SOLO_AGENTS.has(name) && name !== 'preview') throw new Error(`no agent called ${name}`);
   const dir = [p.machines.workDir(name), p.machines.machineDir(name)].find((d) => fs.existsSync(d));
   if (!dir) throw new Error(`${name} has no machine in this project yet: it is made when they start their first task here`);
   const [cmd, args] = {
@@ -532,14 +532,19 @@ function findImpeccable() {
   return 'impeccable';
 }
 
+/** Waits up to 10 s for the sessions `which` picks to end. */
+async function waitForRuns(which) {
+  const deadline = Date.now() + 10_000;
+  while ([...runs.values()].some((r) => which(r) && !r.endedAt) && Date.now() < deadline) await new Promise((ok) => setTimeout(ok, 250));
+}
+
 async function shutdown(why) {
   if (stopping) return;
   stopping = true;
   console.log(`stopping (${why})…`);
   for (const r of runs.values()) r.handle?.kill('the factory stopped');
   await preview.stop('the factory stopped').catch(() => undefined);
-  const deadline = Date.now() + 10_000;
-  while ([...runs.values()].some((r) => !r.endedAt) && Date.now() < deadline) await new Promise((ok) => setTimeout(ok, 250));
+  await waitForRuns(() => true);
   for (const p of projects.values()) p.recover();
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
   process.exit(0);
@@ -554,9 +559,10 @@ async function main() {
     process.exit(1);
   }
   health.gh = true;
-  for (const t of ['gitleaks', 'osv-scanner', 'trivy', 'pnpm', 'semgrep', 'docker']) if ((await run('which', [t])).code === 0) health.tools.push(t);
+  const tools = ['gitleaks', 'osv-scanner', 'trivy', 'pnpm', 'semgrep', 'docker'];
+  const found = await Promise.all(tools.map((t) => run('which', [t])));
+  health.tools.push(...tools.filter((t, i) => found[i].code === 0));
   await preview.cleanup([...projects.values()]); // a factory that died may have left a preview running
-  if (!DRY) for (const p of projects.values()) await p.ensureLabels().catch((err) => console.warn(`${p.slug}: labels: ${err.message}`));
   // Always on 127.0.0.1, and with --lan on 0.0.0.0 too. The loopback listener comes first because it is what stops a
   // second factory: macOS lets a 0.0.0.0 and a 127.0.0.1 listener share a port, but not two on 127.0.0.1.
   // A failed listen emits 'error' unhandled, so the process stops here.
@@ -566,6 +572,7 @@ async function main() {
   console.log(`\n  🏭 software factory on http://127.0.0.1:${config.port}${DRY ? '   (DRY RUN: no merges, comments, labels or new issues)' : ''}`);
   if (LAN) console.log(`     on your network: ${lanUrls().join(', ') || 'no network address yet'} (a device needs the link with ?token= once; the token is in ${path.join(HOME, 'lan-token')})`);
   console.log(`     projects: ${[...projects.values()].map((p) => p.def.name).join(', ') || 'none yet: create one in the dashboard'} · home: ${HOME}\n`);
+  if (!DRY) for (const p of projects.values()) p.ensureLabels().catch((err) => console.warn(`${p.slug}: labels: ${err.message}`));
   const pollAll = () => {
     for (const p of projects.values()) void p.poll();
   };

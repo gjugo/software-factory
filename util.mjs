@@ -36,6 +36,21 @@ export async function must(cmd, args, opts) {
   return r.stdout;
 }
 
+/**
+ * Replaces {{name}} and {{dotted.name}} with their values in vars; an unknown or null one stays as it is. passes > 1:
+ * a filled-in block may carry placeholders of its own.
+ */
+export function fill(text, vars, passes = 1) {
+  let out = String(text);
+  for (let i = 0; i < passes; i += 1) {
+    out = out.replace(/\{\{([\w.]+)\}\}/g, (m, k) => {
+      const v = k.split('.').reduce((o, p) => (o == null ? undefined : o[p]), vars);
+      return v == null ? m : String(v);
+    });
+  }
+  return out;
+}
+
 export const expandHome = (p) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 
 export const slug = (s) =>

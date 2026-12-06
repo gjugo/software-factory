@@ -21,7 +21,12 @@
 // Everything here is pure (no I/O) except load/save/list at the bottom, so it can be tested on its own.
 import fs from 'node:fs';
 import path from 'node:path';
-import { expandHome } from './util.mjs';
+import { expandHome, fill } from './util.mjs';
+
+/** The fields a run setup may have (README → "The run setup"). */
+export const RUNTIME_FIELDS = ['services', 'install', 'start', 'stop', 'env', 'db', 'localFiles', 'e2e', 'testAccounts', 'forbiddenHosts', 'notes'];
+/** Per-project sessions outside the agent pool: they only read, on a machine with no stack and no database. */
+export const SOLO_AGENTS = new Set(['ceo', 'setup']);
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REPO_NAME_RE = /^[\w.-]{1,100}$/;
@@ -39,11 +44,9 @@ export const issueRepos = (def) => (def.issues?.mode === 'all' ? def.repos.map((
 /** A repo of the project, by its GitHub name or its short name. */
 export const repoBy = (def, nameOrGithub) => def.repos.find((r) => r.github === nameOrGithub || r.name === nameOrGithub);
 
-/** Where each repo sits inside a machine's work folder (relative), and where sessions run. */
+/** Where each repo sits inside a machine's work folder, where sessions run: the root repo is the folder itself. */
 export function layout(def) {
-  const rel = {};
-  for (const r of def.repos) rel[r.name] = def.root ? (r.name === def.root ? '' : r.name) : r.name;
-  return { rel, cwd: '' }; // the session runs in the work folder: the root worktree, or the folder holding the repos
+  return { rel: Object.fromEntries(def.repos.map((r) => [r.name, r.name === def.root ? '' : r.name])) };
 }
 
 /** Repos in the order their worktrees are made: the root first, since the others live inside it. */
@@ -76,13 +79,8 @@ export function dbNames(def, agent) {
   return { dev: t(db.dev || '{{slug}}_{{agent}}'), test: t(db.test) };
 }
 
-/** {{agent}}, {{slug}}, {{index}}, {{port.<key>}}, {{db.dev}}, {{db.test}}, {{services}} filled in. */
-export function fill(text, vars) {
-  return String(text).replace(/\{\{([\w.]+)\}\}/g, (m, k) => {
-    const v = k.split('.').reduce((o, p) => (o == null ? undefined : o[p]), vars);
-    return v == null ? m : String(v);
-  });
-}
+/** {{agent}}, {{slug}}, {{index}}, {{port.<key>}}, {{db.dev}}, {{db.test}}, {{services}}: util.mjs → fill with machineVars. */
+export { fill };
 
 /** The template vars of one machine. */
 export function machineVars(def, agent, index) {
@@ -138,8 +136,7 @@ export function validateProject(def) {
 export function validateRuntime(rt, def) {
   const e = [];
   if (!rt || typeof rt !== 'object' || Array.isArray(rt)) return ['runtime: not an object'];
-  const known = new Set(['services', 'install', 'start', 'stop', 'env', 'db', 'localFiles', 'e2e', 'testAccounts', 'forbiddenHosts', 'notes']);
-  for (const k of Object.keys(rt)) if (!known.has(k)) e.push(`runtime: unknown field "${k}"`);
+  for (const k of Object.keys(rt)) if (!RUNTIME_FIELDS.includes(k)) e.push(`runtime: unknown field "${k}"`);
   const keys = new Set();
   const used = new Set();
   for (const s of rt.services ?? []) {
@@ -239,3 +236,11 @@ export function saveProject(home, def) {
 
 /** A repo's checkout on your laptop, when the definition names one and it is there. */
 export const localPath = (r) => (r.local ? expandHome(r.local) : null);
+/** Whether that checkout is a git repository. */
+export const hasCheckout = (r) => !!localPath(r) && fs.existsSync(path.join(localPath(r), '.git'));
+/** Refuses a definition whose local paths aren't git checkouts. */
+export function assertCheckouts(def) {
+  for (const r of def.repos) if (r.local && !hasCheckout(r)) throw new Error(`${r.local} is not a git checkout`);
+}
+/** Whether the project has a run setup the factory can start (and so a preview). */
+export const hasRuntime = (def) => !!def.runtime?.services?.length;

@@ -13,7 +13,7 @@
 // agent's.
 import fs from 'node:fs';
 import path from 'node:path';
-import { dbNames, fill, layout, localPath, machineVars, ports as projectPorts, prepareOrder, repoBy, runtimeEnv } from './projects.mjs';
+import { dbNames, fill, hasCheckout, layout, localPath, machineVars, ports as projectPorts, prepareOrder, repoBy, runtimeEnv, SOLO_AGENTS } from './projects.mjs';
 import { expandHome, must, run } from './util.mjs';
 
 /**
@@ -53,9 +53,8 @@ export function createMachines({ project, home, factoryDir }) {
 
   /** The URL a machine clones a repo from: your checkout's origin when you have one (same protocol you use), else HTTPS. */
   async function remoteUrl(repo) {
-    const local = localPath(repo);
-    if (local && fs.existsSync(path.join(local, '.git'))) {
-      const r = await run('git', ['-C', local, 'remote', 'get-url', 'origin']);
+    if (hasCheckout(repo)) {
+      const r = await run('git', ['-C', localPath(repo), 'remote', 'get-url', 'origin']);
       if (r.code === 0 && r.stdout.trim()) return r.stdout.trim();
     }
     return `https://github.com/${repo.github}.git`;
@@ -75,8 +74,7 @@ export function createMachines({ project, home, factoryDir }) {
       const dir = repoWork(name, repo);
       if (!fs.existsSync(clone(name, repo))) {
         note(`cloning ${repo.github} for ${name}…`);
-        const local = localPath(repo);
-        const ref = local && fs.existsSync(path.join(local, '.git')) ? ['--reference-if-able', local, '--dissociate'] : [];
+        const ref = hasCheckout(repo) ? ['--reference-if-able', localPath(repo), '--dissociate'] : [];
         await must('git', ['clone', '--no-checkout', ...ref, await remoteUrl(repo), clone(name, repo)], { timeoutMs: 900_000 });
       }
       await git(clone(name, repo), ['fetch', '--prune', '--quiet', 'origin']);
@@ -239,7 +237,7 @@ export function createMachines({ project, home, factoryDir }) {
 
   async function ensureDatabases(name, note, refresh = false) {
     const db = def().runtime?.db;
-    if (!db || name === 'ceo' || name === 'setup') return; // they only read code
+    if (!db || SOLO_AGENTS.has(name)) return; // they only read code
     const { dev, test } = dbNames(def(), name);
     const { container: c, user: u, source } = db;
     // --force: a service that is still shutting down may hold a connection
@@ -268,7 +266,7 @@ export function createMachines({ project, home, factoryDir }) {
 }
 
 /** Stops whatever listens on these ports. */
-export async function killPorts(list) {
+async function killPorts(list) {
   for (const port of list) {
     const pids = (await run('lsof', [`-ti:${port}`, '-sTCP:LISTEN'])).stdout.split('\n').filter(Boolean);
     for (const pid of pids) {

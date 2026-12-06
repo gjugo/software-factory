@@ -2024,6 +2024,13 @@ async function loadRepos(fresh) {
   np.loading = false; render();
 }
 
+/** The repository the issues come from: the one picked, or the first picked repository. */
+const npIssuesRepo = () => (np.picked.some((r) => r.github === np.issuesRepo) ? np.issuesRepo : np.picked[0]?.github || '');
+const unpick = (github) => {
+  np.picked = np.picked.filter((x) => x.github !== github);
+  if (np.root === shortRepo(github)) np.root = '';
+};
+
 async function suggestLocal(r) {
   try {
     const out = await (await fetch(`/api/local?github=${encodeURIComponent(r.github)}`)).json();
@@ -2047,10 +2054,10 @@ function renderNewProject(back) {
   const pickedHtml = np.picked.length ? `<span class="flabel gap">In this project <span class="muted">${np.picked.length}</span></span><ul class="picked">${np.picked.map((r, i) => `<li>
       <span><b>${esc(r.github)}</b> <span class="muted">· ${esc(r.defaultBranch)}</span></span>
       <button class="btn ghost sm" data-act="np-unpick" data-gh="${esc(r.github)}" aria-label="Remove ${esc(r.github)}">${icon('x', 'sm')}</button>
-      <span class="local"><label class="sr" for="np-local-${i}">Your checkout of ${esc(r.github)}</label><input class="text" id="np-local-${i}" data-act-input="np-local" data-gh="${esc(r.github)}" value="${esc(r.local || '')}" placeholder="Your checkout, e.g. ~/code/${esc(r.github.split('/').pop())} (optional)" autocomplete="off" spellcheck="false"></span></li>`).join('')}</ul>
+      <span class="local"><label class="sr" for="np-local-${i}">Your checkout of ${esc(r.github)}</label><input class="text" id="np-local-${i}" data-act-input="np-local" data-gh="${esc(r.github)}" value="${esc(r.local || '')}" placeholder="Your checkout, e.g. ~/code/${esc(shortRepo(r.github))} (optional)" autocomplete="off" spellcheck="false"></span></li>`).join('')}</ul>
       <p class="hint">Your checkout is only read: clones borrow its objects, and the setup copies the config files the app needs from it (.env.local and the like).</p>` : '';
   const many = np.picked.length > 1;
-  const issuesRepo = np.issuesRepo && picked.has(np.issuesRepo) ? np.issuesRepo : np.picked[0]?.github || '';
+  const issuesRepo = npIssuesRepo();
   patch($('detailBody'), `<div class="form">
     <div class="field"><label for="npName">Name</label><input class="text" id="npName" data-draft="npName" value="${esc(drafts.npName || '')}" placeholder="e.g. Shop" autocomplete="off"></div>
     <div class="field"><span class="flabel">Repositories</span>
@@ -2059,7 +2066,7 @@ function renderNewProject(back) {
     ${np.picked.length ? `<div class="field"><span class="flabel">Issues</span>
       <label class="choice"><input type="radio" name="npIssues" data-act="np-issues" value="one" ${np.issues !== 'all' ? 'checked' : ''}><span><b>From one repository</b>${many ? ` <select data-act-change="np-issues-repo" aria-label="The repository with the issues">${np.picked.map((r) => `<option ${r.github === issuesRepo ? 'selected' : ''}>${esc(r.github)}</option>`).join('')}</select>` : ` <span class="muted">${esc(issuesRepo)}</span>`}<span class="hint">Issues labelled “${esc(drafts.npLabel || 'factory')}” there; the work may change any of the repositories.</span></span></label>
       ${many ? `<label class="choice"><input type="radio" name="npIssues" data-act="np-issues" value="all" ${np.issues === 'all' ? 'checked' : ''}><span><b>From all of them</b><span class="hint">Each repository’s own labelled issues.</span></span></label>` : ''}</div>` : ''}
-    ${many ? `<div class="field"><label for="npRoot">Layout on an agent’s machine</label><select id="npRoot" data-act-change="np-root"><option value="">Side by side: one folder per repository</option>${np.picked.map((r) => `<option value="${esc(r.github)}" ${np.root === r.github ? 'selected' : ''}>Nested in ${esc(r.github.split('/').pop())}: the others inside its folder</option>`).join('')}</select>
+    ${many ? `<div class="field"><label for="npRoot">Layout on an agent’s machine</label><select id="npRoot" data-act-change="np-root"><option value="">Side by side: one folder per repository</option>${np.picked.map((r) => `<option value="${esc(shortRepo(r.github))}" ${np.root === shortRepo(r.github) ? 'selected' : ''}>Nested in ${esc(shortRepo(r.github))}: the others inside its folder</option>`).join('')}</select>
       <p class="hint">Nested suits a workspace repository whose CLAUDE.md and scripts expect the others inside it.</p></div>` : ''}
     <details class="gap-list" id="npMore"><summary>${icon('chev', 'sm')}Label</summary><div class="field gap"><label for="npLabel">GitHub label</label><input class="text" id="npLabel" data-draft="npLabel" value="${esc(drafts.npLabel || 'factory')}" autocomplete="off" spellcheck="false"><p class="hint">The label that hands an issue to the factory. Its status labels (factory:ready, factory:qa…) are created next to it.</p></div></details>
     <div><div class="actions"><button class="btn primary" data-act="np-create" ${np.picked.length ? '' : 'disabled'}>${icon('check', 'sm')}Create and set up</button></div>
@@ -2132,13 +2139,13 @@ function renderSettings(back) {
         ${P.runtime ? `<div class="box">${runtimeSummary(P.runtime)}</div>` : '<p class="prose">How the factory runs this project on an agent’s machine. Without one, agents build and test but there is no preview and no browser check.</p>'}
         ${editor}</section>`;
   const locals = P.repos.map((r) => `<div class="field"><label for="loc-${esc(r.name)}">${esc(r.github)} <span class="muted">· ${esc(r.defaultBranch)}</span></label><input class="text" id="loc-${esc(r.name)}" data-draft="loc:${esc(r.name)}" value="${esc(drafts[`loc:${r.name}`] ?? r.local ?? '')}" placeholder="Your checkout (optional)" autocomplete="off" spellcheck="false" ${onMac ? '' : 'disabled'}></div>`).join('');
-  const issuesMode = drafts.psIssues ?? P.issues.mode;
+  const issuesSel = drafts.psIssuesSel ?? (P.issues.mode === 'all' ? 'all' : `one:${P.issues.repo}`);
   const project = `<section class="block"><h3>Project</h3><div class="form">
       <div class="field-row"><div class="field"><label for="psName">Name</label><input class="text" id="psName" data-draft="psName" value="${esc(drafts.psName ?? P.name)}" ${onMac ? '' : 'disabled'}></div>
         <div class="field"><label for="psLabel">GitHub label</label><input class="text" id="psLabel" data-draft="psLabel" value="${esc(drafts.psLabel ?? P.label)}" spellcheck="false" ${onMac ? '' : 'disabled'}></div></div>
       <div class="field-row"><div class="field"><label for="psIssues">Issues</label><select id="psIssues" data-act-change="ps-issues" ${onMac ? '' : 'disabled'}>
-          ${P.repos.map((r) => `<option value="one:${esc(r.github)}" ${issuesMode === 'one' && (drafts.psIssuesRepo ?? P.issues.repo) === r.github ? 'selected' : ''}>From ${esc(r.github)}</option>`).join('')}
-          ${P.repos.length > 1 ? `<option value="all" ${issuesMode === 'all' ? 'selected' : ''}>From all of them</option>` : ''}</select></div>
+          ${P.repos.map((r) => `<option value="one:${esc(r.github)}" ${issuesSel === `one:${r.github}` ? 'selected' : ''}>From ${esc(r.github)}</option>`).join('')}
+          ${P.repos.length > 1 ? `<option value="all" ${issuesSel === 'all' ? 'selected' : ''}>From all of them</option>` : ''}</select></div>
         ${P.repos.length > 1 ? `<div class="field"><label for="psRoot">Layout</label><select id="psRoot" data-act-change="ps-root" ${onMac ? '' : 'disabled'}><option value="">Side by side</option>${P.repos.map((r) => `<option value="${esc(r.name)}" ${(drafts.psRoot ?? P.root ?? '') === r.name ? 'selected' : ''}>Nested in ${esc(r.name)}</option>`).join('')}</select></div>` : ''}</div>
       <div class="field"><span class="flabel">Your checkouts</span><p class="hint">Only read: clones borrow their objects, and config files are copied from them.</p></div>
       ${locals}
@@ -2161,18 +2168,17 @@ const projectActions = {
   settings: () => { closeMenus(); go('#settings', { replace: route.kind !== 'home' }); },
   'np-refresh': () => loadRepos(true),
   'rt-open': () => { drafts.rtOpen = '1'; render(); $('rtEdit')?.focus(); },
-  'np-pick': (el) => { if (el.checked) addPicked(el.dataset.gh); else np.picked = np.picked.filter((x) => x.github !== el.dataset.gh); render(); },
-  'np-unpick': (el) => { np.picked = np.picked.filter((x) => x.github !== el.dataset.gh); if (np.root === el.dataset.gh) np.root = ''; render(); },
+  'np-pick': (el) => { if (el.checked) addPicked(el.dataset.gh); else unpick(el.dataset.gh); render(); },
+  'np-unpick': (el) => { unpick(el.dataset.gh); render(); },
   'np-issues': (el) => { np.issues = el.value; render(); },
   'np-create': async (el, btn) => {
     const name = (drafts.npName || '').trim();
     if (!name) { $('npName')?.focus(); return toast('Give the project a name', 'error'); }
-    const issuesRepo = np.issuesRepo && np.picked.some((r) => r.github === np.issuesRepo) ? np.issuesRepo : np.picked[0].github;
     const body = {
       name, label: (drafts.npLabel || 'factory').trim(),
       repos: np.picked.map((r) => ({ github: r.github, defaultBranch: r.defaultBranch, ...(r.local?.trim() ? { local: r.local.trim() } : {}) })),
-      issues: np.issues === 'all' && np.picked.length > 1 ? { mode: 'all' } : { mode: 'one', repo: issuesRepo },
-      root: np.root ? np.root.split('/').pop() : null,
+      issues: np.issues === 'all' && np.picked.length > 1 ? { mode: 'all' } : { mode: 'one', repo: npIssuesRepo() },
+      root: np.root || null,
     };
     const out = await post('/api/projects', body, btn);
     if (out?.slug) switchProject(out.slug, '#settings');
@@ -2203,8 +2209,8 @@ const projectActions = {
     if (!(await ask(`Remove ${P.name}?`, `<p>Its sessions stop and it leaves the factory. Its folder (machines, board, notes) moves to <span class="mono">~/.software-factory/removed</span>; nothing on GitHub changes.</p>`, 'Remove project'))) return;
     if (await post('/api/project/remove', {}, btn)) {
       const next = S.projects.find((p) => p.slug !== P.slug);
-      store.set('factory.project', next?.slug || '');
-      location.href = next ? `/?project=${encodeURIComponent(next.slug)}` : '/#new';
+      if (next) switchProject(next.slug);
+      else { store.set('factory.project', ''); location.href = '/#new'; }
     }
   },
 };
@@ -2212,7 +2218,7 @@ const projectActions = {
 const changeHandlers = {
   'np-issues-repo': (el) => { np.issuesRepo = el.value; },
   'np-root': (el) => { np.root = el.value; },
-  'ps-issues': (el) => { drafts.psIssuesSel = el.value; drafts.psIssues = el.value === 'all' ? 'all' : 'one'; drafts.psIssuesRepo = el.value.split(/:(.*)/)[1]; },
+  'ps-issues': (el) => { drafts.psIssuesSel = el.value; },
   'ps-root': (el) => { drafts.psRoot = el.value; },
 };
 const inputHandlers = {

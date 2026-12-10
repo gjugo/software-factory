@@ -25,6 +25,13 @@ export async function remoteUrl(repo) {
   return `https://github.com/${repo.github}.git`;
 }
 
+/** A clone of `repo` at `dest` with no checkout of its own, borrowing objects from your checkout when you have one. */
+export async function cloneRepo(repo, dest) {
+  const ref = hasCheckout(repo) ? ['--reference-if-able', localPath(repo), '--dissociate'] : [];
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  await must('git', ['clone', '--no-checkout', '--quiet', ...ref, await remoteUrl(repo), dest], { timeoutMs: 900_000 });
+}
+
 /**
  * project: { def, dir } (the definition may change while the server runs: it is read on every call).
  * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock).
@@ -74,8 +81,7 @@ export function createMachines({ project, home, factoryDir }) {
       const dir = repoWork(name, repo);
       if (!fs.existsSync(clone(name, repo))) {
         note(`cloning ${repo.github} for ${name}…`);
-        const ref = hasCheckout(repo) ? ['--reference-if-able', localPath(repo), '--dissociate'] : [];
-        await must('git', ['clone', '--no-checkout', ...ref, await remoteUrl(repo), clone(name, repo)], { timeoutMs: 900_000 });
+        await cloneRepo(repo, clone(name, repo));
       }
       await git(clone(name, repo), ['fetch', '--prune', '--quiet', 'origin']);
       if (!fs.existsSync(path.join(dir, '.git'))) {

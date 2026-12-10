@@ -64,6 +64,9 @@ export const slug = (s) =>
     .replace(/-+$/, '') || 'work';
 
 /** Joins lines, collapsing the runs of blank lines that empty optional parts leave behind. */
+/** Text made safe to put in a RegExp as a literal. */
+export const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export const joinLines = (lines) => lines.filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
 
 export const oneLine = (s, n = 200) => {

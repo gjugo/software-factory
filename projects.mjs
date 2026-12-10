@@ -54,6 +54,9 @@ export function parentRepo(def) {
   return def.root ? (repoBy(def, def.root)?.github ?? null) : null;
 }
 
+/** The repos a parent PR's children come from: every repo but the parent; none without a parent. */
+export const childRepos = (def) => (parentRepo(def) ? def.repos.filter((r) => r.github !== parentRepo(def)) : []);
+
 /** Where each repo sits inside a machine's work folder, where sessions run: the root repo is the folder itself. */
 export function layout(def) {
   return { rel: Object.fromEntries(def.repos.map((r) => [r.name, r.name === def.root ? '' : r.name])) };

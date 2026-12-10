@@ -3,6 +3,8 @@
 // its children loosely or not at all, so they are found by the branch name they share
 // (`docs/platform-fee` ~ `feat/platform-fee`) and by links in either description; you correct a wrong match by hand.
 
+import { escapeRx } from './util.mjs';
+
 const MIN_SLUG = 8; // a shorter branch name (`fix/ui`) would match unrelated work
 const CACHE_MS = 60_000;
 
@@ -13,7 +15,6 @@ export const same = (a, b) => a.repo === b.repo && a.number === b.number;
 /** The branch name without its first `type/` part: `feat/platform-fee-2-65` → `platform-fee-2-65`. */
 export const branchSlug = (branch) => String(branch ?? '').replace(/^[^/]+\//, '').toLowerCase();
 
-const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A test for a text naming `repo#n` (`acme/shop-api#102`, `shop-api#102`) or linking to that PR. */
 export function namer(repo, n) {

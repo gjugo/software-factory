@@ -305,7 +305,7 @@ export function askPrompt({ d, group, thread = [], question, hunk, selection, so
   const parts = project ? [`## The project\n\n${project}`] : [];
   parts.push(`## The change\n\n${d.prs.map((p) => `- ${p.repo}#${p.number}: ${p.title}`).join('\n')}`);
   parts.push(source?.repos?.length
-    ? `## The code\n\nThe current directory holds the code as these pull requests leave it: ${source.repos.map((n) => (source.paths?.[n] ? `${n} in ${source.paths[n]}/` : `${n} at the root`)).join(', ')}. Read, Grep and Glob work there; the other repos are not checked out.`
+    ? `## The code\n\nThe current directory holds the code as these pull requests leave it: ${source.repos.map((n) => (source.paths[n] ? `${n} in ${source.paths[n]}/` : `${n} at the root`)).join(', ')}. Read, Grep and Glob work there; the other repos are not checked out.`
     : `## The code\n\nOnly the diff below is available this time${source?.error ? ` (checking out the code failed: ${source.error})` : ''}.`);
   const o = d.overview ?? {};
   if (o.what || o.why || o.how) parts.push(`What: ${o.what}\nWhy: ${o.why}\nHow: ${o.how}`);
@@ -448,7 +448,7 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
  * Builds digests, keeps them in `<dir>/<key>.json`, and owns their status per target: an issue's PRs
  * (`issue:N`) or a PR written by hand (`owner/repo#N`). deps: { gh, dir, system (role prompt text), askSystem (the same,
  * for questions about a group), source (source.mjs: the code at the PRs' heads, for questions), project() (what the
- * project is, for questions), claude, model,
+ * project is, for summaries and questions), claude, model,
  * digest: config.digest, env, redact, onChange(), onCost(usd), onError(target, err) }.
  * - `start(target, refs, context, { force, grouped })` builds in the background (`grouped`: the one PR whose
  *   files are grouped, the others only told as the story); `generate(...)` does it and waits.
@@ -532,7 +532,7 @@ export function createDigests(deps) {
     let result = { overview: { what: '', why: '', how: '' }, groups: [], notes: {}, lookClosely: [] };
     let costUsd = 0;
     if (rest.length || childFiles.length) {
-      const prompt = digestPrompt({ prs, files, rest, noise, childFiles, context, maxChars: cfg.maxDiffChars ?? 150_000 });
+      const prompt = digestPrompt({ prs, files, rest, noise, childFiles, context: { project: deps.project?.(), ...context }, maxChars: cfg.maxDiffChars ?? 150_000 });
       const answer = await askClaude({ claude: deps.claude, system: deps.system, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: dir, schema: prs.length > 1 ? FAMILY_SCHEMA : DIGEST_SCHEMA });
       result = normalize(answer.out, rest, prs);
       costUsd = answer.costUsd;

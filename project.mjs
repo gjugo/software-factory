@@ -9,6 +9,7 @@ import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statusli
 import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
+import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
@@ -60,6 +61,19 @@ export function createProject(initialDef, ctx) {
     onChange: () => changed(),
     onCost: (usd) => (state.costUsd += usd),
     onError: (target, err) => activity(`✗ changes summary for ${target.replace(/^issue:/, '#')}: ${oneLine(err.message, 120)}`),
+  });
+
+  // The Code view (explore.mjs): every repo at its default branch, read-only, with Ask, Teach me, Key parts, diagrams,
+  // Used in and walkthroughs.
+  const explorer = createExplorer({
+    source, def, dir: project.dir, project: projectLine, claude: config.claude, model: config.model, explore: { ...config.digest, ...config.explore },
+    env: sessionEnv(process.env, {}), redact,
+    askSystem: rolePrompt(FACTORY, 'explore-ask', {}), teachSystem: rolePrompt(FACTORY, 'explore-teach', {}), guideSystem: rolePrompt(FACTORY, 'explore-guide', {}),
+    visualSystem: rolePrompt(FACTORY, 'explore-visual', {}), tourSystem: rolePrompt(FACTORY, 'explore-tour', {}),
+    onCost: (usd) => {
+      state.costUsd += usd;
+      changed();
+    },
   });
 
   // A hand-written parent PR's children (family.mjs), for its story; you correct a wrong match in state.links.
@@ -1293,6 +1307,14 @@ export function createProject(initialDef, ctx) {
       const { target, refs } = await prTarget(b, { lenient: true });
       return { data: await digests.visualize(target, refs, { group: String(b.group ?? ''), lens: String(b.lens ?? ''), force: !!b.force }) };
     },
+    // A question (or Teach me) about a file in the Code view: answered before the reply, which carries the file's thread.
+    'POST /api/code/ask': async (b) => ({ data: await explorer.ask({ repo: String(b.repo ?? ''), path: b.path, question: b.question, selection: b.selection, teach: !!b.teach }) }),
+    // A file's key parts: kept until the file changes, so a second press is instant.
+    'POST /api/code/guide': async (b) => ({ data: await explorer.guide({ repo: String(b.repo ?? ''), path: b.path, force: !!b.force }) }),
+    // A diagram of a file or some of its lines: drawn before the reply, kept until the file changes.
+    'POST /api/code/visualize': async (b) => ({ data: await explorer.visualize({ repo: String(b.repo ?? ''), path: b.path, lens: String(b.lens ?? ''), selection: b.selection, force: !!b.force }) }),
+    // A walkthrough of a repo: started now, written in the background (minutes), kept until written again.
+    'POST /api/code/tour': async (b) => ({ data: await explorer.writeTour({ repo: String(b.repo ?? ''), topic: String(b.topic ?? ''), force: !!b.force }) }),
     'POST /api/machines/:name/refresh-db': async (b, name) => {
       if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);
       if (busy[busyKey(name)]) throw new Error(`${name} is working`);
@@ -1352,7 +1374,7 @@ export function createProject(initialDef, ctx) {
       changed();
       return { id: r.id, log: r.log, end: (ok) => { Object.assign(r, { endedAt: Date.now(), ok }); r.log.close(); ctx.trimRuns(); changed(); } };
     },
-    digestView, openPrList, fileAt,
+    digestView, openPrList, fileAt, explorer,
     recover: () => {
       recoverAfterRestart();
       flush(true);

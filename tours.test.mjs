@@ -239,16 +239,17 @@ test('a kept walkthrough follows the code: lines found again, a lost step left o
   await s.ex.writeTour({ repo: 'web', topic: 'map' });
   await s.ex.writing('web', 'map');
   const page = path.join(s.root, 'web/src/app/page.tsx');
+  // a tree never changes (it is a commit's): a new explorer reads the edited files as a new tree
+  const reread = () => createExplorer(fixture(s.root, s.home)).tour({ repo: 'web', topic: 'map' });
   fs.writeFileSync(page, `// one\n// two\n${PAGE}`);
-  let t = await s.ex.tour({ repo: 'web', topic: 'map' });
+  let t = await reread();
   assert.deepEqual([t.steps[1].kind, t.steps[1].line, t.steps[1].end], ['lines', 6, 9], 'two lines added above: the range moves down two');
   assert.equal(t.stale, true);
   fs.writeFileSync(page, 'export const nothing = 1\n');
-  t = await s.ex.tour({ repo: 'web', topic: 'map' });
+  t = await reread();
   assert.equal(t.steps[1].kind, 'file', 'the anchor is gone: the whole file');
   git(path.join(s.root, 'web'), 'rm', '-q', 'src/lib/api.ts');
-  const later = createExplorer(fixture(s.root, s.home));
-  t = await later.tour({ repo: 'web', topic: 'map' });
+  t = await reread();
   assert.ok(!t.steps.some((x) => x.path === 'src/lib/api.ts'), 'a file git no longer tracks is left out');
   assert.deepEqual(t.steps[0].children.map((c) => c.name), ['app'], 'a folder entry that is gone is left out');
   assert.equal(s.calls(), 1, 'reading a walkthrough never asks the model');

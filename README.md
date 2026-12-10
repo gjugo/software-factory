@@ -219,8 +219,8 @@ as a read-only code explorer, for learning how the code works and how its langua
 - **The code it reads.** Every repo at its default branch, as merged: `source.mjs` → `main()` makes detached worktrees
   at `origin/<defaultBranch>` from the Changes view's clones (`projects/<slug>/digest-src/repos/`), laid out like a work
   folder (the root repo at the root, the others in their folders), in `projects/<slug>/code-src/<key>/` where the key
-  names the commits. It fetches again when the last look is older than `config.explore.mainMinutes` (10), or when you
-  press refresh in the tree; a push makes a new tree, the one being read stays until it is done, and older ones are
+  names the commits. Once the last look is older than `config.explore.mainMinutes` (10) it fetches again in the
+  background (that request still reads the tree there is), and at once when you press refresh in the tree; a push makes a new tree, the one being read stays until it is done, and older ones are
   removed. Your own checkouts are never read, so a repo without a `local` path works the same, and uncommitted work
   never shows. When a fetch fails (offline) the tree there is keeps being shown.
 - **The files.** A tree per repo with its default branch. Only files git tracks are listed or opened (`git ls-files`).
@@ -275,8 +275,9 @@ as a read-only code explorer, for learning how the code works and how its langua
   are found again in the code as it is now, and *Code changed* says when it moved. Progress is remembered in this
   browser; `#tour/<repo>/<topic>/3` links to a step.
 - **How.** One `claude -p` call per question, key parts, diagram or walkthrough, in the tree's root with Read, Grep and
-  Glob only, no project or user settings, and deny rules: `.env*`, `.mcp.json`, `dbhub-*.toml`, keys, service accounts,
-  test-accounts files and `.claude/settings.local.json` anywhere, and the project's `runtime.localFiles`. The prompt
+  Glob only, no project or user settings, and deny rules: `.env*`, `.mcp.json`, keys, service accounts, test-accounts
+  files and `.claude/settings.local.json` anywhere, and the project's `runtime.localFiles` (the Changes view's questions
+  and diagrams get the same rules). The prompt
   carries the project, where each repo sits, and the file (with line numbers, up to 40k characters). Answers are
   redacted like logs and kept per file in `projects/<slug>/explore/<hash>.{chat,guide,visual}.json`.
   `config.explore` (`model`, `minutes`, `tourMinutes`, `mainMinutes`) overrides `config.digest` for these calls.

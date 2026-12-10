@@ -11,9 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { askClaude, cleanSelection as cleanPicked, lineSpan, MAX_QUESTION } from './digest.mjs';
 import { checkoutFiles } from './source.mjs';
+import { repoBy } from './projects.mjs';
 import { fenced, run, str, writeJsonAtomic } from './util.mjs';
 import { cleanTopics, DOCS, MIN_STEPS, outlineOf, placeTour, signalsOf, tourPath, topicOf, topicsFor, tourPrompt, tourSchema } from './tours.mjs';
-import { bodyEnd, CODE_LENS_TASK, drawGraph, escRe, findLine, identOf, layoutLine, LENSES, suggestFileLens, VISUAL_SCHEMA, wordRe } from './visual.mjs';
+import { bodyEnd, CODE_LENS_TASK, drawGraph, escRe, findLine, identOf, layoutLine, LENSES, repoOf, suggestFileLens, VISUAL_SCHEMA, wordRe } from './visual.mjs';
 
 const MAX_INLINE = 40_000; // a file this long or shorter goes into the prompt whole; longer ones the model reads itself
 const THREAD_KEPT = 20; // exchanges per file kept on disk
@@ -22,12 +23,6 @@ const MAX_KEYS = 8; // key parts shown per file
 const MAX_DRAWN = 12; // diagrams kept per file: the four views of the whole file and the latest of some lines
 const MAX_USERS = 80; // files listed as using a file
 const USES_SHOWN = 5; // and lines of each
-
-/**
- * Files the model must never read, should a repo hold one: the tree is a clean checkout, so a local secret (gitignored)
- * is never in it, but a committed one would be. A project's runtime.localFiles are kept out by name too.
- */
-const DENY_ALWAYS = ['Read(**/.env*)', 'Read(**/.mcp.json)', 'Read(**/dbhub-*.toml)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/*.p12)', 'Read(**/service-account*.json)', 'Read(**/test-accounts*.json)', 'Read(**/.claude/settings.local.json)'];
 
 /**
  * Official documentation sites Teach me and walkthroughs may link to (a host or any subdomain of it), for the stacks
@@ -454,14 +449,7 @@ export function createExplorer(deps) {
   fs.mkdirSync(dir, { recursive: true });
   const docCache = new Map();
   const listings = new Map(); // tree key → Promise of its repos, each with a Set of its files (a tree never changes)
-  const denies = new Map(); // tree key → its permission rules
   const docHosts = () => (Array.isArray(def().runtime?.docHosts) ? def().runtime.docHosts.filter((h) => typeof h === 'string' && /^[a-z0-9.-]{3,100}$/i.test(h)) : []);
-
-  const repoDef = (name) => {
-    const r = def().repos.find((x) => x.name === name);
-    if (!r) throw new Error(`no such repo: ${String(name).slice(0, 40)}`);
-    return r;
-  };
 
   /** A tree's repos and their tracked files, listed once per tree. */
   function listing(co) {
@@ -473,14 +461,22 @@ export function createExplorer(deps) {
         if (files.code !== 0) return { name, path: rel, root, error: 'not checked out', files: [] };
         // a submodule is listed but can't be read: the view hides nothing, file() says why
         const list = files.stdout.split('\0').filter(Boolean);
-        return { name, path: rel, root, sha: co.shas?.[name] ?? null, branch: def().repos.find((r) => r.name === name)?.defaultBranch ?? null, files: list, tracked: new Set(list) };
+        return { name, path: rel, root, sha: co.shas?.[name] ?? null, branch: repoBy(def(), name)?.defaultBranch ?? null, files: list, tracked: new Set(list) };
       }));
       listings.set(co.key, value);
       value.catch(() => listings.delete(co.key));
-      if (listings.size > 3) listings.delete(listings.keys().next().value);
+      if (listings.size > 2) listings.delete(listings.keys().next().value); // source.mjs keeps two trees
     }
     return listings.get(co.key);
   }
+
+  /** The listing entry of a repo of the project (by its name only), or a thrown reason. */
+  const entryOf = (t, repoName) => {
+    if (!def().repos.some((x) => x.name === repoName)) throw new Error(`no such repo: ${String(repoName).slice(0, 40)}`);
+    const tr = t.find((x) => x.name === repoName);
+    if (!tr?.tracked) throw new Error(`${String(repoName).slice(0, 40)} isn’t checked out`);
+    return tr;
+  };
 
   /** Runs `fn(checkout, listing)` on the repos at their default branches; the tree is kept until it is done. */
   async function withTree(fn, fresh = false) {
@@ -494,21 +490,6 @@ export function createExplorer(deps) {
 
   async function tree(fresh = false) {
     return withTree(async (co, t) => ({ repos: t.map(({ tracked, root, ...r }) => r), error: co.error ?? null }), fresh);
-  }
-
-  /** Permission rules that keep the model away from secret files: the fixed patterns and the project's local files. */
-  function secretDenies(co, t) {
-    if (!denies.has(co.key)) {
-      const local = (def().runtime?.localFiles ?? []).flatMap((f) => {
-        const r = t.find((x) => x.name === f?.repo);
-        const p = r && tourPath(f.path);
-        return p ? [path.join(r.root, p)] : [];
-      });
-      // `//` starts an absolute path in a permission rule
-      denies.set(co.key, [...DENY_ALWAYS, ...local.map((f) => `Read(/${f})`)]);
-      if (denies.size > 3) denies.delete(denies.keys().next().value);
-    }
-    return denies.get(co.key);
   }
 
   /**
@@ -525,11 +506,9 @@ export function createExplorer(deps) {
 
   /** A tracked file of a repo in listing `t`, or a thrown reason. */
   function readTracked(t, repoName, rel) {
-    repoDef(repoName);
+    const r = entryOf(t, repoName);
     const p = tourPath(str(rel, 500));
     if (!p) throw new Error('not a file path');
-    const r = t.find((x) => x.name === repoName);
-    if (!r) throw new Error(`${String(repoName).slice(0, 40)} isn’t checked out`);
     const { text, why } = trackedText(r, p);
     if (why) throw new Error(why);
     return { r, p, text };
@@ -555,10 +534,10 @@ export function createExplorer(deps) {
   /** What every prompt starts from: the project, and where its repos are in the tree. */
   const context = (co) => ({ project: deps.project?.(), layout: layoutLine(co.paths) });
   /** One read-only model call from the tree's root, with secret files out of reach. */
-  const callModel = async (co, t, { system, prompt, schema = null, minutes = cfg.minutes ?? 5 }) => {
+  const callModel = async (co, { system, prompt, schema = null, minutes = cfg.minutes ?? 5 }) => {
     const answer = await askClaude({
       claude: deps.claude, system, prompt, model: cfg.model || deps.model, timeoutMs: minutes * 60_000,
-      env: deps.env, cwd: co.root, schema, tools: ['Read', 'Grep', 'Glob'], deny: secretDenies(co, t),
+      env: deps.env, cwd: co.root, schema, tools: ['Read', 'Grep', 'Glob'], deny: co.deny,
     });
     onCost(answer.costUsd);
     return answer;
@@ -599,7 +578,7 @@ export function createExplorer(deps) {
       const entry = { q: redact(q), at: Date.now(), ...(teach && { teach: true }), ...(sel && { sel: { ...sel, text: redact(sel.text) } }) };
       try {
         const prompt = explorePrompt({ ...context(co), repo: r, file: p, text, selection: sel, thread, question: q, mode: teach ? 'teach' : 'ask' });
-        const answer = await callModel(co, t, { system: teach ? deps.teachSystem : deps.askSystem, prompt, schema: teach ? TEACH_SCHEMA : null });
+        const answer = await callModel(co, { system: teach ? deps.teachSystem : deps.askSystem, prompt, schema: teach ? TEACH_SCHEMA : null });
         if (teach) {
           const lesson = cleanLesson(answer.out);
           lesson.docs = await checkDocs(answer.out?.docs, { fetchFn: deps.fetchFn, cache: docCache, hosts: docHosts() });
@@ -628,7 +607,7 @@ export function createExplorer(deps) {
       const key = `${r.name}\n${p}\n${blob}`;
       if (!guiding.has(key)) {
         guiding.set(key, (async () => {
-          const answer = await callModel(co, t, { system: deps.guideSystem, prompt: explorePrompt({ ...context(co), repo: r, file: p, text, mode: 'guide' }), schema: GUIDE_SCHEMA });
+          const answer = await callModel(co, { system: deps.guideSystem, prompt: explorePrompt({ ...context(co), repo: r, file: p, text, mode: 'guide' }), schema: GUIDE_SCHEMA });
           // each text redacted on its own: in JSON a secret with a quote or a backslash is escaped, and wouldn't match
           const g = placeGuide(answer.out, text);
           const out = {
@@ -648,10 +627,10 @@ export function createExplorer(deps) {
    * the text or null, `exists`, `locate`. A child repo's files are its own, never the root repo's (they aren't in its
    * listing), and a file git doesn't track is not there.
    */
-  function workspace(t) {
-    const order = t.map((r) => ({ r, files: checkoutFiles(r.root) })).sort((a, b) => b.r.path.length - a.r.path.length);
+  function workspace(co, t) {
+    const files = new Map(t.map((r) => [r.name, { r, files: checkoutFiles(r.root) }]));
     const locate = (p) => {
-      const x = order.find(({ r }) => !r.path || p.startsWith(`${r.path}/`));
+      const x = files.get(repoOf(p, co.paths));
       const rel = x && (x.r.path ? p.slice(x.r.path.length + 1) : p);
       return x?.r.tracked?.has(rel) ? { x, rel } : null;
     };
@@ -674,8 +653,8 @@ export function createExplorer(deps) {
       const key = `${r.name}\n${p}\n${blob}\n${view}`;
       if (!drawing.has(key)) {
         drawing.set(key, (async () => {
-          const answer = await callModel(co, t, { system: deps.visualSystem, prompt: explorePrompt({ ...context(co), repo: r, file: p, text, selection: sel, mode: 'visual', lens }), schema: VISUAL_SCHEMA });
-          const ws = workspace(t);
+          const answer = await callModel(co, { system: deps.visualSystem, prompt: explorePrompt({ ...context(co), repo: r, file: p, text, selection: sel, mode: 'visual', lens }), schema: VISUAL_SCHEMA });
+          const ws = workspace(co, t);
           const full = r.path ? `${r.path}/${p}` : p;
           // nothing changed (an empty diff index): a diagram of the code as it is
           const drawn = drawGraph(answer.out, {
@@ -846,31 +825,33 @@ export function createExplorer(deps) {
     }
   };
 
-  /** The listing entry of a repo of the project, or a thrown reason. */
-  const entryOf = (t, repoName) => {
-    repoDef(repoName);
-    const tr = t.find((x) => x.name === repoName);
-    if (!tr?.tracked) throw new Error(`${String(repoName).slice(0, 40)} isn’t checked out`);
-    return tr;
-  };
-
   const freshened = new WeakMap(); // a listing → `repo\ntopic\nwritten` → the catalog's view of a kept walkthrough
+  /** A kept walkthrough as the code is now (freshen), worked out once per tree and write: it reads and hashes every step's file. */
+  function freshOf(t, rec) {
+    if (!freshened.has(t)) freshened.set(t, new Map());
+    const seen = freshened.get(t);
+    const fk = `${rec.repo}\n${rec.topic}\n${rec.at}`;
+    if (!seen.has(fk)) seen.set(fk, freshen(rec, lookerOf(t)));
+    return seen.get(fk);
+  }
+
+  /** The repo's listing entry and its topic `id`, or a thrown reason. */
+  function topicIn(t, repoName, id) {
+    const tr = entryOf(t, repoName);
+    const { repo, signals: sig, own } = catalog(tr);
+    return { tr, x: topicOf(repo, sig, own.topics, id) };
+  }
+
   function toursOf(t, repoName) {
     const tr = entryOf(t, repoName);
     const { repo, signals: sig, own } = catalog(tr);
-    if (!freshened.has(t)) freshened.set(t, new Map());
-    const seen = freshened.get(t);
-    let look = null;
     return {
       repo: tr.name,
       errors: own.errors,
       topics: topicsFor(repo, sig, own.topics).map((x) => {
         const key = `${tr.name}\n${x.id}`;
         const rec = readTour(tr.name, x.id);
-        const fk = rec && `${key}\n${rec.at}`;
-        // reading and hashing every step's file costs, and the list is asked for often: once per tree
-        if (rec && !seen.has(fk)) seen.set(fk, freshen(rec, (look ??= lookerOf(t))));
-        const fresh = rec && seen.get(fk);
+        const fresh = rec && freshOf(t, rec);
         return {
           id: x.id, title: x.title, blurb: x.blurb, own: !!x.own, writing: writing.has(key), error: tourErrors.get(key) ?? null,
           ...(fresh && { at: fresh.at, steps: fresh.steps.length, stale: fresh.stale }),
@@ -882,19 +863,15 @@ export function createExplorer(deps) {
 
   async function tour({ repo: repoName, topic }) {
     return withTree(async (co, t) => {
-      const tr = entryOf(t, repoName);
-      const { repo, signals: sig, own } = catalog(tr);
-      const x = topicOf(repo, sig, own.topics, topic);
+      const { tr, x } = topicIn(t, repoName, topic);
       const rec = readTour(tr.name, x.id);
-      return rec && { ...freshen(rec, lookerOf(t)), title: x.title };
+      return rec && { ...freshOf(t, rec), title: x.title };
     });
   }
 
   async function writeTour({ repo: repoName, topic, force = false }) {
     return withTree(async (co, t) => {
-      const tr = entryOf(t, repoName);
-      const { repo, signals: sig, own } = catalog(tr);
-      const x = topicOf(repo, sig, own.topics, topic);
+      const { tr, x } = topicIn(t, repoName, topic);
       const key = `${tr.name}\n${x.id}`;
       if (!writing.has(key) && (force || !readTour(tr.name, x.id))) {
         tourErrors.delete(key);
@@ -903,7 +880,7 @@ export function createExplorer(deps) {
           const tr2 = entryOf(t2, tr.name);
           const t0 = Date.now();
           const names = co2.repos;
-          const answer = await callModel(co2, t2, {
+          const answer = await callModel(co2, {
             system: deps.tourSystem, schema: tourSchema(names), minutes: cfg.tourMinutes ?? 10,
             prompt: tourPrompt({ ...context(co2), repo: tr2, branch: tr2.branch, topic: x, outline: outlineOf(tr2.files) }),
           });

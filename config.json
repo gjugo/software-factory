@@ -12,6 +12,7 @@
   "autoMerge": false,
   "sessionMinutes": { "build": 120, "fix": 90, "qa": 90, "ceo": 20, "audit": 180, "plan": 45, "setup": 120 },
   "digest": { "model": "", "minutes": 5, "maxDiffChars": 150000 },
+  "explore": { "minutes": 5, "tourMinutes": 10, "mainMinutes": 10 },
   "secretEnv": { "OPENAI_API_KEY": ["plan"] },
   "model": "",
   "claude": "claude",

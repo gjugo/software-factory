@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statuslineCommand } from './terminal.mjs';
 import { createDigests } from './digest.mjs';
+import { createSource } from './source.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
@@ -50,7 +51,8 @@ export function createProject(initialDef, ctx) {
   let removed = false; // killAll: the project is being taken off the factory
 
   const digests = createDigests({
-    gh, dir: dirs.digests, system: rolePrompt(FACTORY, 'digest', {}), claude: config.claude, model: config.model, digest: config.digest,
+    gh, dir: dirs.digests, system: rolePrompt(FACTORY, 'digest', {}), askSystem: rolePrompt(FACTORY, 'digest-ask', {}),
+    source: createSource({ dir: project.dir, def }), project: () => projectLine(), claude: config.claude, model: config.model, digest: config.digest,
     env: sessionEnv(process.env, {}), redact,
     onChange: () => changed(),
     onCost: (usd) => (state.costUsd += usd),
@@ -662,8 +664,11 @@ export function createProject(initialDef, ctx) {
   // digest.mjs owns each digest's status; a target is an issue's PRs (`issue:<id>`) or a PR written by hand.
 
   /** What the change was for, as the digest reads it. */
+  function projectLine() {
+    return `${def().name}: ${def().repos.map((r) => r.github).join(', ')}`;
+  }
   const digestContext = (job) => ({
-    project: `${def().name}: ${def().repos.map((r) => r.github).join(', ')}`,
+    project: projectLine(),
     issue: { number: job.issue, title: job.title, body: job.body },
     plan: job.plan?.approved ? job.plan.text : '',
     devSummary: job.devSummary,
@@ -703,6 +708,12 @@ export function createProject(initialDef, ctx) {
     const v = await digests.view(target, refs);
     const unchanged = !!v.digest && q.have === `${v.digest.key}.${v.digest.generatedAt}`;
     return { ...v, digest: unchanged ? undefined : v.digest, unchanged, issue: job?.id ?? null };
+  }
+
+  /** A question about one group of the Changes view; answers with the digest's threads. */
+  function digestAsk(b) {
+    const { target, refs } = prTarget(b);
+    return digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, simple: !!b.simple });
   }
 
   let prList = { at: 0, data: null };
@@ -1231,7 +1242,7 @@ export function createProject(initialDef, ctx) {
     'POST /api/jobs/:n/preview': (b, job) => ctx.preview.start(api, job),
     'POST /api/digest': (b) => {
       const { job, target, refs } = prTarget(b);
-      digests.start(target, refs, job ? digestContext(job) : {}, { force: !!b.force });
+      digests.start(target, refs, job ? digestContext(job) : { project: projectLine() }, { force: !!b.force });
     },
     'POST /api/machines/:name/refresh-db': async (b, name) => {
       if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);
@@ -1292,7 +1303,7 @@ export function createProject(initialDef, ctx) {
       changed();
       return { id: r.id, log: r.log, end: (ok) => { Object.assign(r, { endedAt: Date.now(), ok }); r.log.close(); ctx.trimRuns(); changed(); } };
     },
-    digestView, openPrList, fileAt,
+    digestView, digestAsk, openPrList, fileAt,
     recover: () => {
       recoverAfterRestart();
       flush(true);

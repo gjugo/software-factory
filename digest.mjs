@@ -262,6 +262,34 @@ export const DIGEST_SCHEMA = {
   },
 };
 
+// ---------- questions about a group ----------
+
+/** The question *Explain more simply* sends. Asked again, the thread above it makes the next answer simpler still. */
+export const SIMPLER = 'Explain this change more simply: plain words, no jargon, short sentences, for someone who has never seen this code. Start with what it changes for the person using the app, then how, in at most five sentences.';
+export const MAX_QUESTION = 2000;
+const THREAD_KEPT = 20; // exchanges per group kept on disk
+const THREAD_SHOWN = 8; // and shown to the model as the conversation so far
+
+/**
+ * The prompt for one question about a group: what the change is, the group's summary and its hunks in full, the
+ * conversation so far, then the question. `hunk`: the id the question is about, when asked from one hunk.
+ */
+export function askPrompt({ d, group, thread = [], question, hunk, source, project, maxChars = 60_000 }) {
+  const parts = project ? [`## The project\n\n${project}`] : [];
+  parts.push(`## The change\n\n${d.prs.map((p) => `- ${p.repo}#${p.number}: ${p.title}`).join('\n')}`);
+  parts.push(source?.repos?.length
+    ? `## The code\n\nThe current directory holds the code as these pull requests leave it: ${source.repos.map((n) => (source.paths?.[n] ? `${n} in ${source.paths[n]}/` : `${n} at the root`)).join(', ')}. Read, Grep and Glob work there; the other repos are not checked out.`
+    : `## The code\n\nOnly the diff below is available this time${source?.error ? ` (checking out the code failed: ${source.error})` : ''}.`);
+  const o = d.overview ?? {};
+  if (o.what || o.why || o.how) parts.push(`What: ${o.what}\nWhy: ${o.why}\nHow: ${o.how}`);
+  parts.push(`## The part being reviewed: ${group.title}\n\nWhy: ${group.why || 'not stated'}\nHow: ${group.how || 'not stated'}`);
+  parts.push(`## Its diff\n\n${diffForModel(d.files, group.hunks, maxChars).text}`);
+  const past = thread.filter((x) => x.a).slice(-THREAD_SHOWN);
+  if (past.length) parts.push(`## The conversation so far\n\n${past.map((x) => `Q${x.hunk ? ` (about [${x.hunk}])` : ''}: ${x.q}\nA: ${x.a}`).join('\n\n')}`);
+  parts.push(`## The question${hunk ? ` (about hunk [${hunk}])` : ''}\n\n${question}`);
+  return parts.join('\n\n');
+}
+
 // ---------- validation ----------
 
 const str = (v, n = 1000) => String(v ?? '').trim().slice(0, n);
@@ -311,11 +339,15 @@ export const digestKey = (prs) =>
     .slice(0, 24);
 
 /**
- * One headless Claude call with every tool off: the prompt on stdin, the role prompt as the system prompt, the
- * schema enforced. Returns { out, costUsd }. Throws with what went wrong.
+ * One headless Claude call, with every tool off unless `tools` names some (read-only ones, confined to `cwd`): the
+ * prompt on stdin, the role prompt as the system prompt, the schema enforced. Returns { out, costUsd }, or with
+ * `schema: null` the answer as text: { text, costUsd }. Throws with what went wrong.
  */
-export async function askClaude({ claude = 'claude', system, prompt, model, timeoutMs, env, cwd }) {
-  const args = ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, '--json-schema', JSON.stringify(DIGEST_SCHEMA), ...(model ? ['--model', model] : [])];
+export async function askClaude({ claude = 'claude', system, prompt, model, timeoutMs, env, cwd, schema = DIGEST_SCHEMA, tools = [] }) {
+  // With tools, no settings files are read: the user's own allow rules (a bare "Read") would let the model read
+  // anywhere, and a project's .claude/settings.json in the checkout comes from the PR. Without them, the read-only
+  // tools work inside `cwd` only and every other call is denied.
+  const args = ['-p', '--output-format', 'json', '--tools', tools.join(','), ...(tools.length ? ['--setting-sources', ''] : []), '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, ...(schema ? ['--json-schema', JSON.stringify(schema)] : []), ...(model ? ['--model', model] : [])];
   const t0 = Date.now();
   const r = await run(claude, args, { input: prompt, env, cwd, timeoutMs });
   if (r.code !== 0 && !r.stdout.trim()) {
@@ -329,6 +361,11 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
     throw new Error(`claude printed no JSON result (exit ${r.code})`);
   }
   if (res.is_error) throw new Error(`claude: ${String(res.result ?? res.subtype ?? 'error').slice(0, 200)}`);
+  if (!schema) {
+    const text = String(res.result ?? '').trim();
+    if (!text) throw new Error('claude returned an empty answer');
+    return { text, costUsd: res.total_cost_usd ?? 0 };
+  }
   const out = res.structured_output ?? parseReport(res.result);
   if (!out || typeof out !== 'object') throw new Error('claude returned no digest');
   return { out, costUsd: res.total_cost_usd ?? 0 };
@@ -336,10 +373,13 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
 
 /**
  * Builds digests, keeps them in `<dir>/<key>.json`, and owns their status per target: an issue's PRs
- * (`issue:N`) or a PR written by hand (`owner/repo#N`). deps: { gh, dir, system (role prompt text), claude, model,
+ * (`issue:N`) or a PR written by hand (`owner/repo#N`). deps: { gh, dir, system (role prompt text), askSystem (the same,
+ * for questions about a group), source (source.mjs: the code at the PRs' heads, for questions), project() (what the
+ * project is, for questions), claude, model,
  * digest: config.digest, env, redact, onChange(), onCost(usd), onError(target, err) }.
  * - `start(target, refs, context, { force })` builds in the background; `generate(...)` does it and waits.
  * - `view(target, refs)`: the digest at the PRs' current heads, else the last one (stale), else the status.
+ * - `ask(target, refs, { group, question, hunk, simple })`: answers a question about one group, kept in its thread.
  * - `status(target)`: { status: running | ready | failed, at, groups, error } or null, for the dashboard's badges.
  */
 export function createDigests(deps) {
@@ -360,11 +400,14 @@ export function createDigests(deps) {
   const memo = new Map(); // key → digest: a digest never changes once written
   const heads = new Map(); // `repo#n` → { at, pr }: a PR's head, read at most every 10 s
 
-  // Written whole and renamed into place: two overlapping async writes could leave a mix of both, unreadable JSON.
+  // Written whole and renamed into place: two overlapping writes could leave a mix of both, unreadable JSON.
+  const writeJson = (f, v) => {
+    fs.writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify(v));
+    fs.renameSync(`${f}.${process.pid}.tmp`, f);
+  };
   const save = () => {
     try {
-      fs.writeFileSync(`${targetsFile}.${process.pid}.tmp`, JSON.stringify(targets));
-      fs.renameSync(`${targetsFile}.${process.pid}.tmp`, targetsFile);
+      writeJson(targetsFile, targets);
     } catch {
       // a status file: losing one write only loses a badge
     }
@@ -455,6 +498,78 @@ export function createDigests(deps) {
     return t.error ? { status: 'failed', at: t.at, error: t.error } : { status: 'ready', at: t.at, groups: t.groups };
   }
 
+  // ---------- questions: one thread per group, kept per digest in <key>.<generatedAt>.chat.json ----------
+  const chats = new Map(); // chat file → { groupId: [{ q, a, at, hunk, simple, error }] }
+  const asking = new Map(); // chat file → the group ids whose answers are on their way
+  const chatFile = (d) => path.join(dir, `${d.key}.${d.generatedAt}.chat.json`);
+  async function loadChats(d) {
+    const f = chatFile(d);
+    if (!chats.has(f)) {
+      let v = {};
+      try {
+        v = JSON.parse(await fs.promises.readFile(f, 'utf8'));
+      } catch {
+        // no questions yet
+      }
+      if (!chats.has(f)) chats.set(f, v); // another request may have loaded it meanwhile
+      // the oldest goes, but never one with an answer on its way: that answer would land in a copy no view reads
+      const old = chats.size > 12 && [...chats.keys()].find((k) => k !== f && !asking.has(k));
+      if (old) chats.delete(old);
+    }
+    return chats.get(f);
+  }
+  const pendingFor = (d) => [...(asking.get(chatFile(d)) ?? [])];
+
+  /**
+   * Answers a question about one group of the digest the view shows now, and returns that digest's threads. The
+   * question goes in its thread at once; the answer (or the error) replaces the wait. One question per group at a time.
+   */
+  async function ask(target, refs, { group, question, hunk, simple }) {
+    const v = await view(target, refs);
+    const d = v.digest;
+    if (!d) throw new Error('there is no summary to ask about yet');
+    const g = d.groups.find((x) => x.id === group);
+    if (!g) throw new Error('that group is not in the summary any more: reload the view');
+    const q = simple ? SIMPLER : str(question, MAX_QUESTION);
+    if (!q) throw new Error('type a question first');
+    const h = hunk && g.hunks.includes(hunk) ? hunk : null;
+    const f = chatFile(d);
+    const busy = asking.get(f) ?? new Set();
+    if (busy.has(g.id)) throw new Error('the last question about this part is still being answered');
+    // claimed before the first await, so a second question about this group sent meanwhile is refused
+    busy.add(g.id);
+    asking.set(f, busy);
+    const all = await loadChats(d); // never throws: a missing or unreadable file is no questions yet
+    const thread = (all[g.id] ||= []);
+    const entry = { q: redact(q), at: Date.now(), ...(h && { hunk: h }), ...(simple && { simple: true }) };
+    const past = [...thread];
+    thread.push(entry);
+    onChange();
+    let source = null;
+    try {
+      // the code at the PRs' heads, for the model to read around the diff; without it, the diff alone
+      source = deps.source ? await deps.source.checkout(d).catch((err) => ({ error: String(err.message ?? err).slice(0, 200) })) : null;
+      const prompt = askPrompt({ d, group: g, thread: past, question: q, hunk: h, source, project: deps.project?.() });
+      const answer = await askClaude({ claude: deps.claude, system: deps.askSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source?.root ?? dir, schema: null, tools: source?.root ? ['Read', 'Grep', 'Glob'] : [] });
+      entry.a = redact(answer.text);
+      onCost(answer.costUsd);
+    } catch (err) {
+      entry.error = redact(String(err.message ?? err).slice(0, 300));
+    } finally {
+      source?.release?.();
+      busy.delete(g.id);
+      if (!busy.size) asking.delete(f);
+      all[g.id] = thread.slice(-THREAD_KEPT);
+      try {
+        writeJson(f, all);
+      } catch {
+        // kept in memory until the server restarts
+      }
+      onChange();
+    }
+    return { chats: all, asking: pendingFor(d) };
+  }
+
   async function view(target, refs) {
     const prs = await fetch(refs);
     const current = await load(digestKey(prs));
@@ -470,12 +585,12 @@ export function createDigests(deps) {
       }
       // a rerun that failed after this digest was made: say so above it, until the next one succeeds
       const failedSince = t?.key === current.key && t.error && t.at > current.generatedAt ? t.error : null;
-      return { status: 'ready', digest: current, stale: false, running: isRunning, error: failedSince };
+      return { status: 'ready', digest: current, stale: false, running: isRunning, error: failedSince, chats: await loadChats(current), asking: pendingFor(current) };
     }
     const last = await load(t?.key);
-    if (last) return { status: 'ready', digest: last, stale: true, running: isRunning, error };
+    if (last) return { status: 'ready', digest: last, stale: true, running: isRunning, error, chats: await loadChats(last), asking: pendingFor(last) };
     return { status: isRunning ? 'running' : error ? 'failed' : 'none', error, prs: prs.map(({ body, ...p }) => p) };
   }
 
-  return { start, generate, status, view };
+  return { start, generate, status, view, ask };
 }

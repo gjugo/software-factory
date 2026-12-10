@@ -38,8 +38,8 @@ for the code:
   terms of what it makes the app do or what it changes in the docs) and why (its part in the whole change).
 - story: two to six steps in the order the work had to land, usually the API first, then the screens that use it,
   then the docs. Each step names its pull requests in prs and says what it did and what that made possible for the
-  next step: "The API now stores the fee as a decimal and adds a fixed part, so that…", "With that in place, the
-  storefront's help pages…". Merge orders stated in the descriptions are facts; use them.
+  next step: "The API now returns the new field on every order, so that…", "With that in place, the web app's
+  order page…". Merge orders stated in the descriptions are facts; use them.
 A hand-written PR's children (its change's PRs in the project's other repos) may be shown as "other pull requests' diffs": use them for the story and the cards, and group
 only the diff under "The diff to group".
 

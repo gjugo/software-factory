@@ -198,6 +198,89 @@ out like its work folder; the last four checkouts are kept; no project or user s
 `<key>.<generatedAt>.chat.json`, one per group, for that summary. About 10 to 20 s and $0.10 a question; the first one
 on a repo also clones it.
 
+**Diagrams.** *Draw a diagram* under a group (or under *Ask about the whole change*) draws it in one of four views:
+**Structure** (classes with what they extend, implement and hold, as a class diagram; UI components with every parent
+that renders them up to a page, and in a Next.js app the layouts above it), **Dependencies** (who imports or uses
+whom, HTTP calls across repos, tables), **Calls** (callers two levels up and callees one level down from the changed
+functions) and **Flow** (one request as a sequence diagram, read from the code, not recorded). It opens on the view the
+digest suggested for that group. One `claude -p` call per view, in the same read-only checkout as a question, returns
+typed nodes and edges; `visual.mjs` keeps a node only when its file exists in the checkout and names it, draws an edge
+dashed (*Not found in the code*) when the source's code doesn't name the target, marks new / changed / removed from the
+diff (a changed node links to its hunk), groups nodes by repo from the project's layout, and writes the Mermaid text
+itself, so the model never writes markup. Mermaid 12.3.0 (`/vendor/mermaid.js`, from `node_modules`, gzipped,
+`securityLevel: strict`) draws it in the dashboard's colours. Kept in `<key>.<generatedAt>.visual.json` until *Draw
+again*; *Copy Mermaid* gives the text for a GitHub comment.
+
+## Code: learning how the code works
+
+*Code* in the ⋯ menu (`#code`, or `#code/<repo>/src/app/layout.tsx:12` for a file and a line) opens the project's repos
+as a read-only code explorer, for learning how the code works and how its languages and frameworks are used.
+
+- **The code it reads.** Every repo at its default branch, as merged: `source.mjs` → `main()` makes detached worktrees
+  at `origin/<defaultBranch>` from the Changes view's clones (`projects/<slug>/digest-src/repos/`), laid out like a work
+  folder (the root repo at the root, the others in their folders), in `projects/<slug>/code-src/<key>/` where the key
+  names the commits. It fetches again when the last look is older than `config.explore.mainMinutes` (10), or when you
+  press refresh in the tree; a push makes a new tree, the one being read stays until it is done, and older ones are
+  removed. Your own checkouts are never read, so a repo without a `local` path works the same, and uncommitted work
+  never shows. When a fetch fails (offline) the tree there is keeps being shown.
+- **The files.** A tree per repo with its default branch. Only files git tracks are listed or opened (`git ls-files`).
+  *Find a file* matches names, then paths, then letters in order. A file opens in
+  [Monaco](https://microsoft.github.io/monaco-editor/) 0.58.0 (VS Code's editor, served gzipped from `node_modules` at
+  `/vendor/monaco/vs/`), read-only, with sticky headers and a minimap. Files over 1 MB, symlinks and binaries aren't shown.
+- **Tabs.** Open files sit in tabs above the editor, as in VS Code. A file from the tree opens in the preview tab (its
+  name in italics), which the next file from the tree replaces; double-click it, or ask, draw or mark key parts in it,
+  to keep it. Each tab keeps its answers, diagrams and scroll; the list is remembered in this browser, per project.
+- **Ask.** Select some lines and press *Ask…* (or right-click → *Ask about this code*), or type a question about the
+  whole file in the Learn column. The answer is in plain words for someone learning the stack, names the concept, links
+  official docs, and points at lines (`file:line`, a link that shows them, or opens another repo's file).
+- **Teach me.** On a selection or the whole file: the one concept that matters most there, in plain words with an
+  everyday comparison, how this file uses it, a small standalone example and up to three pages of its official
+  documentation. A link is kept only on an official documentation site (`DOC_HOSTS` in `explore.mjs`, the common
+  stacks' own sites; a project adds its own in `runtime.docHosts`, e.g. `["docs.example.com"]`) and when it answers (a
+  404 is dropped; one that couldn't be checked says so).
+- **Key parts.** *Key parts* in the editor bar asks for the file's most important functions, components, endpoints or
+  settings, at most 8, each marked in the code (a line above it saying what it does, a teal bar down the gutter, a
+  mark in the minimap, a hover with why it's there). Every part is checked against the code: its name must be on its
+  line, else it is moved to the nearest line that declares it, and one that can't be found is dropped. Kept per file
+  with its content hash, so it is instant until the file changes; *Look again* asks anew.
+- **Diagram.** *Code / Diagram* in the editor bar swaps the editor for a diagram of the file in the Changes view's four
+  views, or of the selected lines (*Diagram* by the selection). Nodes are checked against the files git tracks; the
+  file's own parts are on the teal wash; a click on a node opens its file at its line in a tab of its own. Kept until
+  the file changes (the four views and the latest eight selections).
+- **Used in.** The Learn column's *Used in* tab lists the files in the repo that import the open one, each with the
+  lines that use what it imports, and one typical use with *Ask how it's used here*. A plain `git grep`, no model:
+  TypeScript and JavaScript imports through relative paths and the tsconfig's aliases, and Java imports, packages and
+  variables of the class's type. Other languages say they aren't followed. A file nothing imports (a route file, a REST
+  resource, a test) says how it is reached instead.
+- **Walkthroughs.** *Walkthroughs* lists the topics a repo offers, each a tour a senior developer would give a
+  newcomer: *Map of the project*, *Life of a request*, *Create, update, delete and validation*, *Sign-in and
+  permissions*, *The business core*, *Data model and database*, *Pages, routing and layouts*, *UI building blocks and
+  styling*, *SEO and analytics*, *Translations*, *Outside services*, *Config, errors and logging*, *Tests*, *Build and
+  deploy*, and for a root repo with others inside it *The workspace*. They are written for no stack in particular; a
+  repo offers those its files fit (`signalsOf` in `tours.mjs`: UI files, routes or handlers, migrations, locale files,
+  tests, deploy files). A project adds its own in `projects/<slug>/tours.json`:
+
+  ```json
+  [{ "id": "billing", "title": "Billing", "blurb": "How an invoice is made.", "brief": "Follow one invoice from the cart to the PDF…", "repos": ["api"] }]
+  ```
+
+  (`id`: lower-case letters, digits and `-`, not one of the factory's; `repos`: the repos it is offered for, every one
+  when left out). A bad entry is left out and said why in the list; the file is read each time, so edits apply at once.
+  *Write it* asks Claude once, in the background (`config.explore.tourMinutes`, default 10, caps it); it is kept in
+  `projects/<slug>/explore/tours/<repo>.<topic>.json` until *Rewrite*. It opens in a player: 5 to 12 steps, each a folder
+  (an overview in place of the code), a file, or some of its lines (marked in violet), with what the mentor says, what
+  to look for and the official docs; *Back* and *Next* (⌥← ⌥→) walk it, *Ask* asks about the step's lines, and the end
+  has a recap and tasks to try. Steps may cross repos. Every step must name a folder or file git tracks, a range is
+  found again by its anchor, and docs links go through Teach me's checks. Reading one again needs no model: the ranges
+  are found again in the code as it is now, and *Code changed* says when it moved. Progress is remembered in this
+  browser; `#tour/<repo>/<topic>/3` links to a step.
+- **How.** One `claude -p` call per question, key parts, diagram or walkthrough, in the tree's root with Read, Grep and
+  Glob only, no project or user settings, and deny rules: `.env*`, `.mcp.json`, `dbhub-*.toml`, keys, service accounts,
+  test-accounts files and `.claude/settings.local.json` anywhere, and the project's `runtime.localFiles`. The prompt
+  carries the project, where each repo sits, and the file (with line numbers, up to 40k characters). Answers are
+  redacted like logs and kept per file in `projects/<slug>/explore/<hash>.{chat,guide,visual}.json`.
+  `config.explore` (`model`, `minutes`, `tourMinutes`, `mainMinutes`) overrides `config.digest` for these calls.
+
 ## Safety
 
 - `bin/guard.mjs` is a PreToolUse hook on every session: no `.mcp.json` / DBHub configs, no test-accounts file, no
@@ -211,6 +294,9 @@ on a repo also clones it.
   the Mac's own browser only, never over `--lan`.
 - Claude Code's hooks report to `/api/hooks/<token>`, accepted from this machine only; the token is per session.
 - Anyone who can open the dashboard can type into an agent's terminal: on `--lan`, that is every device holding the token.
+- The Code view shows the files git tracks in each repo's default branch (an allow-list, not a path check), never
+  through a symlink, to every device that can open the dashboard: on `--lan`, every device holding the token. Its
+  model calls run with the deny rules above.
 - `ANTHROPIC_*` / `CLAUDE*` are stripped from agents' environment: they run on your Claude subscription.
 - Test-account passwords and the LAN token are redacted from logs, the dashboard and everything posted to GitHub.
 - The server listens on 127.0.0.1 only and refuses cross-site requests. `--lan` (`lan.mjs`) also listens on your
@@ -232,7 +318,10 @@ on a repo also clones it.
 | `prompts.mjs` | task prompts and the project blocks; the role prompts are `agents/*.md` (`setup.md` is the setup agent) |
 | `digest.mjs`, `plan.mjs` | the Changes view, and questions about it (prompts `agents/digest.md`, `agents/digest-ask.md`); the plan comment (`digest.test.mjs`, `plan.test.mjs`) |
 | `family.mjs` | a hand-written parent PR's children in the project's other repos, by branch name and links (`family.test.mjs`) |
-| `source.mjs` | the code a digest's PRs leave behind, checked out at their heads for those questions to read (`digest.test.mjs`) |
+| `source.mjs` | the code a digest's PRs leave behind, checked out at their heads for those questions to read (`digest.test.mjs`), and every repo at its default branch for the Code view (`source.test.mjs`) |
+| `visual.mjs` | diagrams, for the Changes view and the Code view: the prompt per view, the model's graph checked against the code, Next.js layouts, Mermaid text (`visual.test.mjs`; prompts `agents/digest-visual.md`, `agents/explore-visual.md`) |
+| `explore.mjs` | the Code view: the repos' tracked files, Ask and Teach me with docs links checked, Key parts on their real lines, diagrams of a file or selection, Used in by git grep, secret files denied to the model (`explore.test.mjs`; prompts `agents/explore-ask.md`, `explore-teach.md`, `explore-guide.md`) |
+| `tours.mjs` | the Code view's walkthroughs: the topics, which a repo offers, a project's own from `tours.json`, and every step the model writes checked against the files git tracks (`tours.test.mjs`; prompt `agents/explore-tour.md`) |
 | `lan.mjs` | who may use the dashboard (`lan.test.mjs`) |
 | `dashboard.html` | the dashboard; `PRODUCT.md` and `DESIGN.md` record its purpose and design |
 | `config.json` | agents, limits, timeouts, ports, home; `~/.software-factory/config.json` overrides any of it |
@@ -242,4 +331,4 @@ on a repo also clones it.
 
 Runtime, all in `~/.software-factory/`: `state.json` (pause, workers, activity), `logs/` and `runs/` (every session),
 `projects/<slug>/` (`project.json`, `state.json`, `brief.md`, `security.md`, `security-baseline.md`,
-`test-accounts.json`, `evidence/`, `digests/`, `audits/`, `machines/`), `removed/`, `server.log`.
+`test-accounts.json`, `tours.json`, `evidence/`, `digests/`, `digest-src/`, `code-src/`, `explore/`, `audits/`, `machines/`), `removed/`, `server.log`.

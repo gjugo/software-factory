@@ -8,6 +8,7 @@ import path from 'node:path';
 import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statuslineCommand } from './terminal.mjs';
 import { createDigests } from './digest.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
+import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
@@ -214,6 +215,7 @@ export function createProject(initialDef, ctx) {
       // Finished work leaves the board after a week.
       for (const j of Object.values(state.jobs)) if (['merged', 'closed'].includes(j.column) && Date.now() - j.updatedAt > 7 * 86_400_000) delete state.jobs[j.id];
       health = { ...health, lastPoll: Date.now(), pollError: '' };
+      void checkLanded();
     } catch (err) {
       health = { ...health, pollError: oneLine(err.message, 300) };
     } finally {
@@ -222,6 +224,64 @@ export function createProject(initialDef, ctx) {
     }
   }
   let health = { lastPoll: 0, pollError: '' };
+
+  // ---------- work merged by hand on GitHub ----------
+  // An issue whose pull requests were all merged outside the factory is done: the factory closes it instead of waiting.
+  // It waits on its own PRs, or else on the PRs its title names ("Resolve conflicts on api PR #102"), but only those
+  // still open when the factory first looked: a title pointing at an already merged PR is a follow-up, not done.
+
+  const LANDED_EVERY = 5 * 60_000;
+  const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
+  let landedAt = 0;
+  let landing = false;
+  const settled = (job) => job.run || ending.has(job.id) || ['merged', 'closed'].includes(job.column);
+
+  /** Runs fn with the issue marked as ending, so a second approve, close or landed check can't act on it meanwhile. */
+  async function whileEnding(job, fn) {
+    if (ending.has(job.id)) throw new Error(`${ref(job)} is being merged or closed right now`);
+    ending.add(job.id);
+    try {
+      return await fn();
+    } finally {
+      ending.delete(job.id);
+    }
+  }
+
+  /** Runs after a poll, off its path: one `gh pr view` per watched PR, every job at once, every 5 minutes. */
+  async function checkLanded() {
+    if (landing || removed || Date.now() - landedAt < LANDED_EVERY) return;
+    landing = true;
+    landedAt = Date.now();
+    try {
+      const jobs = Object.values(state.jobs).filter((j) => !settled(j) && (j.prs.length || j.watchPrs?.length !== 0));
+      await Promise.all(jobs.map((job) => closeIfLanded(job).catch((err) => console.error(`${SLUG} ${ref(job)}: could not check whether its pull requests were merged: ${oneLine(err.message)}`))));
+    } finally {
+      landing = false;
+    }
+  }
+
+  async function closeIfLanded(job) {
+    const stateOf = (p) => gh.prState(p.repo, p.number);
+    if (!job.prs.length && !job.watchPrs) {
+      const refs = namedPrs(job.title, def().repos);
+      // A PR that can't be looked up (a typo, a deleted repo) is not waited on, rather than failing every check.
+      const states = await Promise.all(refs.map((r) => stateOf(r).catch(() => null)));
+      job.watchPrs = refs.filter((r, i) => states[i] === 'OPEN'); // open ones only, so none of them is merged yet
+      return changed();
+    }
+    const watched = job.prs.length ? job.prs : job.watchPrs;
+    if (!allMerged(await Promise.all(watched.map(stateOf))) || settled(job)) return; // settled: it changed while we asked
+    const links = watched.map((p) => p.url ?? `https://github.com/${p.repo}/pull/${p.number}`);
+    const comment = `Closed by the software factory: every pull request it waited on is merged (${links.join(', ')}), the last of them on GitHub outside the factory.`;
+    await whileEnding(job, () => finish(job, 'merged', comment, `merged on GitHub by hand: ${watched.map((p) => `${p.repo}#${p.number}`).join(', ')}`));
+  }
+
+  /** The end of an issue: closed on GitHub with a comment, off the board's open columns, its branches cleaned up. */
+  async function finish(job, column, comment, why) {
+    if (!DRY) await gh.closeIssue(job.repo, job.issue, comment);
+    move(job, column, why);
+    queueBranchCleanup(job);
+  }
 
   // ---------- the scheduler: what this project has for a free agent ----------
 
@@ -847,9 +907,7 @@ export function createProject(initialDef, ctx) {
       await gh.prMerge(p.repo, p.number);
       activity(`merged ${key}`);
     }
-    await gh.closeIssue(job.repo, job.issue, `Merged by the software factory after QA and the manager's approval: ${job.prs.map((p) => p.url).join(', ')}`);
-    move(job, 'merged', 'merged and closed');
-    queueBranchCleanup(job);
+    await finish(job, 'merged', `Merged by the software factory after QA and the manager's approval: ${job.prs.map((p) => p.url).join(', ')}`, 'merged and closed');
   }
 
   // ---------- finished branches ----------
@@ -1110,8 +1168,10 @@ export function createProject(initialDef, ctx) {
     },
     'POST /api/jobs/:n/approve': async (b, job) => {
       if (job.column !== 'needs-you' || job.qa?.verdict !== 'pass') throw new Error('only a job that passed QA can be approved');
-      activity(`${ref(job)} approved by you`);
-      await mergeAll(job);
+      await whileEnding(job, async () => {
+        activity(`${ref(job)} approved by you`);
+        await mergeAll(job);
+      });
       // A refused merge puts the card back where it was, often with the same reason: answer with it so the click shows.
       if (job.column !== 'merged') return { notice: `Merge stopped: ${job.why}${job.column === 'fixing' ? ' (sent back to the developer)' : ''}` };
     },
@@ -1155,6 +1215,12 @@ export function createProject(initialDef, ctx) {
       const what = job.agent && job.branch ? await committedWork(job.agent, job.branch) : null;
       if (!what) return move(job, 'ready', 'again, at your request');
       sendToFix(job, `The manager asked you to finish it: ${what}, with no pull request yet.`);
+    },
+    // For work that landed some other way (merged by hand on GitHub) or isn't wanted: the factory merges nothing.
+    'POST /api/jobs/:n/close': async (b, job) => {
+      if (job.run || job.column !== 'needs-you') throw new Error('only an issue that waits for you, with no session running, can be closed');
+      const prs = job.prs.map((p) => p.url).join(', ');
+      await whileEnding(job, () => finish(job, 'closed', `Closed by the manager from the factory dashboard; the factory merged nothing${prs ? ` (its pull requests: ${prs})` : ''}.`, 'closed by you'));
     },
     'POST /api/jobs/:n/stop': (b, job) => {
       runs.get(job.run)?.handle?.kill('stopped by you');

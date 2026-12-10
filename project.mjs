@@ -713,7 +713,7 @@ export function createProject(initialDef, ctx) {
   /** A question about one group of the Changes view; answers with the digest's threads. */
   function digestAsk(b) {
     const { target, refs } = prTarget(b);
-    return digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, simple: !!b.simple });
+    return digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, selection: b.selection, simple: !!b.simple });
   }
 
   let prList = { at: 0, data: null };

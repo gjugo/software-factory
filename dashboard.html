@@ -50,6 +50,9 @@
   .strong { font-weight: 600; } .normal { font-weight: 500; }
   .gap { margin-top: 8px; } .gap-lg { margin-top: 12px; } .gap-xs { margin: 2px 0 8px; } .gap-below { margin-bottom: 14px; }
   .grow { flex: 1; min-width: 0; }
+  /* each scroll pane holds its own absolutely positioned children: a .sr label deep in a pane otherwise stretches the
+     page, and scrollIntoView then scrolls the page (body's overflow:hidden doesn't stop that) and the app slides up */
+  .pane, .detail-body, .side-body, .queue-list { position: relative; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   /* ---------- controls ---------- */
@@ -399,6 +402,14 @@
   .cg-ask-form .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: var(--text-3); }
   .cg-ask-form .actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   .cg-ask-form .actions .hint { margin: 0 0 0 auto; }
+  .cg-ask-form { scroll-margin-top: 12px; }
+  .cg-sel { margin: 0 0 8px; padding: 6px 10px; max-height: 9.5em; overflow: auto; border-left: 2px solid var(--line); background: var(--surface); font: 11.5px/1.55 var(--mono); color: var(--text-2); white-space: pre; tab-size: 4; }
+  .sel-ask { position: fixed; z-index: 40; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--accent-text); font: 500 12px var(--sans); box-shadow: 0 4px 14px rgb(0 0 0 / .12); cursor: pointer; }
+  .sel-ask[hidden] { display: none; }
+  .sel-ask:hover { background: var(--hover); }
+  .sel-ask:focus-visible { box-shadow: var(--focus); }
+  @media (pointer: coarse) { .sel-ask { height: 36px; padding: 0 14px; } }
+  .cg-group.pick-new table.diff.split td:nth-child(-n+2), .cg-group.pick-old table.diff.split td:nth-child(n+3) { user-select: none; -webkit-user-select: none; }
   table.diff tr.hdr td:has(> .hdr-ask) { padding-block: 0; }
   .hdr-ask { display: flex; align-items: center; gap: 8px; }
   .hdr-ask > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1529,7 +1540,8 @@ const CTX_STEP = 20;
 const LONG_HUNK = 60, CUT_TO = 40; // a hunk longer than LONG_HUNK lines shows its first CUT_TO until asked
 const fullHunks = new Set();       // `${digest key}:${hunk id}` shown in full
 const foldedGroups = new Set();    // `${digest key}:${group id}` the user folded: drawn closed, though not reviewed
-const askOpen = {};                // askKey → { hunk } while that group's question box is open (hunk: asked from one hunk)
+const askOpen = {};                // askKey → { hunk, sel } while that group's question box is open (hunk: asked from one hunk;
+                                   // sel: lines selected in the diff, { hunk, text, from, to, side, part })
 const myAsks = new Set();          // `${target key}:${group id}` this browser waits on: its reply brings the answer, no polling
 const askKey = (d, gid) => `${d.key}.${d.generatedAt}:${gid}`;
 const boxKey = (el) => { const d = currentDigest(); return d ? askKey(d, el.dataset.g) : ''; };
@@ -1699,20 +1711,32 @@ function drawDigest(d, { t, j, stale, running, error, gen, chats, asking }) {
 }
 
 /** Where a hunk is, short: `ui/client.ts:15`. */
+const fileLabel = (f) => `${shortRepo(f.repo)}/${f.path.split('/').pop()}`;
 function hunkPlace(x) {
   if (!x) return '';
   const line = x.h.lines.find((l) => l.t !== ' ')?.n ?? x.h.newStart;
-  return `${shortRepo(x.f.repo)}/${x.f.path.split('/').pop()}${line ? `:${line}` : ''}`;
+  return `${fileLabel(x.f)}${line ? `:${line}` : ''}`;
+}
+
+/** Where selected lines are, short: `ui/client.ts:15–22`, `(before)` for lines the change removed. */
+function selPlace(sel, x) {
+  const name = x ? fileLabel(x.f) : 'selection';
+  return `${name}${sel.from ? `:${sel.from}${sel.to > sel.from ? `–${sel.to}` : ''}` : ''}${sel.side === 'old' ? ' (before)' : ''}`;
 }
 
 /** A group's questions: each asked with its answer, the two ways to ask, and the question box when it is open. */
 function askHtml(d, g, thread, pending, hunks) {
   const k = askKey(d, g.id);
-  const about = (id) => (hunks.get(id) ? `<button type="button" class="cg-about" data-act="cg-jump" data-h="${esc(id)}" title="Show this code">${esc(hunkPlace(hunks.get(id)))}</button>` : '');
+  // the code a question is about, as a link to it: its selected lines, or else its hunk
+  const about = (x) => {
+    const h = hunks.get(x.hunk);
+    return h ? `<button type="button" class="cg-about" data-act="cg-jump" data-h="${esc(x.hunk)}" title="Show this code">${esc(x.sel ? selPlace(x.sel, h) : hunkPlace(h))}</button>` : '';
+  };
+  const code = (sel) => `<pre class="cg-sel">${esc(sel.text)}</pre>`;
   const items = thread.map((x, i) => {
     const q = x.simple
       ? `<p class="cg-q">${icon('simplify', 'sm')}<span class="who">Explain more simply</span></p>`
-      : `<p class="cg-q"><span class="who">You</span>${x.hunk ? about(x.hunk) : ''}<span>${fmt(x.q)}</span></p>`;
+      : `<p class="cg-q"><span class="who">You</span>${about(x)}<span>${fmt(x.q)}</span></p>${x.sel ? code(x.sel) : ''}`;
     const a = x.a ? `<div class="cg-a plan-doc">${planMarkdown(x.a)}</div>`
       : x.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t answer: ${esc(x.error)}</span></p>`
       : pending && i === thread.length - 1 ? `<p class="cg-a wait" role="status"><span class="dot live accent"></span>Reading the code…</p>`
@@ -1722,7 +1746,7 @@ function askHtml(d, g, thread, pending, hunks) {
   const box = askOpen[k];
   const id = domId(`cg-q-${k}`);
   const form = box ? `<div class="cg-ask-form">
-      ${box.hunk ? `<div class="row">Asking about ${about(box.hunk)}<button type="button" class="btn ghost icon-only sm" data-act="cg-ask-whole" data-g="${g.id}" aria-label="Ask about the whole group instead" title="Ask about the whole group instead">${icon('x', 'sm')}</button></div>` : ''}
+      ${box.hunk ? `<div class="row">Asking about ${about(box)}<button type="button" class="btn ghost icon-only sm" data-act="cg-ask-whole" data-g="${g.id}" aria-label="Ask about the whole group instead" title="Ask about the whole group instead">${icon('x', 'sm')}</button></div>${box.sel ? code(box.sel) : ''}` : ''}
       <label class="sr" for="${id}">Your question about ${esc(g.title)}</label>
       <textarea id="${id}" rows="2" data-draft="ask:${esc(k)}" data-ask="${g.id}" placeholder="${box.hunk ? 'What should I know about this code?' : 'For example: what happens if the request fails?'}">${esc(drafts[`ask:${k}`] || '')}</textarea>
       <div class="actions"><button class="btn primary sm" data-act="cg-ask" data-g="${g.id}"${pending ? ' disabled title="Wait for the answer above"' : ''}>${icon('send', 'sm')}Ask</button><button class="btn ghost sm" data-act="cg-ask-close" data-g="${g.id}">Cancel</button><span class="hint">Answered from the diff and the code · ⌘↵ asks</span></div>
@@ -1785,18 +1809,19 @@ function hunkHtml(d, h, f, mode, fileBar, gid) {
     const cols = mode === 'split' ? 4 : single ? 2 : 3;
     const btn = (dir, label) => `<tr class="more"><td colspan="${cols}"><button class="ctx-btn" data-act="cg-ctx" data-h="${esc(h.id)}" data-dir="${dir}" data-key="${esc(d.key)}">${icon('unfold', 'sm')}${label}</button></td></tr>`;
     const range = `@@ −${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@ ${esc(h.header)}`;
-    // in a group, the hunk's header line asks about it (noise has no thread to ask in)
+    // in a group, the hunk's header line asks about it (noise has no thread to ask in); drawn at the hunk's start, also
+    // when context above it is shown, so the button is there however far the hunk is unfolded
     const hdr = `<tr class="hdr"><td colspan="${cols}">${gid ? `<div class="hdr-ask"><span>${range}</span><button type="button" class="ask-h" data-act="cg-ask-open" data-g="${gid}" data-h="${esc(h.id)}" aria-label="Ask about this code">${icon('chat', 'sm')}Ask</button></div>` : range}</td></tr>`;
     const cut = !full && h.lines.length > LONG_HUNK;
     const shown = cut ? h.lines.slice(0, CUT_TO) : h.lines;
     const all = [...above, ...shown, ...(cut ? [] : below)];
     const hl = highlightLines(all, langFor(f.path));
-    const body = mode === 'split' ? splitRows(all, hl) : unifiedRows(all, single, hl);
+    const rows = (ls) => (mode === 'split' ? splitRows(ls, hl) : unifiedRows(ls, single, hl));
     const colgroup = mode === 'split' ? '<colgroup><col class="ln"><col><col class="ln"><col></colgroup>' : single ? '<colgroup><col class="ln"><col></colgroup>' : '<colgroup><col class="ln"><col class="ln"><col></colgroup>';
     const rest = cut ? `<tr class="more"><td colspan="${cols}"><button class="ctx-btn" data-act="cg-full" data-h="${esc(h.id)}" data-key="${esc(d.key)}">${icon('unfold', 'sm')}Show all ${h.lines.length} lines</button></td></tr>` : '';
-    table = `<div class="diff-wrap"><table class="diff ${mode}">${colgroup}<tbody>${topLeft ? btn('above', 'Show more above') : ''}${above.length ? '' : hdr}${body}${rest}${!cut && moreBelow ? btn('below', 'Show more below') : ''}</tbody></table></div>`;
+    table = `<div class="diff-wrap"><table class="diff ${mode}">${colgroup}<tbody>${topLeft ? btn('above', 'Show more above') : ''}${rows(above)}${hdr}${rows(all.slice(above.length))}${rest}${!cut && moreBelow ? btn('below', 'Show more below') : ''}</tbody></table></div>`;
   }
-  return `<div class="hunk" id="h-${domId(h.id)}">${bar}${note}${table}</div>`;
+  return `<div class="hunk" id="h-${domId(h.id)}" data-h="${esc(h.id)}">${bar}${note}${table}</div>`;
 }
 
 const headOf = (d, f) => d.prs.find((p) => p.repo === f.repo)?.headSha || '';
@@ -2004,15 +2029,17 @@ const changeActions = {
   'cg-jump': (el) => jumpTo(el.dataset.h),
   'cg-ask-open': (el) => {
     const d = currentDigest();
-    if (!d) return;
-    const k = askKey(d, el.dataset.g);
-    askOpen[k] = { hunk: el.dataset.h || null };
-    bump();
-    const box = document.getElementById(domId(`cg-q-${k}`));
-    if (el.dataset.h) scrollToEl(document.getElementById(domId(`cg-ask-${k}`)));
-    box?.focus({ preventScroll: !!el.dataset.h });
+    if (d) openAsk(askKey(d, el.dataset.g), { hunk: el.dataset.h || null }, !!el.dataset.h);
   },
-  'cg-ask-whole': (el) => { const box = askOpen[boxKey(el)]; if (box) { box.hunk = null; bump(); } },
+  'cg-ask-whole': (el) => { const box = askOpen[boxKey(el)]; if (box) { box.hunk = null; box.sel = null; bump(); } },
+  'cg-ask-sel': () => {
+    const p = selPick;
+    hideSelAsk();
+    const d = currentDigest();
+    if (!p || !d || d.key !== p.key) return;
+    getSelection()?.removeAllRanges();
+    openAsk(askKey(d, p.g), { hunk: p.sel.hunk, sel: p.sel }, true);
+  },
   'cg-ask-close': (el) => { delete askOpen[boxKey(el)]; bump(); },
   'cg-ask': (el, btn) => askGroup(el.dataset.g, false, btn),
   'cg-simple': (el, btn) => askGroup(el.dataset.g, true, btn),
@@ -2035,6 +2062,15 @@ const changeActions = {
   },
 };
 
+/** Opens a group's question box with `state` ({ hunk, sel }) and puts the cursor in it; `scroll`: bring the box into view. */
+function openAsk(k, state, scroll) {
+  askOpen[k] = state;
+  bump();
+  const box = document.getElementById(domId(`cg-q-${k}`));
+  if (scroll) scrollToEl(box?.closest('.cg-ask-form'));
+  box?.focus({ preventScroll: scroll });
+}
+
 /**
  * Sends a question about a group (or *Explain more simply*). It shows in the thread at once with a wait in place of
  * the answer; the reply brings the digest's threads as the server keeps them. Not sent: the question comes back.
@@ -2049,16 +2085,17 @@ async function askGroup(gid, simple, btn) {
   const question = simple ? '' : (drafts[`ask:${k}`] || '').trim();
   if (c.data.asking?.includes(gid)) return toast('Wait for the answer to the last question about this part', 'error');
   if (!simple && !question) return toast('Type a question first', 'error');
+  const sel = simple ? null : box?.sel || null;
   const hunk = simple ? null : box?.hunk || null;
   const thread = ((c.data.chats ||= {})[gid] ||= []);
-  const entry = { q: question, at: Date.now(), ...(hunk && { hunk }), ...(simple && { simple: true }) };
+  const entry = { q: question, at: Date.now(), ...(hunk && { hunk }), ...(sel && { sel }), ...(simple && { simple: true }) };
   thread.push(entry);
   c.data.asking = [...(c.data.asking || []), gid];
   if (!simple) { delete drafts[`ask:${k}`]; delete askOpen[k]; }
   bump();
   const mine = `${targetKey(t)}:${gid}`;
   myAsks.add(mine);
-  const out = await post('/api/digest/ask', { ...t, group: gid, question, hunk, simple }, btn).finally(() => myAsks.delete(mine));
+  const out = await post('/api/digest/ask', { ...t, group: gid, question, hunk, selection: sel, simple }, btn).finally(() => myAsks.delete(mine));
   // the threads of the digest asked about: if a new summary replaced it meanwhile, they are not this view's
   if (out) { if (c.data.digest?.key === d.key && c.data.digest?.generatedAt === d.generatedAt) Object.assign(c.data, { chats: out.chats, asking: out.asking }); }
   else {
@@ -2099,6 +2136,116 @@ document.addEventListener('keydown', (e) => {
   const g = e.target.dataset?.ask;
   if (g && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); askGroup(g, false, document.querySelector(`[data-act="cg-ask"][data-g="${CSS.escape(g)}"]`)); }
 });
+// ---------- asking about selected code: select lines in a group's diff, and a button by the selection asks about them ----------
+
+let selPick = null; // { key: digest key, g: group id, sel } for the selection the button would ask about
+const SEL_LINES = 150, SEL_CHARS = 8000; // SEL_CHARS: MAX_SELECTION in digest.mjs
+const selAsk = document.createElement('button');
+selAsk.type = 'button';
+selAsk.className = 'sel-ask';
+selAsk.hidden = true;
+selAsk.dataset.act = 'cg-ask-sel';
+selAsk.innerHTML = `${icon('chat', 'sm')}Ask about selection`;
+document.body.appendChild(selAsk);
+// pressing the button must not clear the selection it asks about
+// a tap on a touch screen can still clear it: the pick is kept from the press until the button acts on it
+let selPressed = 0;
+selAsk.addEventListener('pointerdown', (e) => { e.preventDefault(); selPressed = Date.now(); });
+function hideSelAsk(force = true) {
+  if (!force && Date.now() - selPressed < 1000) return;
+  selPick = null;
+  selAsk.hidden = true;
+}
+
+/** The line number shown beside a code cell, on the side asked for (`old`: before the change). */
+function cellLine(c, old) {
+  const row = c.parentElement;
+  if (c.closest('table.split')) return +c.previousElementSibling.textContent || 0;
+  return +(row.cells.length === 2 ? row.cells[0] : row.cells[old ? 0 : 1]).textContent || 0; // 2 cells: a new or deleted file
+}
+
+/** The diff lines the selection covers, if it is code inside one group: { key, g, sel, last } or null. */
+function pickedCode() {
+  const s = getSelection();
+  if (!s || s.isCollapsed || !s.rangeCount) return null;
+  const r = s.getRangeAt(0);
+  const node = (n) => (n.nodeType === 1 ? n : n.parentElement);
+  const common = node(r.commonAncestorContainer);
+  const group = common?.closest('.cg-group');
+  if (!group || common.closest('.cg-ask, summary, .cg-text')) return null;
+  // the selected cells are one run in document order: from the first one the range touches, until it stops touching
+  const all = group.querySelectorAll('.hunk td.code');
+  let i = 0;
+  while (i < all.length && !r.intersectsNode(all[i])) i++;
+  if (i === all.length) return null;
+  const start = node(r.startContainer).closest('td.code') || all[i];
+  const split = !!start.closest('table.split');
+  const cells = [];
+  // side by side, both columns lie between the ends: keep the column the selection started in
+  // one hunk only (its lines are numbered in one file), and no more than the server keeps (SEL_CHARS)
+  const hunk = start.closest('.hunk');
+  let size = 0;
+  for (; i < all.length && cells.length < SEL_LINES && r.intersectsNode(all[i]); i++) {
+    const c = all[i];
+    if (!c.childNodes.length || (split && c.cellIndex !== start.cellIndex)) continue;
+    if (c.closest('.hunk') !== hunk || ((size += c.textContent.length + 1) > SEL_CHARS && cells.length)) break;
+    cells.push(c);
+  }
+  if (!cells.length) return null;
+  const old = split ? start.cellIndex < 2 : cells.every((c) => c.classList.contains('del'));
+  // the sign is drawn as − for a removed line: the model reads it as -
+  const lines = cells.map((c) => c.textContent.replace(/^−/, '-'));
+  const nums = cells.map((c) => cellLine(c, old)).filter(Boolean);
+  const part = cells.length === 1 ? s.toString().trim() : '';
+  const sel = {
+    hunk: cells[0].closest('.hunk').dataset.h,
+    text: lines.join('\n'),
+    side: old ? 'old' : 'new',
+    ...(nums.length && { from: Math.min(...nums), to: Math.max(...nums) }),
+    ...(part && part !== lines[0].slice(1).trim() && { part }),
+  };
+  return { key: group.dataset.key, g: group.dataset.g, sel, last: cells.at(-1) };
+}
+
+let selSize = null; // the button's size, measured the first time it shows
+function placeSelAsk() {
+  if (!selPick) return;
+  const last = selPick.last.getBoundingClientRect();
+  const pane = $('detailBody').getBoundingClientRect();
+  if (!selPick.last.isConnected || last.bottom < pane.top || last.top > pane.bottom) { selAsk.hidden = true; return; }
+  if (selAsk.hidden) { selAsk.hidden = false; selSize ||= { w: selAsk.offsetWidth, h: selAsk.offsetHeight }; }
+  const { w, h } = selSize;
+  const below = last.bottom + 6 + h < innerHeight;
+  selAsk.style.top = `${Math.round(below ? last.bottom + 6 : last.top - h - 6)}px`;
+  selAsk.style.left = `${Math.round(Math.max(8, Math.min(last.right - w, innerWidth - w - 8)))}px`;
+}
+
+let selTimer = 0, selFrame = 0;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(() => {
+    const p = pickedCode();
+    if (!p) return hideSelAsk(false);
+    selPick = p;
+    placeSelAsk();
+  }, 120);
+});
+document.addEventListener('scroll', () => { if (selPick && !selFrame) selFrame = requestAnimationFrame(() => { selFrame = 0; placeSelAsk(); }); }, true);
+addEventListener('resize', () => { selSize = null; if (selPick) { selAsk.hidden = true; placeSelAsk(); } });
+// side by side, a drag stays in the column it starts in: the other column can't be selected meanwhile. The cellIndex
+// filter in pickedCode still decides what is asked about (a selection extended with the keyboard ignores this).
+let picking = null; // { group, cls } holding the lock
+document.addEventListener('pointerdown', (e) => {
+  if (selAsk.contains(e.target)) return;
+  const cell = e.target.closest?.('table.diff.split td.code');
+  const group = cell?.closest('.cg-group');
+  const cls = cell && (cell.cellIndex < 2 ? 'pick-old' : 'pick-new');
+  if (picking?.group === group && picking?.cls === cls) return;
+  picking?.group.classList.remove(picking.cls);
+  picking = group ? { group, cls } : null;
+  group?.classList.add(cls);
+});
+
 $('ceoText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); actions['ceo-send']($('ceoText'), document.querySelector('[data-act="ceo-send"]')); } });
 
 // j / k move through the issues in reading order; Esc closes an overlaid panel, then goes back on a phone.

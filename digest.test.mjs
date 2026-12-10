@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { askPrompt, classify, createDigests, diffForModel, digestKey, markMoves, normalize, parseDiff, repoKey, SIMPLER, whitespaceOnly } from './digest.mjs';
+import { askPrompt, classify, cleanSelection, createDigests, diffForModel, digestKey, markMoves, normalize, parseDiff, repoKey, SIMPLER, whitespaceOnly } from './digest.mjs';
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 111..222 100644
@@ -239,6 +239,33 @@ test('askPrompt gives the group, its diff only, the conversation so far and the 
   assert.match(withCode, /leave it: shop at the root, ui in ui\/\. Read, Grep and Glob/, 'where each checked-out repo is');
 });
 
+test('askPrompt puts selected code in a fence of its own and names where it is', () => {
+  const files = parseDiff(DIFF, 'acme/ui');
+  const d = { prs: [{ repo: 'acme/ui', number: 7, title: 'Guide ticks' }], files };
+  const group = { title: 'Tail change', hunks: ['ui:H2'] };
+  const path2 = files.find((f) => f.hunks.some((h) => h.id === 'ui:H2')).path;
+  const selection = { hunk: 'ui:H2', text: '+const a = ```x```\n-old()', side: 'new', from: 12, to: 13, part: 'a' };
+  const thread = [{ q: 'before?', a: 'yes', hunk: 'ui:H2', sel: { hunk: 'ui:H2', text: 'x', from: 3, to: 3 } }];
+  const p = askPrompt({ d, group, thread, question: 'why this?', hunk: 'ui:H2', selection });
+  assert.ok(p.includes(`selected in acme/ui ${path2}, lines 12–13 after the change`));
+  assert.ok(p.includes('````\n+const a = ```x```\n-old()\n````'), 'the fence is longer than any backtick run inside');
+  assert.match(p, /Within it, specifically: "a"/);
+  assert.match(p, /Q \(about selected code in \[ui:H2\], line 3\): before\?/);
+  assert.match(p, /## The question \(about the selected code\)\n\nwhy this\?$/);
+});
+
+test('cleanSelection keeps code and sane line numbers, nothing else', () => {
+  assert.equal(cleanSelection({ hunk: 'ui:H1', text: '  \n ' }), null);
+  assert.equal(cleanSelection(null), null);
+  assert.deepEqual(cleanSelection({ hunk: 'ui:H1', text: '  x()  \n', side: 'weird', from: 9, to: 4, extra: 1 }), { hunk: 'ui:H1', text: '  x()', side: 'new', from: 9, to: 9 });
+  assert.deepEqual(cleanSelection({ hunk: 'ui:H1', text: 'x', side: 'old', from: '3', part: '  y ' }), { hunk: 'ui:H1', text: 'x', side: 'old', part: 'y' });
+  assert.equal(cleanSelection({ hunk: 'ui:H1', text: 'a'.repeat(9000) }).text.length, 8000);
+  // a long run of spaces before the end must not stall the server (a trailing-whitespace regex backtracks quadratically)
+  const t0 = Date.now();
+  cleanSelection({ hunk: 'ui:H1', text: ' '.repeat(200_000) + 'x' });
+  assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
+});
+
 test('ask keeps a thread per group next to the digest and refuses a group the digest does not have', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'digest-ask-'));
   // a stand-in for claude: the digest call (with --json-schema) gets one group; a question gets its prompt's last line back
@@ -249,7 +276,8 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   const out = { overview: { what: 'w', why: 'y', how: 'h' }, groups: [{ title: 'All of it', kind: 'fix', risk: 'low', why: '', how: '', hunks: ['ui:H1', 'ui:H2', 'ui:H4', 'ui:H5'] }] };
   const tools = process.argv[process.argv.indexOf('--tools') + 1];
   const where = require('node:fs').existsSync('marker.txt') ? ' [read the code with ' + tools + ']' : '';
-  process.stdout.write(JSON.stringify(schema ? { structured_output: out, total_cost_usd: 0.01 } : { result: 'Answer to: ' + input.trim().split('\\n').pop() + ' secret-x' + where, total_cost_usd: 0.02 }));
+  const picked = input.includes('## The selected code') ? ' [picked]' : '';
+  process.stdout.write(JSON.stringify(schema ? { structured_output: out, total_cost_usd: 0.01 } : { result: 'Answer to: ' + input.trim().split('\\n').pop() + ' secret-x' + where + picked, total_cost_usd: 0.02 }));
 });
 `);
   fs.chmodSync(stub, 0o755);
@@ -282,6 +310,14 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   // a hunk from outside the group is dropped, not passed on
   const other = await digests.ask('t', refs, { group: 'g1', question: 'q', hunk: 'ui:H99' });
   assert.equal(other.chats.g1.at(-1).hunk, undefined);
+  // selected code goes to the model and stays in the thread, redacted; code picked outside the group is dropped
+  const sel = await digests.ask('t', refs, { group: 'g1', question: 'this line?', selection: { hunk: 'ui:H2', text: '+token = secret-x', side: 'new', from: 3, to: 3 } });
+  assert.match(sel.chats.g1.at(-1).a, /\[picked\]$/);
+  assert.deepEqual(sel.chats.g1.at(-1).sel, { hunk: 'ui:H2', text: '+token = ***', side: 'new', from: 3, to: 3 });
+  assert.equal(sel.chats.g1.at(-1).hunk, 'ui:H2');
+  const outside = await digests.ask('t', refs, { group: 'g1', question: 'that?', selection: { hunk: 'ui:H99', text: 'x' } });
+  assert.equal(outside.chats.g1.at(-1).sel, undefined);
+  assert.doesNotMatch(outside.chats.g1.at(-1).a, /\[picked\]/);
   // two questions about one group at once: the second is refused, not answered alongside
   const both = await Promise.allSettled([digests.ask('t', refs, { group: 'g1', question: 'a?' }), digests.ask('t', refs, { group: 'g1', question: 'b?' })]);
   assert.deepEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);

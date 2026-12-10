@@ -266,7 +266,8 @@ export function createProject(initialDef, ctx) {
       if (!jobs.length) return;
       const lists = await Promise.all(def().repos.map((r) => gh.openPrs(r.github).then((l) => new Set(l.map((p) => p.number)), () => null)));
       const open = new Map(def().repos.map((r, i) => [r.github, lists[i]]));
-      const stateOf = (p) => (open.get(p.repo)?.has(p.number) ? 'OPEN' : gh.prState(p.repo, p.number));
+      // always a promise: closeIfLanded chains .catch on it
+      const stateOf = async (p) => (open.get(p.repo)?.has(p.number) ? 'OPEN' : gh.prState(p.repo, p.number));
       await Promise.all(jobs.map((job) => closeIfLanded(job, stateOf).catch((err) => console.error(`${SLUG} ${ref(job)}: could not check whether its pull requests were merged: ${oneLine(err.message)}`))));
     } finally {
       landing = false;
@@ -300,7 +301,8 @@ export function createProject(initialDef, ctx) {
   /** The next thing `agent` can do here, as a function that starts it; null when there is nothing. */
   function pickWork(agent) {
     if (state.paused || removed) return null;
-    const jobs = Object.values(state.jobs).filter((j) => !j.run);
+    // an issue being merged or closed (whileEnding) is not started meanwhile
+    const jobs = Object.values(state.jobs).filter((j) => !j.run && !ending.has(j.id));
     const active = ctx.activeAgents();
     const available = (name) => active.includes(name) && !busy[name];
     // 1. Finishing work first. A fix goes to the agent who built it, when they can take it; to anyone, when they can't.
@@ -742,6 +744,7 @@ export function createProject(initialDef, ctx) {
     const ref = family.parseRef(add ? b.add : b.remove);
     if (add) await gh.prInfo(ref.repo, ref.number); // throws for a PR that doesn't exist
     (state.links ??= {})[target] = editLinks(state.links[target], ref, add);
+    changed();
     // made again only when there is a summary: before the first one, fixing a wrong match must not pay for one
     if (!digests.status(target)) return;
     const t = await prTarget({ repo, number });

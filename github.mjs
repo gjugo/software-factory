@@ -102,6 +102,8 @@ export function createGithub({ label: labelOf }) {
     prDiff: (repo, n) => gh(['pr', 'diff', String(n), '-R', repo, '--color', 'never']),
     /** Open PRs of one repo, newest first. */
     openPrs: (repo) => json(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,author,headRefName,headRefOid,url,updatedAt,isDraft,additions,deletions']),
+    /** The last 100 PRs of one repo in any state, with their descriptions: where a parent PR's children are found. */
+    recentPrs: (repo) => json(['pr', 'list', '-R', repo, '--state', 'all', '--limit', '100', '--json', 'number,title,headRefName,body,url,state']),
     /** A file's text at a commit (for showing more context around a hunk). */
     fileAt: (repo, ref, filePath) => gh(['api', `repos/${repo}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, '-H', 'Accept: application/vnd.github.raw']),
     prComment: (repo, n, body) => gh(['pr', 'comment', String(n), '-R', repo, '--body-file', '-'], body),

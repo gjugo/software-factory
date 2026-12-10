@@ -44,6 +44,16 @@ export const issueRepos = (def) => (def.issues?.mode === 'all' ? def.repos.map((
 /** A repo of the project, by its GitHub name or its short name. */
 export const repoBy = (def, nameOrGithub) => def.repos.find((r) => r.github === nameOrGithub || r.name === nameOrGithub);
 
+/**
+ * The repo whose hand-written PRs have children in the others (family.mjs), for the Changes view's story: the issues
+ * repo when issues come from one repo, else the root; null with one repo, or with neither.
+ */
+export function parentRepo(def) {
+  if (def.repos.length < 2) return null;
+  if (def.issues?.mode === 'one') return def.issues.repo;
+  return def.root ? (repoBy(def, def.root)?.github ?? null) : null;
+}
+
 /** Where each repo sits inside a machine's work folder, where sessions run: the root repo is the folder itself. */
 export function layout(def) {
   return { rel: Object.fromEntries(def.repos.map((r) => [r.name, r.name === def.root ? '' : r.name])) };

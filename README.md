@@ -177,6 +177,16 @@ moved code and whitespace sorted out under *Not worth reading*. `digest.mjs` mak
 updates the PRs (one Claude call, every tool off; the server makes sure every hunk lands in exactly one group).
 Digests are kept in `projects/<slug>/digests/`. From a terminal: `node bin/digest.mjs <PR link>…`.
 
+**A change across repos.** With more than one PR (a factory issue's, or a parent PR and its children) the summary also
+tells the story: *How it was built*, the steps in the order the work had to land, and a row per PR with what it changes
+and why, linking to its own Changes view and GitHub. *Ask about the whole change* asks about all of it at once, reading
+every repo's code. The parent repo is the project's issues repo when issues come from one repo, else its root; a
+project with one repo, or with neither, has none. A PR in it written by hand finds its children in the project's other
+repos (`family.mjs`): the same branch name after its `type/` part (`docs/platform-fee` ~ `feat/platform-fee`, eight
+characters or more), or a link in either PR's description (`api#102`, `owner/app#118`, a PR URL). The view lists them
+before you summarise; remove a wrong one or add one by name (`api#123` or a link), kept in the project's `state.json` →
+`links`. Only the parent's own diff is grouped there: review a child's code in its own view.
+
 **Asking.** Under each group's why and how, *Explain more simply* asks for the same change in plain words (press it
 again for simpler still), and *Ask about this* opens a question box; the *Ask* on a hunk's header line asks about that
 hunk, and selecting lines in a group's diff shows *Ask about selection*, which asks about just those lines (one hunk,
@@ -221,6 +231,7 @@ on a repo also clones it.
 | `landed.mjs` | the PRs an issue's title names, and whether its work was merged by hand (`landed.test.mjs`) |
 | `prompts.mjs` | task prompts and the project blocks; the role prompts are `agents/*.md` (`setup.md` is the setup agent) |
 | `digest.mjs`, `plan.mjs` | the Changes view, and questions about it (prompts `agents/digest.md`, `agents/digest-ask.md`); the plan comment (`digest.test.mjs`, `plan.test.mjs`) |
+| `family.mjs` | a hand-written parent PR's children in the project's other repos, by branch name and links (`family.test.mjs`) |
 | `source.mjs` | the code a digest's PRs leave behind, checked out at their heads for those questions to read (`digest.test.mjs`) |
 | `lan.mjs` | who may use the dashboard (`lan.test.mjs`) |
 | `dashboard.html` | the dashboard; `PRODUCT.md` and `DESIGN.md` record its purpose and design |

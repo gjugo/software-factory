@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fill, issueRepos, jobId, layout, mergeOrder, newProject, ports, prepareOrder, runtimeEnv, slugify, validateProject, validateRuntime } from './projects.mjs';
+import { fill, issueRepos, jobId, layout, mergeOrder, newProject, parentRepo, ports, prepareOrder, runtimeEnv, slugify, validateProject, validateRuntime } from './projects.mjs';
 
 const collie = () => ({
   ...newProject({
@@ -124,4 +124,12 @@ test("a service whose machines would share ports with another project's is refus
   const rt = { services: [{ key: 'web', base: 3100 }] };
   assert.match(validateRuntime(rt, collie(), new Set([0])).join(' '), /collides with a service of another project/);
   assert.deepEqual(validateRuntime(rt, collie(), new Set([80])), []);
+});
+
+test('the parent repo of a change across repos: the issues repo, else the root, else none', () => {
+  const repos = [{ name: 'app', github: 'o/app' }, { name: 'api', github: 'o/api' }];
+  assert.equal(parentRepo({ repos, root: 'app', issues: { mode: 'one', repo: 'o/api' } }), 'o/api');
+  assert.equal(parentRepo({ repos, root: 'app', issues: { mode: 'all' } }), 'o/app');
+  assert.equal(parentRepo({ repos, root: null, issues: { mode: 'all' } }), null);
+  assert.equal(parentRepo({ repos: repos.slice(0, 1), root: null, issues: { mode: 'one', repo: 'o/app' } }), null, 'one repo: no children to find');
 });

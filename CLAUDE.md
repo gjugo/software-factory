@@ -31,3 +31,43 @@ with a `config.json` there setting another `port`, and `state.json` → `setting
 - Actions that make the factory run new commands (creating a project, its settings, saving a run setup) stay
   Mac-only (`macOnlyRoutes` in `server.mjs`), never reachable over `--lan`.
 - A new regression test must fail without its fix: revert, see it go red on the right assertion, restore.
+
+## Adversarial review
+
+Every implementation of the factory itself ends with these checks, in this order. (`review.md` is the same loop for
+the agents working on a project's repos; this one is for changes to this repo.)
+
+| # | Check | When | Why here |
+|---|-------|------|----------|
+| 1 | `/simplify` | always | Rewrites code. Run it first, so the reviewers below see the final shape and nothing they approved is changed afterwards. |
+| 2 | `/code-review <level> --fix` | always | Hunts bugs, including any `/simplify` introduced, and fixes them. |
+| 3 | `/security-review` | when the change has attack surface | Reads the final diff; confirmed findings are fixed before the tests run. |
+| 4 | `node --test` → scratch run | tests always; the scratch run when the server, a route or `dashboard.html` changed | Steps 1–3 all edit code, so the gate must run on what ships. |
+
+Run the tests while you implement as usual; step 4 is the final gate, not the only run. A fix made because of step 4
+does not restart the loop — re-run what it affects. The scratch run is the one under Commands (`FACTORY_HOME=…
+--dry-run`, paused): exercise the changed routes with curl, and for UI changes load the view in a browser and check
+it renders with no console errors.
+
+**`/code-review` level** — pick by blast radius, not line count:
+- `low` — copy, styling, docs, a one-file fix with no logic change.
+- `medium` — an ordinary feature: a dashboard view, a digest change, a prompt change.
+- `high` — a new route, the scheduler or poll, job state transitions, sessions and their terminals, machines
+  (clones, worktrees, databases), anything that writes to GitHub (merges, closes, labels, comments), or a change
+  across several modules.
+- `xhigh` — `bin/guard.mjs`, `lan.mjs` and who may reach what (`macOnlyRoutes`), redaction and secrets, test
+  accounts, anything that makes the factory run commands or deletes files and branches.
+- `max` — only when the user asks for it.
+
+**`/security-review` depth** (it has no level flag; depth is what you add around it):
+- **Skip** — tests, docs, logging, pure styling or copy. Say so in the summary.
+- **Run** — any new or changed HTTP route, input read from a request, a path or ref built from one, a `gh`/`git`/
+  spawn argument, HTML rendered in the dashboard (`esc` on everything untrusted), a prompt fed GitHub text, or a
+  dependency.
+- **Run + manual checks** — the guard, the LAN gate, Mac-only routes, run setups and other things that make the
+  factory run commands: that the route is unreachable over `--lan`, that a path can't leave its folder (`..`,
+  symlinks), that GitHub text (issues, PR bodies, diffs) stays data and never becomes a command or an instruction.
+  Pair it with `/code-review xhigh`.
+
+**Record it.** Every PR description gets an `### Adversarial review` section — one line per check: what ran, at what
+level, findings and how many fixed, test counts, and anything skipped with the reason.

@@ -1140,6 +1140,11 @@ function focusKey(a) {
 // ---------- routing: #issue/78/qa · #run/<id> ----------
 // One rule at every width: leaving the list pushes a history entry; moving within the detail view replaces it.
 
+/**
+ * The hash that opens a file in the Code view, at a line when given. parseHash decodes the whole hash, so a `%` in a
+ * name is written as %25: `100%.svg` would not decode, `a%20b.md` would open `a b.md`.
+ */
+const codeHash = (repo, p, line) => `#code/${`${repo}/${p}`.replace(/%/g, '%25')}${line ? `:${line}` : ''}`;
 function parseHash() {
   let hash;
   try { hash = decodeURIComponent(location.hash.slice(1)); } catch { return { kind: 'home' }; }
@@ -1147,7 +1152,7 @@ function parseHash() {
   if (kind === 'issue' && a) return { kind: 'issue', n: a, tab: b || null };
   if (kind === 'run' && a) return { kind: 'run', id: a };
   if (kind === 'prs') return { kind: 'prs' };
-  // #code · #code/web/src/app/layout.tsx · …/layout.tsx:12 (a line to show)
+  // #code · #code/web/src/app/layout.tsx · …/layout.tsx:12 (a line to show); made by codeHash
   if (kind === 'code') {
     const [, repo, ...rest] = hash.split('/');
     const m = rest.join('/').match(/^(.*?)(?::(\d+))?$/);
@@ -2849,7 +2854,7 @@ async function askGroup(gid, simple, btn) {
 // Key parts marks the file's most important functions in the editor, each with what it does and why it is there.
 
 const cv = {
-  tree: null, treeErr: null, loading: false,
+  tree: null, treeErr: null, treeStale: null, loading: false,
   open: new Set(pstore.get('codeOpen', [])),
   query: '',
   learnOpen: false, showTree: false,
@@ -2902,6 +2907,7 @@ async function loadTree(fresh = false) {
     if (!res.ok) throw new Error(out.error || res.statusText);
     cv.tree = out.repos.map((r) => ({ ...r, root: dirTree(r.files) }));
     cv.treeErr = null;
+    cv.treeStale = out.error || null; // the last fetch failed: these are the files as last fetched
   } catch (e) {
     cv.treeErr = e.message || 'the factory did not answer';
   } finally {
@@ -2947,8 +2953,9 @@ function treeRow({ kind, repo, path, depth, label, open, extra = '' }) {
 }
 function treeHtml() {
   if (!cv.tree) return cv.treeErr ? `<p class="cv-tree-note">Couldn’t list the files: ${esc(cv.treeErr)}</p>` : `<p class="cv-tree-note"><span class="dot live accent"></span> Listing the files…</p>`;
-  if (cv.query) return filterHtml();
-  const out = [];
+  const stale = cv.treeStale ? `<p class="cv-tree-note">${icon('alert', 'sm')} Couldn’t fetch the latest code (${esc(cv.treeStale)}); these are the files as last fetched.</p>` : '';
+  if (cv.query) return stale + filterHtml();
+  const out = [stale];
   const walk = (node, repo, prefix, depth) => {
     for (const name of node.dirs.keys()) {
       // a folder holding only one folder shows as one row: src/components
@@ -3005,7 +3012,7 @@ let treeMemo = { key: null, html: '' };
 function renderCodeTree() {
   const body = $('cvTree');
   // the tree is rebuilt only when what it shows changed, not on every state push
-  const key = [cv.tree, cv.treeErr, cv.query, [...cv.open].join('|'), cv.file?.repo, cv.file?.path, tourFolder()];
+  const key = [cv.tree, cv.treeErr, cv.treeStale, cv.query, [...cv.open].join('|'), cv.file?.repo, cv.file?.path, tourFolder()];
   if (!treeMemo.key || key.some((v, i) => v !== treeMemo.key[i])) treeMemo = { key, html: treeHtml() };
   patch(body, treeMemo.html);
   if (cv.scrollToCurrent) {
@@ -3034,7 +3041,7 @@ function renderCodeEmpty() {
   const el = $('cvEmpty');
   const folder = tourFolder();
   const msg = folder ? folderHtml(folder)
-    : !cv.key ? placeholder('code', 'Pick a file', 'Browse the four repos on the left, or type part of a name to find one. Files open read-only, as they are on this Mac.')
+    : !cv.key ? placeholder('code', 'Pick a file', 'Browse the repos on the left, or type part of a name to find one. Files open read-only, as they are on each repo’s default branch.')
     : cv.fileErr ? placeholder('alert', 'This file can’t be shown', esc(cv.fileErr))
     : !cv.file || !cvModel ? placeholder('code', 'Opening…', esc(cv.key.split('\n')[1])) : '';
   patch(el, msg);
@@ -3074,7 +3081,7 @@ function lineRef(c) {
   const full = cvFull(), p = m[1].replace(/^\.?\//, '');
   if (full && (full === p || full.endsWith(`/${p}`) || p.endsWith(`/${full}`))) return `<button type="button" class="cv-ref" data-act="cv-line" data-line="${m[2]}" data-to="${m[3] || m[2]}" title="Show these lines">${c}</button>`;
   const at = locateFile(p);
-  return at ? `<a class="cv-ref" href="#code/${encodeURIComponent(at.repo)}/${at.path}:${m[2]}" title="Open this file">${c}</a>` : null;
+  return at ? `<a class="cv-ref" href="${esc(codeHash(at.repo, at.path, m[2]))}" title="Open this file">${c}</a>` : null;
 }
 /** Code coloured by highlight.js once it has loaded; plain (escaped) until then. */
 function codeHtml(code, lang) {
@@ -3156,7 +3163,7 @@ function usesHtml() {
   if (!u.supported) return `<div class="cv-intro"><p>Used in finds who imports TypeScript, JavaScript and Java files. A diagram of this file’s dependencies can show what reaches it.</p><button type="button" class="btn sm" data-act="cv-viz-go" data-lens="dependencies">${icon('graph', 'sm')}Draw its dependencies</button></div>`;
   if (!u.users.length) return noUsers(u);
   const ext = (f) => f.slice(f.lastIndexOf('.') + 1);
-  const href = (f, line) => `#code/${esc(u.repo)}/${esc(f)}:${line}`;
+  const href = (f, line) => esc(codeHash(u.repo, f, line));
   const total = u.users.length + u.more;
   let ex = '';
   if (u.example) {
@@ -3372,7 +3379,7 @@ function showStep(i) {
   const key = `${s.repo}\n${s.path}`;
   // the tour reuses the preview tab: it doesn't pile up a tab per step (a file already open is shown in its own)
   placeTab(key, true);
-  if (cv.key !== key) go(`#code/${s.repo}/${s.path}`, { replace: true });
+  if (cv.key !== key) go(codeHash(s.repo, s.path), { replace: true });
   else { markTour(true); renderCode(); }
 }
 
@@ -3454,7 +3461,7 @@ function playerHtml() {
       <details class="tw-steps" id="twSteps"><summary>All steps</summary><ol>${steps}</ol></details>
     </header>`;
   if (!s) {
-    const tasks = data.tryIt?.length ? `<section><h5>Try it yourself</h5><ol class="tw-try">${data.tryIt.map((t) => `<li><p>${learnInline(t.task)}</p>${t.path ? `<a class="cv-ref" href="#code/${esc(t.repo)}/${esc(t.path)}" data-act="cv-go"><bdi>${esc(stepWhere(t))}</bdi></a>` : ''}</li>`).join('')}</ol></section>` : '';
+    const tasks = data.tryIt?.length ? `<section><h5>Try it yourself</h5><ol class="tw-try">${data.tryIt.map((t) => `<li><p>${learnInline(t.task)}</p>${t.path ? `<a class="cv-ref" href="${esc(codeHash(t.repo, t.path))}" data-act="cv-go"><bdi>${esc(stepWhere(t))}</bdi></a>` : ''}</li>`).join('')}</ol></section>` : '';
     return `${head}<article class="tw-step tw-end">
         <h4>${icon('check-circle', 'sm')}You’ve finished ${esc(data.title)}</h4>
         ${data.recap ? `<section><h5>What to remember</h5><p>${learnInline(data.recap)}</p></section>` : ''}
@@ -3618,7 +3625,7 @@ function codeNodeClick(n) {
   if (`${n.repo}\n${n.rel}` === cv.key) {
     return showLines(n.line || 1, n.endLine > n.line ? Math.min(n.endLine, n.line + 40) : n.line);
   }
-  go(`#code/${n.repo}/${n.rel}${n.line ? `:${n.line}` : ''}`);
+  go(codeHash(n.repo, n.rel, n.line));
 }
 
 // ---------- Tabs: the open files, as in an editor ----------
@@ -3627,7 +3634,7 @@ function codeNodeClick(n) {
 // tab (asking, drawing, Key parts) or double-clicking it keeps it. Each tab keeps its file, answers, diagrams and the
 // editor's scroll while another shows; the list is remembered in this browser.
 
-const tabHash = (t) => `#code/${t.key.replace('\n', '/')}`;
+const tabHash = (t) => codeHash(...t.key.split('\n'));
 const saveTabs = () => pstore.set('codeTabs', cv.tabs.map((t) => ({ k: t.key, ...(t.preview && { p: 1 }) })));
 /** The shown tab is kept: it is no longer replaced by the next file from the tree. */
 function pinTab(t = cv.cur) {
@@ -4138,7 +4145,7 @@ const codeActions = {
     renderCodeTree();
     $('cvTree').querySelector(`[data-act="cv-dir"][data-repo="${CSS.escape(el.dataset.repo)}"][data-path="${CSS.escape(el.dataset.path)}"]`)?.focus();
   },
-  'cv-file': (el) => { placeTab(`${el.dataset.repo}\n${el.dataset.path}`, true); go(`#code/${el.dataset.repo}/${el.dataset.path}`); },
+  'cv-file': (el) => { placeTab(`${el.dataset.repo}\n${el.dataset.path}`, true); go(codeHash(el.dataset.repo, el.dataset.path)); },
   'cv-tab-show': (el) => { const t = cv.tabs[+el.dataset.i]; if (t && t !== cv.cur) go(tabHash(t)); },
   'cv-tab-close': (el) => { const t = cv.tabs[+el.dataset.i]; if (t) closeTab(t); },
   'cv-refresh': () => { cv.tree = null; cv.treeErr = null; renderCodeTree(); loadTree(true); },

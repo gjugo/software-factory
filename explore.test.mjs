@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkDocs, cleanLesson, cleanSelection, createExplorer, docHost, explorePrompt, importedNames, importsTarget, javaUsers, pickExample, placeGuide, scriptUsers, tsAliases } from './explore.mjs';
+import { checkDocs, cleanLesson, cleanSelection, createExplorer, docHost, explorePrompt, importedNames, importStem, importsTarget, javaUsers, pickExample, placeGuide, scriptUsers, tsAliases } from './explore.mjs';
 import { secretDenies } from './source.mjs';
+import { run } from './util.mjs';
 import { suggestFileLens } from './visual.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' });
@@ -114,6 +115,21 @@ test('checkDocs drops links off the official sites and pages that are gone, and 
   assert.deepEqual(more.map((d) => [d.title, d.checked]), [['A', true], ['B', false], ['C', true]], 'a HEAD refusal retries with GET; at most three links');
 });
 
+test('checkDocs follows a redirect only while it stays on the official sites', async () => {
+  const seen = [];
+  const moved = (to) => ({ status: 302, ok: false, headers: new Headers({ location: to }) });
+  const fetchFn = async (url, { method, redirect }) => {
+    seen.push(`${method} ${url} ${redirect}`);
+    if (url === 'https://react.dev/old') return moved('/reference/react/useEffect');
+    if (url === 'https://nextjs.org/docs/away') return moved('http://127.0.0.1:4100/api/state');
+    return { status: 200, ok: true };
+  };
+  const docs = await checkDocs([{ title: 'Moved', url: 'https://react.dev/old' }, { title: 'Away', url: 'https://nextjs.org/docs/away' }], { fetchFn });
+  assert.deepEqual(docs.map((d) => [d.title, d.checked]), [['Moved', true], ['Away', false]], 'followed on the site; off it, left unchecked');
+  assert.ok(seen.includes('HEAD https://react.dev/reference/react/useEffect manual'), 'a redirect on the site is followed');
+  assert.ok(!seen.some((s) => s.includes('127.0.0.1')), 'a redirect off the official sites is never fetched');
+});
+
 test('checkDocs keeps a verdict, but tries a link it couldn’t check again next time', async () => {
   let online = false;
   let calls = 0;
@@ -197,6 +213,41 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   assert.equal(f.thread.length, 2);
   await assert.rejects(ex.ask({ repo: 'web', path: 'src/components/dialog.tsx', question: '  ' }), /type a question first/);
   await assert.rejects(ex.ask({ repo: 'web', path: 'src/components/draft.tsx', question: 'x' }), /only files git tracks/);
+});
+
+test('Teach me redacts each text of a lesson on its own, so a secret holding a quote or a backslash is caught', async () => {
+  const root = workspace();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'exh-'));
+  const secret = 'pw"9\\x';
+  const out = { structured_output: { concept: 'Config', plain: `The password is ${secret} here`, here: 'h', example: { lang: 'ts', code: `const p = ${JSON.stringify(secret)}` }, docs: [] }, total_cost_usd: 0 };
+  const stub = path.join(home, 'claude.cjs');
+  fs.writeFileSync(stub, `#!/usr/bin/env node\nprocess.stdin.on('data', () => {}).on('end', () => process.stdout.write(${JSON.stringify(JSON.stringify(out))}));\n`);
+  fs.chmodSync(stub, 0o755);
+  const ex = createExplorer({ ...fixture(root), dir: home, claude: stub, teachSystem: 'teach', redact: (s) => s.replaceAll(secret, '[redacted]') });
+  const { lesson } = (await ex.ask({ repo: 'web', path: 'src/components/dialog.tsx', teach: true })).thread.at(-1);
+  assert.equal(lesson.plain, 'The password is [redacted] here');
+  assert.ok(!JSON.stringify(lesson).includes('pw\\"9'), 'nowhere in the lesson');
+});
+
+test('a repo git couldn’t list is listed again next time, not kept as missing', async () => {
+  const root = workspace();
+  const ex = createExplorer({ ...fixture(root), dir: fs.mkdtempSync(path.join(os.tmpdir(), 'exh-')) });
+  fs.renameSync(path.join(root, 'web'), path.join(root, 'web-away'));
+  assert.equal((await ex.tree()).repos[1].error, 'not checked out');
+  fs.renameSync(path.join(root, 'web-away'), path.join(root, 'web'));
+  const { repos: [, ui] } = await ex.tree(); // the same tree (its key hasn't changed)
+  assert.ok(ui.files.includes('src/components/dialog.tsx'), 'listed again once git can');
+});
+
+test('importStem: an index file by its folder, a root index by its own name', () => {
+  assert.equal(importStem('src/components/ui/index.ts'), 'ui');
+  assert.equal(importStem('src/money.ts'), 'money');
+  assert.equal(importStem('index.js'), 'index', 'not ".", which git grep finds on nearly every line');
+});
+
+test('run keeps a character whole when the output splits it across two chunks', async () => {
+  const r = await run(process.execPath, ['-e', "const b = Buffer.from('ü'); process.stdout.write(b.subarray(0, 1)); setTimeout(() => process.stdout.write(b.subarray(1)), 100)"]);
+  assert.equal(r.stdout, 'ü');
 });
 
 test('placeGuide moves each key part onto the line its name is on, and drops one it can’t find', () => {
@@ -471,4 +522,24 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   assert.deepEqual((await ex.file(at.repo, at.path)).visuals, {}, 'a changed file has no diagrams yet');
   await assert.rejects(ex.visualize({ ...at, lens: 'nonsense' }), /no such view/);
   await assert.rejects(ex.visualize({ ...at, selection: { text: 'x' } }), /select some lines/);
+});
+
+test('a diagram of a file keeps a package node on a folder git tracks files in, as the Changes view does', async () => {
+  const root = workspace();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'exh-'));
+  const graph = {
+    nodes: [
+      { id: 'a', kind: 'component', name: 'Dialog', file: 'web/src/components/dialog.tsx', line: 2 },
+      { id: 'p', kind: 'package', name: 'components', file: 'web/src/components' },
+      { id: 'q', kind: 'package', name: 'target', file: 'web/target' }, // on disk, but gitignored
+    ],
+    edges: [{ from: 'p', to: 'a', kind: 'has' }],
+  };
+  const stub = path.join(home, 'claude.cjs');
+  fs.writeFileSync(stub, `#!/usr/bin/env node\nprocess.stdin.on('data', () => {}).on('end', () => process.stdout.write(${JSON.stringify(JSON.stringify({ structured_output: graph, total_cost_usd: 0 }))}));\n`);
+  fs.chmodSync(stub, 0o755);
+  const ex = createExplorer({ ...fixture(root), dir: home, claude: stub, visualSystem: 'visual' });
+  const v = (await ex.visualize({ repo: 'web', path: 'src/components/dialog.tsx', lens: 'dependencies' })).visuals.dependencies;
+  assert.deepEqual(v.nodes.map((n) => n.name), ['Dialog', 'components'], 'a tracked folder is kept; an ignored one is not');
+  assert.equal(v.dropped.nodes, 1);
 });

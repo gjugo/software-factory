@@ -419,7 +419,7 @@ export const digestKey = (prs) =>
  * prompt on stdin, the role prompt as the system prompt, the schema enforced. Returns { out, costUsd }, or with
  * `schema: null` the answer as text: { text, costUsd }. Throws with what went wrong.
  */
-export async function askClaude({ claude = 'claude', system, prompt, model, timeoutMs, env, cwd, schema = DIGEST_SCHEMA, tools = [], deny = [] }) {
+export async function askClaude({ claude = 'claude', system, prompt, model, timeoutMs, timeoutKnob = 'digest.minutes', env, cwd, schema = DIGEST_SCHEMA, tools = [], deny = [] }) {
   // With tools, no settings files are read: the user's own allow rules (a bare "Read") would let the model read
   // anywhere, and a project's .claude/settings.json in the checkout comes from the PR. Without them, the read-only
   // tools work inside `cwd` only and every other call is denied. `deny`: permission rules (`Read(**/.env*)`) that keep
@@ -428,7 +428,7 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
   const t0 = Date.now();
   const r = await run(claude, args, { input: prompt, env, cwd, timeoutMs });
   if (r.code !== 0 && !r.stdout.trim()) {
-    if (timeoutMs && Date.now() - t0 >= timeoutMs) throw new Error(`claude ran out of time (${Math.round(timeoutMs / 60_000)} min; config.json → digest.minutes)`);
+    if (timeoutMs && Date.now() - t0 >= timeoutMs) throw new Error(`claude ran out of time (${Math.round(timeoutMs / 60_000)} min; config.json → ${timeoutKnob})`);
     throw new Error(`claude exited ${r.code}: ${(r.stderr || 'no output').trim().split('\n').slice(-2).join(' ')}`);
   }
   let res;

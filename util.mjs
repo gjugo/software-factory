@@ -12,6 +12,9 @@ export function run(cmd, args, { cwd, input, env, timeoutMs = 120_000 } = {}) {
     let done = false;
     const p = spawn(cmd, args, { cwd, env: env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'] });
     const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
+    // decoded as a stream: a character split across two chunks (a long `git ls-files -z`) stays whole
+    p.stdout.setEncoding('utf8');
+    p.stderr.setEncoding('utf8');
     const finish = (code) => {
       if (done) return;
       done = true;

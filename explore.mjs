@@ -87,7 +87,26 @@ export async function checkDocs(docs, { fetchFn = fetch, cache = new Map(), time
     if (!docHost(url, hosts)) return null;
     if (!cache.has(url)) {
       cache.set(url, (async () => {
-        const ask = (method) => fetchFn(url, { method, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'software-factory-docs-check' } });
+        // redirects are followed only while they stay on the official sites: an open redirect on one can't send the
+        // check anywhere else (this Mac's own services included). Only the status is read: a body is let go at once.
+        const ask = async (method) => {
+          const signal = AbortSignal.timeout(timeoutMs);
+          let at = url;
+          for (let hop = 0; ; hop++) {
+            const r = await fetchFn(at, { method, redirect: 'manual', signal, headers: { 'user-agent': 'software-factory-docs-check' } });
+            r.body?.cancel().catch(() => undefined);
+            const next = r.status >= 300 && r.status < 400 ? r.headers?.get?.('location') : null;
+            if (!next) return r;
+            let to = null;
+            try {
+              to = new URL(next, at).href;
+            } catch {
+              // a Location that isn't a URL: not followed
+            }
+            if (!to || !docHost(to, hosts) || hop >= 5) return { status: 0, ok: false }; // not followed: unchecked
+            at = to;
+          }
+        };
         try {
           let r = await ask('HEAD');
           if (r.status === 405 || r.status === 403) r = await ask('GET'); // some sites refuse HEAD
@@ -293,6 +312,16 @@ export function tsAliases(tsconfig) {
   return out;
 }
 
+/**
+ * What git grep looks for to find a script's importers: its name without the extension, or an index file's folder
+ * (`ui/index.ts` is imported as `./ui`). A repo-root index keeps its own name: its folder, `.`, is on nearly every line.
+ */
+export function importStem(p) {
+  const base = path.posix.basename(p).replace(/\.[^.]+$/, '');
+  const dir = path.posix.dirname(p);
+  return base === 'index' && dir !== '.' ? path.posix.basename(dir) : base;
+}
+
 /** Whether an import specifier written in `importer` names `target` (all paths from the repo's root). */
 export function importsTarget(spec, importer, target, aliases = []) {
   let to = null;
@@ -464,7 +493,9 @@ export function createExplorer(deps) {
         return { name, path: rel, root, sha: co.shas?.[name] ?? null, branch: repoBy(def(), name)?.defaultBranch ?? null, files: list, tracked: new Set(list) };
       }));
       listings.set(co.key, value);
-      value.catch(() => listings.delete(co.key));
+      // a repo git couldn't list just now (a timeout, a lock) is listed again next time, not for as long as the tree lasts
+      const drop = () => listings.get(co.key) === value && listings.delete(co.key);
+      value.then((repos) => repos.some((r) => r.error) && drop(), drop);
       if (listings.size > 2) listings.delete(listings.keys().next().value); // source.mjs keeps two trees
     }
     return listings.get(co.key);
@@ -534,9 +565,9 @@ export function createExplorer(deps) {
   /** What every prompt starts from: the project, and where its repos are in the tree. */
   const context = (co) => ({ project: deps.project?.(), layout: layoutLine(co.paths) });
   /** One read-only model call from the tree's root, with secret files out of reach. */
-  const callModel = async (co, { system, prompt, schema = null, minutes = cfg.minutes ?? 5 }) => {
+  const callModel = async (co, { system, prompt, schema = null, minutes = cfg.minutes ?? 5, knob = 'explore.minutes' }) => {
     const answer = await askClaude({
-      claude: deps.claude, system, prompt, model: cfg.model || deps.model, timeoutMs: minutes * 60_000,
+      claude: deps.claude, system, prompt, model: cfg.model || deps.model, timeoutMs: minutes * 60_000, timeoutKnob: knob,
       env: deps.env, cwd: co.root, schema, tools: ['Read', 'Grep', 'Glob'], deny: co.deny,
     });
     onCost(answer.costUsd);
@@ -582,7 +613,8 @@ export function createExplorer(deps) {
         if (teach) {
           const lesson = cleanLesson(answer.out);
           lesson.docs = await checkDocs(answer.out?.docs, { fetchFn: deps.fetchFn, cache: docCache, hosts: docHosts() });
-          entry.lesson = JSON.parse(redact(JSON.stringify(lesson)));
+          // each text redacted on its own: in JSON a secret with a quote or a backslash is escaped, and wouldn't match
+          entry.lesson = JSON.parse(JSON.stringify(lesson), (k, v) => (typeof v === 'string' ? redact(v) : v));
         } else entry.a = redact(answer.text);
       } catch (err) {
         entry.error = redact(String(err.message ?? err).slice(0, 300));
@@ -629,12 +661,20 @@ export function createExplorer(deps) {
    */
   function workspace(co, t) {
     const files = new Map(t.map((r) => [r.name, { r, files: checkoutFiles(r.root) }]));
-    const locate = (p) => {
+    const inRepo = (p) => {
       const x = files.get(repoOf(p, co.paths));
-      const rel = x && (x.r.path ? p.slice(x.r.path.length + 1) : p);
-      return x?.r.tracked?.has(rel) ? { x, rel } : null;
+      return x?.r.tracked ? { x, rel: x.r.path ? p.slice(x.r.path.length + 1) : p } : null;
     };
-    return { locate, read: (p) => { const at = locate(p); return at ? at.x.files.read(at.rel) : null; }, exists: (p) => !!locate(p) };
+    const locate = (p) => {
+      const at = inRepo(p);
+      return at?.x.r.tracked.has(at.rel) ? at : null;
+    };
+    // a folder git tracks files in (a package node) is there too, as the Changes view's checkout says
+    const isFolder = (p) => {
+      const at = inRepo(p);
+      return !!at?.rel && foldersOf(at.x.r).has(at.rel);
+    };
+    return { locate, read: (p) => { const at = locate(p); return at ? at.x.files.read(at.rel) : null; }, exists: (p) => !!locate(p) || isFolder(p) };
   }
 
   const drawing = new Map(); // `repo\npath\nblob\nview` → the diagram on its way: a second press waits for the same one
@@ -698,8 +738,7 @@ export function createExplorer(deps) {
         if (!texts.has(f)) texts.set(f, r.tracked.has(f) ? files.read(f) : null);
         return texts.get(f);
       };
-      const base = path.posix.basename(p).replace(/\.[^.]+$/, '');
-      const stem = java ? base : base === 'index' ? path.posix.basename(path.posix.dirname(p)) : base;
+      const stem = java ? path.posix.basename(p, '.java') : importStem(p);
       const globs = java ? ['*.java'] : ['*.ts', '*.tsx', '*.js', '*.jsx', '*.mjs', '*.cjs'];
       const g = await run('git', ['-C', r.root, 'grep', '-n', '-I', '--no-color', ...(java ? ['-w'] : []), '-F', '-e', stem, '--', ...globs], { timeoutMs: 20_000 });
       // 1 is no match; anything else (an error, or killed on the timeout: -1) is no answer, not "nothing uses it"
@@ -881,7 +920,7 @@ export function createExplorer(deps) {
           const t0 = Date.now();
           const names = co2.repos;
           const answer = await callModel(co2, {
-            system: deps.tourSystem, schema: tourSchema(names), minutes: cfg.tourMinutes ?? 10,
+            system: deps.tourSystem, schema: tourSchema(names), minutes: cfg.tourMinutes ?? 10, knob: 'explore.tourMinutes',
             prompt: tourPrompt({ ...context(co2), repo: tr2, branch: tr2.branch, topic: x, outline: outlineOf(tr2.files) }),
           });
           const look = lookerOf(t2);

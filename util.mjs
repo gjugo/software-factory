@@ -1,5 +1,6 @@
 // Small helpers shared by the factory's modules: running commands, slugs, reading an agent's JSON report.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -51,6 +52,9 @@ export function fill(text, vars, passes = 1) {
   return out;
 }
 
+/** A value as trimmed text, at most `n` characters: for what a model or a form sends. */
+export const str = (v, n = 1000) => String(v ?? '').trim().slice(0, n);
+
 export const expandHome = (p) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 
 export const slug = (s) =>
@@ -99,4 +103,16 @@ export function redactor(secrets) {
     for (const s of list) out = out.split(s).join(`${s.slice(0, 4)}…[redacted]`);
     return out;
   };
+}
+
+/** Text in a markdown code fence long enough that backticks inside it can't end the block early. */
+export function fenced(text, lang = '') {
+  const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${fence}${lang}\n${text}\n${fence}`;
+}
+
+/** JSON written whole and renamed into place: two overlapping writes could leave a mix of both, unreadable. */
+export function writeJsonAtomic(file, value) {
+  fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(value));
+  fs.renameSync(`${file}.${process.pid}.tmp`, file);
 }

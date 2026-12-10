@@ -7,14 +7,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statuslineCommand } from './terminal.mjs';
 import { createDigests } from './digest.mjs';
-import { createFamily, editLinks, pickChildren } from './family.mjs';
+import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
-import { dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
+import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
@@ -53,7 +53,7 @@ export function createProject(initialDef, ctx) {
 
   const digests = createDigests({
     gh, dir: dirs.digests, system: rolePrompt(FACTORY, 'digest', {}), askSystem: rolePrompt(FACTORY, 'digest-ask', {}),
-    source: createSource({ dir: project.dir, def }), project: () => projectLine(), claude: config.claude, model: config.model, digest: config.digest,
+    source: createSource({ dir: project.dir, def }), project: projectLine, claude: config.claude, model: config.model, digest: config.digest,
     env: sessionEnv(process.env, {}), redact,
     onChange: () => changed(),
     onCost: (usd) => (state.costUsd += usd),
@@ -61,7 +61,7 @@ export function createProject(initialDef, ctx) {
   });
 
   // A hand-written parent PR's children (family.mjs), for its story; you correct a wrong match in state.links.
-  const family = createFamily({ gh, childRepos: () => def().repos.filter((r) => r.github !== parentRepo(def())) });
+  const family = createFamily({ gh, childRepos: () => childRepos(def()) });
 
   /** Save (at the server's next flush) and tell the dashboards. save false: only live data changed. */
   function changed(save = true) {
@@ -239,7 +239,7 @@ export function createProject(initialDef, ctx) {
   const LANDED_EVERY = 5 * 60_000;
   const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
   let landedAt = 0;
-  let landing = false;
+  let landing = false; // a check still waiting on GitHub after 5 minutes: the next one doesn't start beside it
   const settled = (job) => job.run || ending.has(job.id) || ['merged', 'closed'].includes(job.column);
 
   /** Runs fn with the issue marked as ending, so a second approve, close or landed check can't act on it meanwhile. */
@@ -253,21 +253,27 @@ export function createProject(initialDef, ctx) {
     }
   }
 
-  /** Runs after a poll, off its path: one `gh pr view` per watched PR, every job at once, every 5 minutes. */
+  /**
+   * Runs after a poll, off its path, every 5 minutes: one list of open PRs per repo, then a `gh pr view` only for a
+   * watched PR that is not open (merged, closed, or past the list's 100).
+   */
   async function checkLanded() {
     if (landing || removed || Date.now() - landedAt < LANDED_EVERY) return;
     landing = true;
     landedAt = Date.now();
     try {
       const jobs = Object.values(state.jobs).filter((j) => !settled(j) && (j.prs.length || j.watchPrs?.length !== 0));
-      await Promise.all(jobs.map((job) => closeIfLanded(job).catch((err) => console.error(`${SLUG} ${ref(job)}: could not check whether its pull requests were merged: ${oneLine(err.message)}`))));
+      if (!jobs.length) return;
+      const lists = await Promise.all(def().repos.map((r) => gh.openPrs(r.github).then((l) => new Set(l.map((p) => p.number)), () => null)));
+      const open = new Map(def().repos.map((r, i) => [r.github, lists[i]]));
+      const stateOf = (p) => (open.get(p.repo)?.has(p.number) ? 'OPEN' : gh.prState(p.repo, p.number));
+      await Promise.all(jobs.map((job) => closeIfLanded(job, stateOf).catch((err) => console.error(`${SLUG} ${ref(job)}: could not check whether its pull requests were merged: ${oneLine(err.message)}`))));
     } finally {
       landing = false;
     }
   }
 
-  async function closeIfLanded(job) {
-    const stateOf = (p) => gh.prState(p.repo, p.number);
+  async function closeIfLanded(job, stateOf) {
     if (!job.prs.length && !job.watchPrs) {
       const refs = namedPrs(job.title, def().repos);
       // A PR that can't be looked up (a typo, a deleted repo) is not waited on, rather than failing every check.
@@ -279,7 +285,7 @@ export function createProject(initialDef, ctx) {
     if (!allMerged(await Promise.all(watched.map(stateOf))) || settled(job)) return; // settled: it changed while we asked
     const links = watched.map((p) => p.url ?? `https://github.com/${p.repo}/pull/${p.number}`);
     const comment = `Closed by the software factory: every pull request it waited on is merged (${links.join(', ')}), the last of them on GitHub outside the factory.`;
-    await whileEnding(job, () => finish(job, 'merged', comment, `merged on GitHub by hand: ${watched.map((p) => `${p.repo}#${p.number}`).join(', ')}`));
+    await whileEnding(job, () => finish(job, 'merged', comment, `merged on GitHub by hand: ${watched.map(refOf).join(', ')}`));
   }
 
   /** The end of an issue: closed on GitHub with a comment, off the board's open columns, its branches cleaned up. */
@@ -667,12 +673,12 @@ export function createProject(initialDef, ctx) {
   // ---------- the Changes view (digest.mjs) ----------
   // digest.mjs owns each digest's status; a target is an issue's PRs (`issue:<id>`) or a PR written by hand.
 
-  /** What the change was for, as the digest reads it. */
+  /** What the project is, as a summary and a question read it. */
   function projectLine() {
     return `${def().name}: ${def().repos.map((r) => r.github).join(', ')}`;
   }
+  /** What the change was for, as the digest reads it. */
   const digestContext = (job) => ({
-    project: projectLine(),
     issue: { number: job.issue, title: job.title, body: job.body },
     plan: job.plan?.approved ? job.plan.text : '',
     devSummary: job.devSummary,
@@ -705,7 +711,7 @@ export function createProject(initialDef, ctx) {
       if (!repoOf(repo) || !Number.isInteger(number) || number < 1) throw new Error('unknown repository or PR number');
       job = jobForPr(repo, number);
       if (!job) {
-        const target = `${repo}#${number}`;
+        const target = refOf({ repo, number });
         if (repo !== parentRepo(def())) return { job: null, target, refs: [{ repo, number }] };
         const [[parent], candidates] = await Promise.all([digests.prs([{ repo, number }]), family.candidates().catch((err) => (lenient ? [] : Promise.reject(err)))]);
         const children = pickChildren({ repo, number, headRef: parent.headRef, body: parent.body }, candidates, state.links?.[target]);
@@ -731,7 +737,7 @@ export function createProject(initialDef, ctx) {
     const number = Number(b.number);
     if (!repo || repo !== parentRepo(def()) || !Number.isInteger(number) || number < 1) throw new Error(`only a pull request of ${parentRepo(def()) ?? 'the parent repository'} has children`);
     if (jobForPr(repo, number)) throw new Error('a factory issue’s pull requests are linked by the factory');
-    const target = `${repo}#${number}`;
+    const target = refOf({ repo, number });
     const add = b.add != null;
     const ref = family.parseRef(add ? b.add : b.remove);
     if (add) await gh.prInfo(ref.repo, ref.number); // throws for a PR that doesn't exist
@@ -739,13 +745,7 @@ export function createProject(initialDef, ctx) {
     // made again only when there is a summary: before the first one, fixing a wrong match must not pay for one
     if (!digests.status(target)) return;
     const t = await prTarget({ repo, number });
-    digests.start(t.target, t.refs, { project: projectLine() }, { grouped: t.grouped });
-  }
-
-  /** A question about one group of the Changes view; answers with the digest's threads. */
-  async function digestAsk(b) {
-    const { target, refs } = await prTarget(b, { lenient: true });
-    return digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, selection: b.selection, simple: !!b.simple });
+    digests.start(t.target, t.refs, {}, { grouped: t.grouped });
   }
 
   let prList = { at: 0, data: null };
@@ -1177,7 +1177,7 @@ export function createProject(initialDef, ctx) {
   function snapshot() {
     const d = def();
     return {
-      project: { ...d, issueRepos: issueRepos(d), parentRepo: parentRepo(d), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
+      project: { ...d, issueRepos: issueRepos(d), childRepos: childRepos(d).map((r) => r.name), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
       jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
@@ -1274,9 +1274,14 @@ export function createProject(initialDef, ctx) {
     'POST /api/jobs/:n/preview': (b, job) => ctx.preview.start(api, job),
     'POST /api/digest': async (b) => {
       const { job, target, refs, grouped } = await prTarget(b);
-      digests.start(target, refs, job ? digestContext(job) : { project: projectLine() }, { force: !!b.force, grouped });
+      digests.start(target, refs, job ? digestContext(job) : {}, { force: !!b.force, grouped });
     },
     'POST /api/digest/links': (b) => changeLinks(b),
+    // A question about one group of the Changes view: answered before the reply, which carries the digest's threads.
+    'POST /api/digest/ask': async (b) => {
+      const { target, refs } = await prTarget(b, { lenient: true });
+      return { data: await digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, selection: b.selection, simple: !!b.simple }) };
+    },
     'POST /api/machines/:name/refresh-db': async (b, name) => {
       if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);
       if (busy[busyKey(name)]) throw new Error(`${name} is working`);
@@ -1336,7 +1341,7 @@ export function createProject(initialDef, ctx) {
       changed();
       return { id: r.id, log: r.log, end: (ok) => { Object.assign(r, { endedAt: Date.now(), ok }); r.log.close(); ctx.trimRuns(); changed(); } };
     },
-    digestView, digestAsk, openPrList, fileAt,
+    digestView, openPrList, fileAt,
     recover: () => {
       recoverAfterRestart();
       flush(true);

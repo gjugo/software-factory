@@ -9,8 +9,8 @@
 // Only the repos with a PR are checked out. The trees are read, never written; the last few are kept.
 import fs from 'node:fs';
 import path from 'node:path';
-import { remoteUrl } from './machines.mjs';
-import { hasCheckout, layout, localPath, prepareOrder } from './projects.mjs';
+import { cloneRepo } from './machines.mjs';
+import { layout, prepareOrder } from './projects.mjs';
 import { must } from './util.mjs';
 
 const TREES_KEPT = 4;
@@ -32,9 +32,7 @@ export function createSource({ dir, def }) {
     if (!cloning.has(repo.name)) {
       const p = (async () => {
         if (fs.existsSync(path.join(cloneDir(repo), '.git'))) return;
-        const ref = hasCheckout(repo) ? ['--reference-if-able', localPath(repo), '--dissociate'] : [];
-        fs.mkdirSync(path.dirname(cloneDir(repo)), { recursive: true });
-        await must('git', ['clone', '--no-checkout', '--quiet', ...ref, await remoteUrl(repo), cloneDir(repo)], { timeoutMs: 900_000 });
+        await cloneRepo(repo, cloneDir(repo));
       })();
       cloning.set(repo.name, p);
       p.catch(() => cloning.delete(repo.name)); // a failed clone is tried again next time
@@ -66,9 +64,12 @@ export function createSource({ dir, def }) {
     const wanted = prepareOrder(def()).map((repo) => ({ repo, pr: d.prs.find((p) => p.repo === repo.github) })).filter((x) => x.pr?.headSha);
     if (!wanted.length) throw new Error('no pull request to check out');
     fs.rmSync(root, { recursive: true, force: true });
-    for (const { repo, pr } of wanted) {
+    // clones and fetches don't depend on each other; only the worktrees go in order
+    await Promise.all(wanted.map(async ({ repo, pr }) => {
       await ensureClone(repo);
       await git(cloneDir(repo), ['fetch', '--quiet', 'origin', `+refs/pull/${pr.number}/head:refs/factory/pr-${pr.number}`]);
+    }));
+    for (const { repo, pr } of wanted) {
       const at = path.join(root, rel[repo.name]);
       if (rel[repo.name]) fs.mkdirSync(path.dirname(at), { recursive: true });
       await git(cloneDir(repo), ['worktree', 'prune']); // a tree removed by hand, or a failed try, is still registered
@@ -76,7 +77,7 @@ export function createSource({ dir, def }) {
       await git(cloneDir(repo), ['-c', 'core.symlinks=false', 'worktree', 'add', '--detach', '--quiet', at, pr.headSha]);
     }
     fs.mkdirSync(root, { recursive: true });
-    fs.writeFileSync(path.join(root, '.factory-ready'), JSON.stringify({ repos: wanted.map((x) => x.repo.name), paths: Object.fromEntries(wanted.map((x) => [x.repo.name, rel[x.repo.name]])) }));
+    fs.writeFileSync(path.join(root, '.factory-ready'), JSON.stringify({ paths: Object.fromEntries(wanted.map((x) => [x.repo.name, rel[x.repo.name]])) }));
   }
 
   async function checkout(d) {
@@ -110,7 +111,8 @@ export function createSource({ dir, def }) {
     }
     const now = new Date();
     fs.utimesSync(root, now, now); // the tree in use is the newest: pruning keeps it
-    return { root, ...JSON.parse(fs.readFileSync(ready, 'utf8')) };
+    const { paths } = JSON.parse(fs.readFileSync(ready, 'utf8')); // the layout the tree was made with
+    return { root, repos: Object.keys(paths), paths };
   }
 
   return { checkout };

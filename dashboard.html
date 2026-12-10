@@ -1736,7 +1736,7 @@ function drawDigest(d, { t, j, stale, staleWhy, running, error, gen, chats, aski
 
 const prRef = (p) => `${p.repo}#${p.number}`;
 /** The project's repos a parent PR's children come from: every repo but the parent. */
-const childRepoNames = () => (S.project?.repos || []).filter((r) => r.github !== S.project.parentRepo).map((r) => r.name);
+const childRepoNames = () => S.project?.childRepos || [];
 /** The PR a view is about (`owner/repo#N`), or null on an issue's view. */
 const hereRef = (t) => (t.issue == null ? prRef(t) : null);
 const prDomId = (ref) => domId(`cg-pr-${ref}`);

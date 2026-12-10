@@ -410,11 +410,6 @@ async function handleRequest(req, res) {
       else if (!r.term.input(body.data)) return send(409, { error: r.endedAt ? 'that session has ended: its terminal is read-only' : 'Claude Code isn’t running in that terminal yet' });
       return send(200, { ok: true });
     }
-    // A question about one group of the Changes view: answered before the reply, which carries the digest's threads.
-    if (url.pathname === '/api/digest/ask') {
-      if (!p) return send(404, { error: 'no such project' });
-      return send(200, await p.digestAsk(body));
-    }
     let out;
     const g = match(globalRoutes, req.method, url.pathname);
     const mac = g ? null : match(macOnlyRoutes, req.method, url.pathname);
@@ -433,7 +428,8 @@ async function handleRequest(req, res) {
     }
     changed();
     setTimeout(tick, 200);
-    return send(200, { ok: true, notice: out?.notice, ...(out?.slug ? { slug: out.slug } : {}) }); // a notice: the action ran, but not as you asked
+    // a notice: the action ran, but not as you asked; data: what a route answers with (a question's threads)
+    return send(200, { ...out?.data, ok: true, notice: out?.notice, ...(out?.slug ? { slug: out.slug } : {}) });
   } catch (err) {
     return send(400, { error: oneLine(err.message, 300) });
   }

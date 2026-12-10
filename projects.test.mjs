@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fill, issueRepos, jobId, layout, mergeOrder, newProject, parentRepo, ports, prepareOrder, runtimeEnv, slugify, validateProject, validateRuntime } from './projects.mjs';
+import { childRepos, fill, issueRepos, jobId, layout, mergeOrder, newProject, parentRepo, ports, prepareOrder, runtimeEnv, slugify, validateProject, validateRuntime } from './projects.mjs';
 
 const collie = () => ({
   ...newProject({
@@ -132,4 +132,6 @@ test('the parent repo of a change across repos: the issues repo, else the root, 
   assert.equal(parentRepo({ repos, root: 'app', issues: { mode: 'all' } }), 'o/app');
   assert.equal(parentRepo({ repos, root: null, issues: { mode: 'all' } }), null);
   assert.equal(parentRepo({ repos: repos.slice(0, 1), root: null, issues: { mode: 'one', repo: 'o/app' } }), null, 'one repo: no children to find');
+  assert.deepEqual(childRepos({ repos, root: 'app', issues: { mode: 'all' } }).map((r) => r.name), ['api']);
+  assert.deepEqual(childRepos({ repos, root: null, issues: { mode: 'all' } }), [], 'no parent: no children');
 });

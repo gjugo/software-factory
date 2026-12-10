@@ -839,6 +839,7 @@ function actionButtons(j, { small = false, inSession = false } = {}) {
     idle && prs && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${esc(j.id)}">Retry QA</button>` : '',
     idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise plan</button>` : '',
     idle && j.column === 'needs-you' && !qaPassed(j) ? `<button class="btn${sz}" data-act="retry" data-n="${esc(j.id)}">Try again</button>` : '',
+    idle && j.column === 'needs-you' && !small ? `<button class="btn${sz}" data-act="close" data-n="${esc(j.id)}">${icon('x', 'sm')}Close issue</button>` : '',
     j.run && !inSession ? `<button class="btn${sz}" data-act="watch" data-n="${esc(j.id)}">${icon('terminal', 'sm')}Watch</button>` : '',
     j.run && !small ? `<button class="btn danger${sz}" data-act="stop" data-n="${esc(j.id)}">${icon('stop', 'sm')}Stop</button>` : '',
     j.column === 'needs-info' ? `<a class="btn${sz}" href="${esc(j.url)}" target="_blank" rel="noopener">Reply on GitHub${icon('external', 'sm')}</a>` : '',
@@ -1471,6 +1472,11 @@ const actions = {
   },
   'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
   retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },
+  close: async (el, btn) => {
+    const n = el.dataset.n;
+    const body = '<p>The issue is closed on GitHub and leaves the board. The factory merges nothing: use this when the work landed another way, or is no longer wanted. The agents’ local copies of its branch are deleted, including commits never pushed.</p>';
+    if (await ask(`Close #${n} without merging?`, body, 'Close issue') && await post(`/api/jobs/${encodeURIComponent(n)}/close`, {}, btn)) toast(`#${n} closed`);
+  },
   stop: async (el, btn) => {
     if (await ask(`Stop the session on #${el.dataset.n}?`, '<p>The agent is stopped now and the issue waits for you.</p>', 'Stop session')) post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/stop`, {}, btn);
   },

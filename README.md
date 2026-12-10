@@ -120,7 +120,12 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   branch goes back the same way before anyone tests.
 - **You**: a pass waits in *Needs you*. Approve on the dashboard: each PR must still be mergeable, unchanged since QA
   and green; they squash-merge in the agent's merge order (then the project's: listed repos, the root last), and the
-  issue closes.
+  issue closes. *Close issue* (in the issue's detail) closes it on GitHub without merging anything, for work that
+  landed another way (PRs merged by hand) or is no longer wanted.
+- **Merged by hand**: an issue whose pull requests were all merged on GitHub outside the factory moves to Done and
+  closes by itself (checked every 5 minutes while no session runs on it). It waits on its own PRs, or else on the PRs
+  its title names ("Resolve merge conflicts on api PR #102", with a repo name of the project, or a PR link), counting
+  only those still open when the factory first saw it, so a follow-up to a PR merged long ago doesn't close on arrival.
 - **Security audit** (`agents/security-audit.md`): on demand; a full OWASP audit of the project. Each finding can be
   filed as an issue or accepted into the project's `security-baseline.md`.
 
@@ -202,6 +207,7 @@ Digests are kept in `projects/<slug>/digests/`. From a terminal: `node bin/diges
 | `preview.mjs` | the preview: an issue's PR branches running on the project's preview machine |
 | `terminal.mjs` | one Claude Code session in a pseudo-terminal, its hooks and activity log |
 | `github.mjs` | every `gh` call |
+| `landed.mjs` | the PRs an issue's title names, and whether its work was merged by hand (`landed.test.mjs`) |
 | `prompts.mjs` | task prompts and the project blocks; the role prompts are `agents/*.md` (`setup.md` is the setup agent) |
 | `digest.mjs`, `plan.mjs` | the Changes view; the plan comment (`digest.test.mjs`, `plan.test.mjs`) |
 | `lan.mjs` | who may use the dashboard (`lan.test.mjs`) |

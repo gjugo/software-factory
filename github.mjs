@@ -93,6 +93,8 @@ export function createGithub({ label: labelOf }) {
 
     /** Pull requests (any state) whose head is `branch`. */
     prsForBranch: (repo, branch) => json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft']),
+    /** OPEN, CLOSED or MERGED. */
+    prState: async (repo, n) => (await json(['pr', 'view', String(n), '-R', repo, '--json', 'state'])).state,
     prView: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,state,isDraft,mergeable,headRefName,headRefOid,statusCheckRollup,title']),
     /** What a digest needs to know about a PR. */
     prInfo: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,title,body,author,state,headRefOid,headRefName']),

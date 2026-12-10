@@ -16,6 +16,15 @@ import path from 'node:path';
 import { dbNames, fill, hasCheckout, layout, localPath, machineVars, ports as projectPorts, prepareOrder, repoBy, runtimeEnv, SOLO_AGENTS } from './projects.mjs';
 import { expandHome, must, run } from './util.mjs';
 
+/** The URL a machine clones a repo from: your checkout's origin when you have one (same protocol you use), else HTTPS. */
+export async function remoteUrl(repo) {
+  if (hasCheckout(repo)) {
+    const r = await run('git', ['-C', localPath(repo), 'remote', 'get-url', 'origin']);
+    if (r.code === 0 && r.stdout.trim()) return r.stdout.trim();
+  }
+  return `https://github.com/${repo.github}.git`;
+}
+
 /**
  * project: { def, dir } (the definition may change while the server runs: it is read on every call).
  * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock).
@@ -49,15 +58,6 @@ export function createMachines({ project, home, factoryDir }) {
       BASH_DEFAULT_TIMEOUT_MS: '600000',
       BASH_MAX_TIMEOUT_MS: '3600000',
     };
-  }
-
-  /** The URL a machine clones a repo from: your checkout's origin when you have one (same protocol you use), else HTTPS. */
-  async function remoteUrl(repo) {
-    if (hasCheckout(repo)) {
-      const r = await run('git', ['-C', localPath(repo), 'remote', 'get-url', 'origin']);
-      if (r.code === 0 && r.stdout.trim()) return r.stdout.trim();
-    }
-    return `https://github.com/${repo.github}.git`;
   }
 
   /**

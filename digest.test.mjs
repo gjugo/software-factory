@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { classify, diffForModel, digestKey, markMoves, normalize, parseDiff, repoKey, whitespaceOnly } from './digest.mjs';
+import { askPrompt, classify, createDigests, diffForModel, digestKey, markMoves, normalize, parseDiff, repoKey, SIMPLER, whitespaceOnly } from './digest.mjs';
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 111..222 100644
@@ -213,4 +217,111 @@ test('digestKey changes with a push and not with order', () => {
   const b = { repo: 'x/ui', number: 2, headSha: 'bbb' };
   assert.equal(digestKey([a, b]), digestKey([b, a]));
   assert.notEqual(digestKey([a, b]), digestKey([a, { ...b, headSha: 'ccc' }]));
+});
+
+test('askPrompt gives the group, its diff only, the conversation so far and the question', () => {
+  const files = parseDiff(DIFF, 'acme/ui');
+  const d = { prs: [{ repo: 'acme/ui', number: 7, title: 'Guide ticks' }], overview: { what: 'W', why: 'Y', how: 'H' }, files };
+  const group = { title: 'Tail change', why: 'because', how: '', hunks: ['ui:H2'] };
+  const thread = [{ q: 'first?', a: 'first answer' }, { q: 'unanswered?', error: 'boom' }];
+  const p = askPrompt({ d, group, thread, question: 'what about the tail?', hunk: 'ui:H2' });
+  assert.match(p, /acme\/ui#7: Guide ticks/);
+  assert.match(p, /The part being reviewed: Tail change\n\nWhy: because\nHow: not stated/);
+  assert.match(p, /\[ui:H2\]/);
+  assert.doesNotMatch(p, /\[ui:H1\]/, 'only the group\'s hunks');
+  assert.match(p, /Q: first\?\nA: first answer/);
+  assert.doesNotMatch(p, /unanswered/, 'a question without an answer is not history');
+  assert.match(p, /## The question \(about hunk \[ui:H2\]\)\n\nwhat about the tail\?$/);
+
+  assert.doesNotMatch(p, /## The project/);
+  const withCode = askPrompt({ d, group, question: 'q', project: 'Shop: acme/shop, acme/ui', source: { repos: ['shop', 'ui'], paths: { shop: '', ui: 'ui' } } });
+  assert.match(withCode, /^## The project\n\nShop: acme\/shop, acme\/ui\n\n## The change/);
+  assert.match(withCode, /leave it: shop at the root, ui in ui\/\. Read, Grep and Glob/, 'where each checked-out repo is');
+});
+
+test('ask keeps a thread per group next to the digest and refuses a group the digest does not have', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'digest-ask-'));
+  // a stand-in for claude: the digest call (with --json-schema) gets one group; a question gets its prompt's last line back
+  const stub = path.join(dir, 'claude.cjs');
+  fs.writeFileSync(stub, `#!/usr/bin/env node
+let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
+  const schema = process.argv.includes('--json-schema');
+  const out = { overview: { what: 'w', why: 'y', how: 'h' }, groups: [{ title: 'All of it', kind: 'fix', risk: 'low', why: '', how: '', hunks: ['ui:H1', 'ui:H2', 'ui:H4', 'ui:H5'] }] };
+  const tools = process.argv[process.argv.indexOf('--tools') + 1];
+  const where = require('node:fs').existsSync('marker.txt') ? ' [read the code with ' + tools + ']' : '';
+  process.stdout.write(JSON.stringify(schema ? { structured_output: out, total_cost_usd: 0.01 } : { result: 'Answer to: ' + input.trim().split('\\n').pop() + ' secret-x' + where, total_cost_usd: 0.02 }));
+});
+`);
+  fs.chmodSync(stub, 0o755);
+  const gh = {
+    prInfo: async () => ({ number: 7, url: 'u', title: 'T', body: '', author: { login: 'a' }, state: 'OPEN', headRefOid: 'abc', headRefName: 'b' }),
+    prDiff: async () => DIFF,
+  };
+  let cost = 0;
+  const src = path.join(dir, 'src');
+  fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, 'marker.txt'), '');
+  const source = { checkout: async () => ({ root: src, repos: ['ui'], paths: { ui: '' } }) };
+  const digests = createDigests({ gh, dir, system: 's', askSystem: 'a', claude: stub, source, redact: (s) => s.replace('secret-x', '***'), onCost: (u) => (cost += u) });
+  const refs = [{ repo: 'acme/ui', number: 7 }];
+  const d = await digests.generate('t', refs);
+  const out = await digests.ask('t', refs, { group: 'g1', question: 'why the tail?', hunk: 'ui:H2' });
+  assert.deepEqual(out.asking, []);
+  assert.equal(out.chats.g1.length, 1);
+  assert.equal(out.chats.g1[0].hunk, 'ui:H2');
+  assert.equal(out.chats.g1[0].a, 'Answer to: why the tail? *** [read the code with Read,Grep,Glob]', 'answers are redacted; the model ran in the checkout with read-only tools');
+  const simple = await digests.ask('t', refs, { group: 'g1', simple: true });
+  assert.equal(simple.chats.g1[1].q, SIMPLER);
+  assert.equal(simple.chats.g1[1].simple, true);
+  assert.equal(cost.toFixed(2), '0.05');
+  // kept on disk per digest, and the view carries it
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, `${d.key}.${d.generatedAt}.chat.json`), 'utf8')).g1.length, 2);
+  assert.equal((await digests.view('t', refs)).chats.g1.length, 2);
+  await assert.rejects(digests.ask('t', refs, { group: 'g9', question: 'x' }), /not in the summary/);
+  await assert.rejects(digests.ask('t', refs, { group: 'g1', question: '   ' }), /type a question/);
+  // a hunk from outside the group is dropped, not passed on
+  const other = await digests.ask('t', refs, { group: 'g1', question: 'q', hunk: 'ui:H99' });
+  assert.equal(other.chats.g1.at(-1).hunk, undefined);
+  // two questions about one group at once: the second is refused, not answered alongside
+  const both = await Promise.allSettled([digests.ask('t', refs, { group: 'g1', question: 'a?' }), digests.ask('t', refs, { group: 'g1', question: 'b?' })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(String(both.find((r) => r.status === 'rejected').reason), /still being answered/);
+});
+
+test('source checks out each PR repo at its head, laid out like a work folder, and keeps a few trees', async () => {
+  const { createSource } = await import('./source.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'digest-src-'));
+  const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+  // a "GitHub" remote with a PR head ref, and the workspace's local checkout of it
+  const remote = path.join(tmp, 'remote.git');
+  const work = path.join(tmp, 'seed');
+  fs.mkdirSync(work);
+  sh(work, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(work, 'a.ts'), 'old\n');
+  sh(work, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'x', '--allow-empty');
+  sh(work, 'add', '.');
+  sh(work, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'base');
+  fs.writeFileSync(path.join(work, 'a.ts'), 'new\n');
+  sh(work, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'pr');
+  const head = sh(work, 'rev-parse', 'HEAD');
+  execFileSync('git', ['clone', '-q', '--bare', work, remote]);
+  sh(remote, 'update-ref', 'refs/pull/7/head', head);
+  sh(remote, 'update-ref', 'refs/heads/main', `${head}~1`);
+  const local = path.join(tmp, 'mine', 'web');
+  execFileSync('git', ['clone', '-q', remote, local]); // your checkout: its origin is what the source clones
+  const def = { repos: [{ name: 'shop', github: 'o/shop' }, { name: 'web', github: 'o/web', local }], root: 'shop' };
+  const source = createSource({ dir: path.join(tmp, 'project'), def: () => def });
+  const d = (key) => ({ key, prs: [{ repo: 'o/web', number: 7, headSha: head }] });
+  const s = await source.checkout(d('k1'));
+  assert.deepEqual(s.repos, ['web']);
+  assert.deepEqual(s.paths, { web: 'web' }, 'a repo nested in the root sits in its folder');
+  assert.equal(fs.readFileSync(path.join(s.root, 'web', 'a.ts'), 'utf8'), 'new\n', 'the PR head, not main');
+  const again = await Promise.all([source.checkout(d('k1')), source.checkout(d('k1'))]);
+  assert.equal(again[0].root, s.root);
+  s.release();
+  again.forEach((x) => x.release());
+  const held = await source.checkout(d('k2')); // still being read while newer trees arrive
+  for (const k of ['k3', 'k4', 'k5', 'k6']) (await source.checkout(d(k))).release();
+  assert.deepEqual(fs.readdirSync(path.join(tmp, 'project', 'digest-src', 'trees')).sort(), ['k2', 'k3', 'k4', 'k5', 'k6'], 'the oldest released tree goes; one in use stays on top of the newest');
+  held.release();
 });

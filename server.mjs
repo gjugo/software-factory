@@ -410,6 +410,11 @@ async function handleRequest(req, res) {
       else if (!r.term.input(body.data)) return send(409, { error: r.endedAt ? 'that session has ended: its terminal is read-only' : 'Claude Code isn’t running in that terminal yet' });
       return send(200, { ok: true });
     }
+    // A question about one group of the Changes view: answered before the reply, which carries the digest's threads.
+    if (url.pathname === '/api/digest/ask') {
+      if (!p) return send(404, { error: 'no such project' });
+      return send(200, await p.digestAsk(body));
+    }
     let out;
     const g = match(globalRoutes, req.method, url.pathname);
     const mac = g ? null : match(macOnlyRoutes, req.method, url.pathname);

@@ -177,6 +177,16 @@ moved code and whitespace sorted out under *Not worth reading*. `digest.mjs` mak
 updates the PRs (one Claude call, every tool off; the server makes sure every hunk lands in exactly one group).
 Digests are kept in `projects/<slug>/digests/`. From a terminal: `node bin/digest.mjs <PR link>…`.
 
+**Asking.** Under each group's why and how, *Explain more simply* asks for the same change in plain words (press it
+again for simpler still), and *Ask about this* opens a question box; the *Ask* on a hunk's header line asks about that
+hunk. Each question is one `claude -p` call that gets the project, the group's summary and diff and the thread so far,
+and runs in a checkout of the PRs at their heads with only Read, Grep and Glob, so it can read the callers, tests and
+types around the diff (`source.mjs`: its own clones in `projects/<slug>/digest-src/`, made like a machine's and laid
+out like its work folder; the last four checkouts are kept; no project or user settings are loaded, so a PR's
+`.claude/` and hooks never run, and symlinks are checked out as plain files). Threads live next to the digest in
+`<key>.<generatedAt>.chat.json`, one per group, for that summary. About 10 to 20 s and $0.10 a question; the first one
+on a repo also clones it.
+
 ## Safety
 
 - `bin/guard.mjs` is a PreToolUse hook on every session: no `.mcp.json` / DBHub configs, no test-accounts file, no
@@ -209,7 +219,8 @@ Digests are kept in `projects/<slug>/digests/`. From a terminal: `node bin/diges
 | `github.mjs` | every `gh` call |
 | `landed.mjs` | the PRs an issue's title names, and whether its work was merged by hand (`landed.test.mjs`) |
 | `prompts.mjs` | task prompts and the project blocks; the role prompts are `agents/*.md` (`setup.md` is the setup agent) |
-| `digest.mjs`, `plan.mjs` | the Changes view; the plan comment (`digest.test.mjs`, `plan.test.mjs`) |
+| `digest.mjs`, `plan.mjs` | the Changes view, and questions about it (prompts `agents/digest.md`, `agents/digest-ask.md`); the plan comment (`digest.test.mjs`, `plan.test.mjs`) |
+| `source.mjs` | the code a digest's PRs leave behind, checked out at their heads for those questions to read (`digest.test.mjs`) |
 | `lan.mjs` | who may use the dashboard (`lan.test.mjs`) |
 | `dashboard.html` | the dashboard; `PRODUCT.md` and `DESIGN.md` record its purpose and design |
 | `config.json` | agents, limits, timeouts, ports, home; `~/.software-factory/config.json` overrides any of it |

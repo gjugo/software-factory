@@ -360,10 +360,6 @@
   .cg-note.bad { background: var(--red-soft); color: var(--red); }
   .cg-note .icon { margin-top: 1px; flex: none; }
   .cg-note .grow { color: var(--text); }
-  .cg-map li button.linkish { gap: 10px; }
-  .cg-map .ttl { font-weight: 550; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cg-map li.done .ttl { color: var(--text-3); font-weight: 500; }
-  .cg-map .ok { color: var(--green); }
   .cg-look li { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .cg-look .warn { color: var(--amber); }
   .cg-look .where { font: 12px var(--mono); overflow-wrap: anywhere; }
@@ -383,12 +379,39 @@
   .cg-text { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 4px 10px; margin: 0 0 12px; max-width: 84ch; }
   .cg-text dt { color: var(--text-3); font-size: 12px; font-weight: 500; padding-top: 1px; }
   .cg-text dd { margin: 0; color: var(--text-2); }
+  /* questions about a group: what was asked, the answer under it, then the question box */
+  .cg-ask { max-width: 84ch; margin: -4px 0 14px; }
+  .cg-ask-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -8px; }
+  .cg-x + .cg-x, .cg-ask-bar, .cg-ask-form { margin-top: 10px; }
+  .cg-x:first-child { margin-top: 2px; }
+  .cg-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 0 6px; font-size: 12.5px; color: var(--text-2); }
+  .cg-q .who { font-weight: 550; color: var(--text); }
+  .cg-q .icon { align-self: center; color: var(--text-3); }
+  .cg-about { all: unset; font: 11.5px var(--mono); color: var(--accent-text); cursor: pointer; border-radius: 4px; }
+  .cg-about:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .cg-about:focus-visible { box-shadow: var(--focus); }
+  .cg-a { padding: 9px 12px; border-radius: var(--r); background: var(--surface-2); color: var(--text); text-wrap: pretty; }
+  .cg-a.plan-doc { max-width: none; } .cg-a > :last-child { margin-bottom: 0; } .cg-a code { background: var(--surface); }
+  .cg-a.wait { color: var(--accent-text); display: flex; align-items: center; gap: 8px; }
+  .cg-a.gone { color: var(--text-3); }
+  .cg-ask .cg-note { margin: 0; }
+  .cg-ask-form textarea { width: 100%; }
+  .cg-ask-form .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: var(--text-3); }
+  .cg-ask-form .actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .cg-ask-form .actions .hint { margin: 0 0 0 auto; }
+  table.diff tr.hdr td:has(> .hdr-ask) { padding-block: 0; }
+  .hdr-ask { display: flex; align-items: center; gap: 8px; }
+  .hdr-ask > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hdr-ask .ask-h { all: unset; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: 4px; font: 500 11.5px var(--sans); color: var(--text-3); cursor: pointer; }
+  .hdr-ask .ask-h:hover { color: var(--accent-text); background: var(--hover); }
+  .hdr-ask .ask-h:focus-visible { box-shadow: var(--focus); }
+  @media (pointer: coarse) { .hdr-ask .ask-h { height: 30px; } }
   .cg-files { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 0; margin: 0 0 12px; font: 12px var(--mono); color: var(--text-3); }
   .cg-files li { overflow-wrap: anywhere; }
   .cg-files-more { flex-basis: 100%; font-family: var(--sans); }
   .cg-files-more details.gap-list { margin-top: 0; }
   .cg-files-more .cg-files { margin: 4px 0 0; font-family: var(--mono); }
-  .cg-why code, .cg-text code, .hunk-note code, .cg-look b code { font: .92em var(--mono); background: var(--surface-2); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }
+  .cg-q code, .cg-why code, .cg-text code, .hunk-note code, .cg-look b code { font: .92em var(--mono); background: var(--surface-2); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }
   details.gap-list.cg-fold { margin-top: 10px; font-size: 12.5px; }
   details.gap-list.cg-fold[open] > summary { margin-bottom: 10px; }
   .hunk { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; scroll-margin-top: 12px; transition: box-shadow .2s cubic-bezier(.2, .8, .2, 1); }
@@ -504,6 +527,7 @@
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/></symbol>
+  <symbol id="i-simplify" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h10.5M4 17.5h5"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16v11H9.5L5 20v-3.5H4z"/></symbol>
   <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></symbol>
   <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V9.5a2.5 2.5 0 0 0-2.5-2.5H11M13.5 4.5L11 7l2.5 2.5"/></symbol>
@@ -1505,6 +1529,10 @@ const CTX_STEP = 20;
 const LONG_HUNK = 60, CUT_TO = 40; // a hunk longer than LONG_HUNK lines shows its first CUT_TO until asked
 const fullHunks = new Set();       // `${digest key}:${hunk id}` shown in full
 const foldedGroups = new Set();    // `${digest key}:${group id}` the user folded: drawn closed, though not reviewed
+const askOpen = {};                // askKey → { hunk } while that group's question box is open (hunk: asked from one hunk)
+const myAsks = new Set();          // `${target key}:${group id}` this browser waits on: its reply brings the answer, no polling
+const askKey = (d, gid) => `${d.key}.${d.generatedAt}:${gid}`;
+const boxKey = (el) => { const d = currentDigest(); return d ? askKey(d, el.dataset.g) : ''; };
 
 /** The digest the open view shows, if any. */
 const currentDigest = () => { const t = currentTarget(); return t ? digestCache[targetKey(t)]?.data?.digest : null; };
@@ -1550,6 +1578,7 @@ async function loadChanges(t, { force = false, seen } = {}) {
     const res = await fetch(pq(`/api/digest?${targetQuery(t)}${have ? `&have=${encodeURIComponent(have)}` : ''}`));
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(out.error || res.statusText);
+    if (JSON.stringify([out.chats, out.asking]) !== JSON.stringify([c.data?.chats, c.data?.asking])) viewEpoch++;
     c.data = out.unchanged ? { ...out, digest: c.data.digest } : out;
     c.error = null;
   } catch (e) {
@@ -1582,7 +1611,7 @@ function changesHtml(t, j) {
   const c = digestCache[targetKey(t)];
   // the server's own timestamp against the one this view last fetched for: a LAN device's clock may differ
   const jobChanged = j?.digest?.at && c?.at && j.digest.at !== c.seen;
-  if (!c?.at || jobChanged || c.data?.running || c.data?.status === 'running') loadChanges(t, { seen: j?.digest?.at });
+  if (!c?.at || jobChanged || c.data?.running || c.data?.status === 'running' || c.data?.asking?.some((g) => !myAsks.has(`${targetKey(t)}:${g}`))) loadChanges(t, { seen: j?.digest?.at });
   if (!c?.data) {
     if (c?.error) return placeholder('alert', 'Couldn’t read the pull requests', `${esc(c.error)}<br><button class="btn gap" data-act="cg-reload">Try again</button>`, 'inline');
     return placeholder('diff', 'Reading the pull requests…', 'Their diffs and the summary load from GitHub.', 'inline');
@@ -1594,17 +1623,19 @@ function changesHtml(t, j) {
     const why = v.status === 'failed' ? `The last try failed: ${esc(v.error)}` : 'No summary yet. It groups the diff by what each part does and says what, how and why, in about a minute.';
     return placeholder('diff', v.status === 'failed' ? 'The summary failed' : 'Summarise the changes', `${why}<br><span class="gap" style="display:inline-block">${gen(v.status === 'failed' ? 'Try again' : 'Summarise', true)}</span>`, 'inline');
   }
-  return digestHtml(v.digest, { t, j, stale: v.stale, running: v.running, error: v.error, gen });
+  return digestHtml(v.digest, { t, j, stale: v.stale, running: v.running, error: v.error, gen, chats: v.chats || {}, asking: v.asking || [] });
 }
 
 function digestHtml(d, args) {
   const { j, stale, running, error } = args;
-  const sig = [d.key, d.generatedAt, viewEpoch, WIDE_DIFF.matches, stale, running, error, j?.column, j && qaPassed(j)].join('|');
+  // threads and open boxes bump viewEpoch; drafts are in too, so a pane drawn again keeps what is being typed
+  const typed = d.groups.map((g) => (askOpen[askKey(d, g.id)] ? drafts[`ask:${askKey(d, g.id)}`] || '' : '')).join('\u0000');
+  const sig = [d.key, d.generatedAt, viewEpoch, WIDE_DIFF.matches, stale, running, error, j?.column, j && qaPassed(j), typed].join('|');
   if (viewMemo.sig !== sig) Object.assign(viewMemo, { sig, html: drawDigest(d, args) });
   return viewMemo.html;
 }
 
-function drawDigest(d, { t, j, stale, running, error, gen }) {
+function drawDigest(d, { t, j, stale, running, error, gen, chats, asking }) {
   const hunks = new Map(d.files.flatMap((f) => f.hunks.map((h) => [h.id, { h, f }])));
   const groupOf = new Map(d.groups.flatMap((g) => g.hunks.map((id) => [id, g])));
   const done = reviewedSet(d);
@@ -1632,24 +1663,23 @@ function drawDigest(d, { t, j, stale, running, error, gen }) {
       return `<li>${icon('alert', 'warn')}<b>${fmt(l.reason)}</b><p>${x ? `<span class="where">${esc(shortRepo(x.f.repo))}/${esc(shortPath(x.f.path, 60))}${line ? `:${line}` : ''}</span>` : ''}${groupOf.get(l.hunk) ? ` · ${esc(groupOf.get(l.hunk).title)}` : ''}</p><button class="btn sm" data-act="cg-jump" data-h="${esc(l.hunk)}">Show</button></li>`;
     }).join('')}</ul></section>` : '';
 
-  const filesOf = new Map(d.groups.map((g) => [g, [...new Set(g.hunks.map((id) => hunks.get(id)?.f).filter(Boolean))]]));
-  const map = d.groups.length ? `<section class="block"><h3>Changes <span class="muted">${plural(d.groups.length, 'group')} · ${nDone} of ${d.groups.length} reviewed</span></h3>
-    <ul class="linklist cg-map">${d.groups.map((g) => `<li class="${done.has(g.id) ? 'done' : ''}"><button class="linkish" data-act="cg-goto" data-g="${g.id}">${done.has(g.id) ? icon('check-circle', 'sm ok') : icon('chev', 'sm muted')}<span class="ttl grow">${esc(g.title)}</span>${g.risk !== 'low' ? `<span class="badge ${RISK_TONE[g.risk]}">${g.risk} risk</span>` : ''}<span class="muted">${plural(filesOf.get(g).length, 'file')}</span></button></li>`).join('')}</ul></section>` : '';
+  const heading = d.groups.length ? `<h3>Changes <span class="muted">${plural(d.groups.length, 'group')} · ${nDone} of ${d.groups.length} reviewed</span></h3>` : '';
 
   const groupsHtml = d.groups.map((g) => {
     const isDone = done.has(g.id);
     const key = new Set(g.keyHunks);
     const rest = g.hunks.filter((id) => !key.has(id));
     const foldId = moreFoldId(d, g);
-    const fl = filesOf.get(g);
+    const fl = [...new Set(g.hunks.map((id) => hunks.get(id)?.f).filter(Boolean))];
     return `<details class="finding cg-group" id="cg-${g.id}" data-key="${esc(d.key)}" data-g="${g.id}"${isDone ? ' data-reviewed' : foldedGroups.has(`${d.key}:${g.id}`) ? '' : ' open'}>
       <summary>${icon('chev', 'sm chev')}<h3>${esc(g.title)}</h3><span class="badge">${esc(g.kind)}</span>${g.risk !== 'low' ? `<span class="badge ${RISK_TONE[g.risk]}">${g.risk} risk</span>` : ''}
         <button type="button" class="cg-check" data-act="cg-reviewed" data-g="${g.id}" aria-pressed="${isDone}">${icon(isDone ? 'check-circle' : 'check', 'sm')}${isDone ? 'Reviewed' : 'Mark reviewed'}</button></summary>
       <div class="cg-body">
         ${g.why || g.how ? `<dl class="cg-text">${g.why ? `<dt>Why</dt><dd>${fmt(g.why)}</dd>` : ''}${g.how ? `<dt>How</dt><dd>${fmt(g.how)}</dd>` : ''}</dl>` : ''}
+        ${askHtml(d, g, chats[g.id] || [], asking.includes(g.id), hunks)}
         ${filesList(fl, `cg-files-${d.key}-${g.id}`)}
-        ${hunkList(d, g.keyHunks, hunks, mode)}
-        ${rest.length ? `<details class="gap-list cg-fold" id="${foldId}" data-lazy><summary>${icon('chev', 'sm')}${plural(rest.length, 'more change')} in this group</summary>${unfolded.has(foldId) ? hunkList(d, rest, hunks, mode) : ''}</details>` : ''}
+        ${hunkList(d, g.keyHunks, hunks, mode, g.id)}
+        ${rest.length ? `<details class="gap-list cg-fold" id="${foldId}" data-lazy><summary>${icon('chev', 'sm')}${plural(rest.length, 'more change')} in this group</summary>${unfolded.has(foldId) ? hunkList(d, rest, hunks, mode, g.id) : ''}</details>` : ''}
       </div></details>`;
   }).join('');
 
@@ -1665,7 +1695,43 @@ function drawDigest(d, { t, j, stale, running, error, gen }) {
   const approve = j && j.column === 'needs-you' && qaPassed(j) ? `<section class="block"><div class="box cg-approve"><div class="grow"><span class="strong">${nDone === d.groups.length ? 'You have reviewed every group.' : `${nDone} of ${d.groups.length} groups reviewed.`}</span><p class="hint">QA passed. Approving merges the pull requests in order and closes the issue.</p></div>
     <button class="btn primary" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button><button class="btn" data-act="send-back-open" data-n="${esc(j.id)}">${icon('undo', 'sm')}Send back</button></div></section>` : '';
 
-  return `<section class="block">${stats}${staleNote}${summary}</section>${look}${map}<section class="block">${groupsHtml}</section>${noise}${approve}`;
+  return `<section class="block">${stats}${staleNote}${summary}</section>${look}<section class="block">${heading}${groupsHtml}</section>${noise}${approve}`;
+}
+
+/** Where a hunk is, short: `ui/client.ts:15`. */
+function hunkPlace(x) {
+  if (!x) return '';
+  const line = x.h.lines.find((l) => l.t !== ' ')?.n ?? x.h.newStart;
+  return `${shortRepo(x.f.repo)}/${x.f.path.split('/').pop()}${line ? `:${line}` : ''}`;
+}
+
+/** A group's questions: each asked with its answer, the two ways to ask, and the question box when it is open. */
+function askHtml(d, g, thread, pending, hunks) {
+  const k = askKey(d, g.id);
+  const about = (id) => (hunks.get(id) ? `<button type="button" class="cg-about" data-act="cg-jump" data-h="${esc(id)}" title="Show this code">${esc(hunkPlace(hunks.get(id)))}</button>` : '');
+  const items = thread.map((x, i) => {
+    const q = x.simple
+      ? `<p class="cg-q">${icon('simplify', 'sm')}<span class="who">Explain more simply</span></p>`
+      : `<p class="cg-q"><span class="who">You</span>${x.hunk ? about(x.hunk) : ''}<span>${fmt(x.q)}</span></p>`;
+    const a = x.a ? `<div class="cg-a plan-doc">${planMarkdown(x.a)}</div>`
+      : x.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t answer: ${esc(x.error)}</span></p>`
+      : pending && i === thread.length - 1 ? `<p class="cg-a wait" role="status"><span class="dot live accent"></span>Reading the code…</p>`
+      : '<p class="cg-a gone">No answer came back: the factory restarted while it was answering. Ask again.</p>';
+    return `<div class="cg-x">${q}${a}</div>`;
+  }).join('');
+  const box = askOpen[k];
+  const id = domId(`cg-q-${k}`);
+  const form = box ? `<div class="cg-ask-form">
+      ${box.hunk ? `<div class="row">Asking about ${about(box.hunk)}<button type="button" class="btn ghost icon-only sm" data-act="cg-ask-whole" data-g="${g.id}" aria-label="Ask about the whole group instead" title="Ask about the whole group instead">${icon('x', 'sm')}</button></div>` : ''}
+      <label class="sr" for="${id}">Your question about ${esc(g.title)}</label>
+      <textarea id="${id}" rows="2" data-draft="ask:${esc(k)}" data-ask="${g.id}" placeholder="${box.hunk ? 'What should I know about this code?' : 'For example: what happens if the request fails?'}">${esc(drafts[`ask:${k}`] || '')}</textarea>
+      <div class="actions"><button class="btn primary sm" data-act="cg-ask" data-g="${g.id}"${pending ? ' disabled title="Wait for the answer above"' : ''}>${icon('send', 'sm')}Ask</button><button class="btn ghost sm" data-act="cg-ask-close" data-g="${g.id}">Cancel</button><span class="hint">Answered from the diff and the code · ⌘↵ asks</span></div>
+    </div>` : '';
+  const bar = `<div class="cg-ask-bar">
+      <button class="btn ghost sm" data-act="cg-simple" data-g="${g.id}"${pending ? ' disabled' : ''}>${icon('simplify', 'sm')}${thread.some((x) => x.simple && x.a) ? 'Simpler still' : 'Explain more simply'}</button>
+      ${box ? '' : `<button class="btn ghost sm" data-act="cg-ask-open" data-g="${g.id}">${icon('chat', 'sm')}Ask about this</button>`}
+    </div>`;
+  return `<div class="cg-ask" id="${domId(`cg-ask-${k}`)}">${items}${bar}${form}</div>`;
 }
 
 /** A group's files: the first few, the rest folded. */
@@ -1677,18 +1743,18 @@ function filesList(fl, id) {
 }
 
 /** Hunks one after another; a hunk of the same file as the one before it skips the file bar. */
-function hunkList(d, ids, hunks, mode) {
+function hunkList(d, ids, hunks, mode, gid) {
   let prev = null;
   return ids.map((id) => {
     const x = hunks.get(id);
     if (!x) return '';
-    const html = hunkHtml(d, x.h, x.f, mode, prev !== x.f);
+    const html = hunkHtml(d, x.h, x.f, mode, prev !== x.f, gid);
     prev = x.f;
     return html;
   }).join('');
 }
 
-function hunkHtml(d, h, f, mode, fileBar) {
+function hunkHtml(d, h, f, mode, fileBar, gid) {
   const ctxKey = `${d.key}:${h.id}`;
   const fk = fileKey(d, f);
   const ctx = ctxOpen[ctxKey];
@@ -1718,7 +1784,9 @@ function hunkHtml(d, h, f, mode, fileBar) {
     const single = mode === 'unified' && (f.status === 'added' || f.status === 'deleted') ? (f.status === 'added' ? 'n' : 'o') : null;
     const cols = mode === 'split' ? 4 : single ? 2 : 3;
     const btn = (dir, label) => `<tr class="more"><td colspan="${cols}"><button class="ctx-btn" data-act="cg-ctx" data-h="${esc(h.id)}" data-dir="${dir}" data-key="${esc(d.key)}">${icon('unfold', 'sm')}${label}</button></td></tr>`;
-    const hdr = `<tr class="hdr"><td colspan="${cols}">@@ −${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@ ${esc(h.header)}</td></tr>`;
+    const range = `@@ −${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@ ${esc(h.header)}`;
+    // in a group, the hunk's header line asks about it (noise has no thread to ask in)
+    const hdr = `<tr class="hdr"><td colspan="${cols}">${gid ? `<div class="hdr-ask"><span>${range}</span><button type="button" class="ask-h" data-act="cg-ask-open" data-g="${gid}" data-h="${esc(h.id)}" aria-label="Ask about this code">${icon('chat', 'sm')}Ask</button></div>` : range}</td></tr>`;
     const cut = !full && h.lines.length > LONG_HUNK;
     const shown = cut ? h.lines.slice(0, CUT_TO) : h.lines;
     const all = [...above, ...shown, ...(cut ? [] : below)];
@@ -1934,12 +2002,20 @@ const changeActions = {
   'cg-ctx': (el) => expandContext(el),
   'cg-full': (el) => { fullHunks.add(`${el.dataset.key}:${el.dataset.h}`); bump(); },
   'cg-jump': (el) => jumpTo(el.dataset.h),
-  'cg-goto': (el) => {
-    const g = document.getElementById(`cg-${el.dataset.g}`);
-    if (!g) return;
-    g.open = true;
-    scrollToEl(g);
+  'cg-ask-open': (el) => {
+    const d = currentDigest();
+    if (!d) return;
+    const k = askKey(d, el.dataset.g);
+    askOpen[k] = { hunk: el.dataset.h || null };
+    bump();
+    const box = document.getElementById(domId(`cg-q-${k}`));
+    if (el.dataset.h) scrollToEl(document.getElementById(domId(`cg-ask-${k}`)));
+    box?.focus({ preventScroll: !!el.dataset.h });
   },
+  'cg-ask-whole': (el) => { const box = askOpen[boxKey(el)]; if (box) { box.hunk = null; bump(); } },
+  'cg-ask-close': (el) => { delete askOpen[boxKey(el)]; bump(); },
+  'cg-ask': (el, btn) => askGroup(el.dataset.g, false, btn),
+  'cg-simple': (el, btn) => askGroup(el.dataset.g, true, btn),
   'cg-reviewed': (el) => {
     const d = currentDigest();
     if (!d) return;
@@ -1958,6 +2034,42 @@ const changeActions = {
     }
   },
 };
+
+/**
+ * Sends a question about a group (or *Explain more simply*). It shows in the thread at once with a wait in place of
+ * the answer; the reply brings the digest's threads as the server keeps them. Not sent: the question comes back.
+ */
+async function askGroup(gid, simple, btn) {
+  const t = currentTarget();
+  const d = currentDigest();
+  const c = t && digestCache[targetKey(t)];
+  if (!d || !c?.data) return;
+  const k = askKey(d, gid);
+  const box = askOpen[k];
+  const question = simple ? '' : (drafts[`ask:${k}`] || '').trim();
+  if (c.data.asking?.includes(gid)) return toast('Wait for the answer to the last question about this part', 'error');
+  if (!simple && !question) return toast('Type a question first', 'error');
+  const hunk = simple ? null : box?.hunk || null;
+  const thread = ((c.data.chats ||= {})[gid] ||= []);
+  const entry = { q: question, at: Date.now(), ...(hunk && { hunk }), ...(simple && { simple: true }) };
+  thread.push(entry);
+  c.data.asking = [...(c.data.asking || []), gid];
+  if (!simple) { delete drafts[`ask:${k}`]; delete askOpen[k]; }
+  bump();
+  const mine = `${targetKey(t)}:${gid}`;
+  myAsks.add(mine);
+  const out = await post('/api/digest/ask', { ...t, group: gid, question, hunk, simple }, btn).finally(() => myAsks.delete(mine));
+  // the threads of the digest asked about: if a new summary replaced it meanwhile, they are not this view's
+  if (out) { if (c.data.digest?.key === d.key && c.data.digest?.generatedAt === d.generatedAt) Object.assign(c.data, { chats: out.chats, asking: out.asking }); }
+  else {
+    const i = thread.indexOf(entry);
+    if (i >= 0) thread.splice(i, 1);
+    c.data.asking = (c.data.asking || []).filter((g) => g !== gid);
+    if (!simple) { drafts[`ask:${k}`] = question; askOpen[k] = box || { hunk: null }; }
+  }
+  bump();
+}
+
 
 Object.assign(actions, changeActions);
 
@@ -1982,6 +2094,10 @@ document.addEventListener('input', (e) => {
   if (e.target.dataset.draft) drafts[e.target.dataset.draft] = e.target.value;
   inputHandlers[e.target.dataset.actInput]?.(e.target);
   if (e.target.id === 'ceoText') store.set('factory.ceoDraft', e.target.value);
+});
+document.addEventListener('keydown', (e) => {
+  const g = e.target.dataset?.ask;
+  if (g && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); askGroup(g, false, document.querySelector(`[data-act="cg-ask"][data-g="${CSS.escape(g)}"]`)); }
 });
 $('ceoText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); actions['ceo-send']($('ceoText'), document.querySelector('[data-act="ceo-send"]')); } });
 

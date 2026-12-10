@@ -400,13 +400,8 @@ async function handleRequest(req, res) {
       if (!p) return send(404, { error: 'no such project' });
       // The Code view (explore.mjs): the project's repos at their default branches, read-only.
       if (url.pathname.startsWith('/api/code/')) {
-        const q = (k) => url.searchParams.get(k);
-        if (url.pathname === '/api/code/tree') return send(200, await p.explorer.tree(url.searchParams.has('fresh')));
-        if (url.pathname === '/api/code/file') return send(200, await p.explorer.file(q('repo'), q('path')));
-        if (url.pathname === '/api/code/usages') return send(200, await p.explorer.usages(q('repo'), q('path')));
-        if (url.pathname === '/api/code/tours') return send(200, await p.explorer.tours(q('repo')));
-        if (url.pathname === '/api/code/tour') return send(200, { tour: await p.explorer.tour({ repo: q('repo'), topic: q('topic') }) });
-        return send(404, { error: 'not found' });
+        const read = Object.hasOwn(p.codeGets, url.pathname) && p.codeGets[url.pathname];
+        return read ? send(200, await read(url.searchParams)) : send(404, { error: 'not found' });
       }
       if (url.pathname === '/api/prs') return send(200, { prs: await p.openPrList(url.searchParams.has('fresh')) });
       if (url.pathname === '/api/digest') return send(200, await p.digestView(Object.fromEntries(url.searchParams)));

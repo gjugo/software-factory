@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { checkDocs, cleanLesson, cleanSelection, createExplorer, docHost, explorePrompt, importedNames, importsTarget, javaUsers, pickExample, placeGuide, scriptUsers, tsAliases } from './explore.mjs';
+import { secretDenies } from './source.mjs';
 import { suggestFileLens } from './visual.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' });
@@ -41,11 +42,14 @@ function workspace() {
 }
 const PATHS = { hub: '', web: 'web' };
 /** A project of two repos, hub at the root and web inside it, read from `root` as if it were the default branches. */
-const fixture = (root, runtime = {}) => ({
-  project: () => 'Acme: acme/hub, acme/web',
-  source: { main: async () => ({ root, repos: Object.keys(PATHS), paths: PATHS, shas: { hub: 'a1', web: 'b2' }, key: `k-${root}`, release: () => {} }) },
-  def: () => ({ name: 'Acme', root: 'hub', repos: [{ name: 'hub', github: 'acme/hub', defaultBranch: 'main' }, { name: 'web', github: 'acme/web', defaultBranch: 'main' }], runtime }),
-});
+const fixture = (root, runtime = {}) => {
+  const def = () => ({ name: 'Acme', root: 'hub', repos: [{ name: 'hub', github: 'acme/hub', defaultBranch: 'main' }, { name: 'web', github: 'acme/web', defaultBranch: 'main' }], runtime });
+  return {
+    project: () => 'Acme: acme/hub, acme/web',
+    source: { main: async () => ({ root, repos: Object.keys(PATHS), paths: PATHS, shas: { hub: 'a1', web: 'b2' }, key: `k-${root}`, deny: secretDenies(def(), root, PATHS), release: () => {} }) },
+    def,
+  };
+};
 
 test('the tree lists only what git tracks, with each repo’s branch', async () => {
   const root = workspace();
@@ -177,7 +181,7 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   assert.match(call.input, /hub at the root, web in web\//, 'the prompt says where each repo is');
   assert.equal(call.args[call.args.indexOf('--tools') + 1], 'Read,Grep,Glob');
   const deny = call.args.slice(call.args.indexOf('--disallowedTools') + 1);
-  for (const rule of ['Read(**/.env*)', 'Read(**/.mcp.json)', 'Read(**/dbhub-*.toml)', 'Read(**/test-accounts*.json)', `Read(/${path.join(root, 'web/config/application.properties')})`]) {
+  for (const rule of ['Read(**/.env*)', 'Read(**/.mcp.json)', 'Read(**/test-accounts*.json)', `Read(/${path.join(root, 'web/config/application.properties')})`]) {
     assert.ok(deny.includes(rule), `denied: ${rule}`);
   }
   assert.match(call.input, /## The selected code \(`web\/src\/components\/dialog\.tsx`, line 3\)/);

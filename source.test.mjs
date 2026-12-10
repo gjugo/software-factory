@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkoutFiles, createSource } from './source.mjs';
+import { checkoutFiles, createSource, DENY_ALWAYS, secretDenies } from './source.mjs';
 
 const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { encoding: 'utf8' }).trim();
 
@@ -77,6 +77,26 @@ test('main() checks out every repo at its default branch, laid out like a work f
   assert.match(kept.error, /git/);
   kept.release();
   newest.release();
+});
+
+test('main() answers an old look at once and refreshes it behind the reader', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'main-lazy-'));
+  const web = repo(tmp, 'web', { 'a.txt': 'one\n' });
+  const def = { repos: [{ name: 'web', github: 'o/web', defaultBranch: 'main', local: web.local }], root: 'web' };
+  const source = createSource({ dir: path.join(tmp, 'project'), def: () => def, mainMinutes: 0 });
+  const first = await source.main();
+  push(web, 'a.txt', 'two\n');
+  const stale = await source.main();
+  assert.equal(stale.root, first.root, 'an old look is read at once, not waited for');
+  const next = await source.main({ fresh: true });
+  assert.equal(next.read('a.txt'), 'two\n');
+  for (const co of [first, stale, next]) co.release();
+});
+
+test('secretDenies: the fixed patterns and each local file of the project, inside the tree only', () => {
+  const def = { runtime: { localFiles: [{ repo: 'api', path: 'config/app.properties' }, { repo: 'api', path: '../../x' }, { repo: 'gone', path: 'a' }] } };
+  const rules = secretDenies(def, '/t', { shop: '', api: 'api' });
+  assert.deepEqual(rules, [...DENY_ALWAYS, 'Read(//t/api/config/app.properties)']);
 });
 
 test('checkoutFiles reads regular files inside the root only', () => {

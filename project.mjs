@@ -1374,7 +1374,15 @@ export function createProject(initialDef, ctx) {
       changed();
       return { id: r.id, log: r.log, end: (ok) => { Object.assign(r, { endedAt: Date.now(), ok }); r.log.close(); ctx.trimRuns(); changed(); } };
     },
-    digestView, openPrList, fileAt, explorer,
+    digestView, openPrList, fileAt,
+    // The Code view's reads (explore.mjs): GET path → its JSON body, from the query (URLSearchParams).
+    codeGets: {
+      '/api/code/tree': (q) => explorer.tree(q.has('fresh')),
+      '/api/code/file': (q) => explorer.file(q.get('repo'), q.get('path')),
+      '/api/code/usages': (q) => explorer.usages(q.get('repo'), q.get('path')),
+      '/api/code/tours': (q) => explorer.tours(q.get('repo')),
+      '/api/code/tour': async (q) => ({ tour: await explorer.tour({ repo: q.get('repo'), topic: q.get('topic') }) }),
+    },
     recover: () => {
       recoverAfterRestart();
       flush(true);

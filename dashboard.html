@@ -1033,6 +1033,11 @@ const shortRepo = (r) => String(r).split('/').pop();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const sep = (bits) => bits.filter(Boolean).join('<span class="sep"></span>');
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+// a value of the open project's, kept as JSON under factory.<name>.<project>: projects never share it
+const pstore = {
+  get(name, fallback) { try { return JSON.parse(store.get(`factory.${name}.${PROJECT}`)) ?? fallback; } catch { return fallback; } },
+  set(name, v) { store.set(`factory.${name}.${PROJECT}`, JSON.stringify(v)); },
+};
 const job = (n) => S?.jobs.find((j) => j.id === String(n));
 /** How an issue is named: #12, or web#12 when the project reads issues from all its repos. */
 const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(j.repo)}#${j.issue}` : `#${j.issue}`);
@@ -2845,7 +2850,7 @@ async function askGroup(gid, simple, btn) {
 
 const cv = {
   tree: null, treeErr: null, loading: false,
-  open: new Set((() => { try { return JSON.parse(store.get(`factory.codeOpen.${PROJECT}`) || '[]'); } catch { return []; } })()),
+  open: new Set(pstore.get('codeOpen', [])),
   query: '',
   learnOpen: false, showTree: false,
   tab: 'keys', // the Learn column's tab: keys (Key parts) or ask (Questions)
@@ -2867,7 +2872,7 @@ const cvTabState = (key, preview = false) => ({
 });
 for (const k of Object.keys(cvTabState(null)).filter((k) => !['preview', 'fetching', 'model', 'view'].includes(k))) Object.defineProperty(cv, k, { get: () => cv.cur[k], set: (v) => { cv.cur[k] = v; } });
 cv.cur = cvTabState(null);
-try { cv.tabs = JSON.parse(store.get(`factory.codeTabs.${PROJECT}`) || '[]').filter((t) => typeof t?.k === 'string' && t.k.includes('\n')).map((t) => cvTabState(t.k, !!t.p)); } catch {}
+try { cv.tabs = pstore.get('codeTabs', []).filter((t) => typeof t?.k === 'string' && t.k.includes('\n')).map((t) => cvTabState(t.k, !!t.p)); } catch {}
 const CV_SEL_LINES = 150, CV_SEL_CHARS = 8000; // MAX_SELECTION in explore.mjs
 const MONACO_LANG = { ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', java: 'java', kt: 'kotlin', json: 'json', css: 'css', scss: 'scss', less: 'less', html: 'html', xml: 'xml', svg: 'xml', md: 'markdown', mdx: 'markdown', yaml: 'yaml', yml: 'yaml', sql: 'sql', sh: 'shell', bash: 'shell', zsh: 'shell', properties: 'ini', toml: 'ini', ini: 'ini', env: 'ini', py: 'python', go: 'go', graphql: 'graphql', gql: 'graphql' };
 const MONACO_NAME = { Dockerfile: 'dockerfile', Makefile: 'shell' };
@@ -2877,7 +2882,8 @@ const cvRepo = (name) => cv.tree?.find((r) => r.name === name);
 const wsPath = (repo, p) => { const r = cvRepo(repo); return r?.path ? `${r.path}/${p}` : p; };
 /**
  * The repo and path of a file named by its path from the tree's root (`web/src/x.tsx`), when the repo lists it: the
- * repo whose folder holds it (the deepest), else the root repo. Null when no repo has it.
+ * repo whose folder holds it (the deepest), else the root repo. Null when no repo has it. The same rule as
+ * visual.mjs → repoOf on the server: change them together.
  */
 function locateFile(p) {
   let best = null;
@@ -2925,7 +2931,7 @@ function dirTree(files) {
   sort(root);
   return root;
 }
-const saveOpen = () => store.set(`factory.codeOpen.${PROJECT}`, JSON.stringify([...cv.open].slice(-400)));
+const saveOpen = () => pstore.set('codeOpen', [...cv.open].slice(-400));
 /** Opens the folders down to a file (or, `self`, down to and including a folder), so the tree shows where it is. */
 function revealInTree(repo, path, self = false) {
   cv.open.add(repo);
@@ -3255,14 +3261,13 @@ function renderCode() {
 // and Next (⌥← ⌥→) walk it. Where you are in each walkthrough is remembered in this browser.
 
 const tours = {
-  repo: store.get(`factory.tourRepo.${PROJECT}`) || null, // the repo whose walkthroughs are listed
+  repo: pstore.get('tourRepo', null), // the repo whose walkthroughs are listed
   lists: {}, listErr: null, listLoading: null, // repo → { topics }, as the server sends them; the repo being listed
   cur: null, // the walkthrough in the player: { repo, topic, data }
   at: 0, // its step shown; data.steps.length is the end card
   opening: null, // `repo\ntopic` being fetched
 };
-let tourProgress = {};
-try { tourProgress = JSON.parse(store.get(`factory.codeTours.${PROJECT}`) || '{}') || {}; } catch {}
+let tourProgress = pstore.get('codeTours', {});
 let tourTimer = null, tourMarks = null, tourScrolled = null; // tourScrolled: the step the Learn column was last scrolled to the top for
 const tourKey = (repo, topic) => `${repo}/${topic}`;
 const tourRepo = () => {
@@ -3281,7 +3286,7 @@ function saveProgress() {
   const seen = new Set(p.seen);
   if (tours.at < data.steps.length) seen.add(tours.at);
   tourProgress[tourKey(repo, topic)] = { gen: data.at, at: tours.at, seen: [...seen].sort((a, b) => a - b), done: p.done || tours.at >= data.steps.length };
-  store.set(`factory.codeTours.${PROJECT}`, JSON.stringify(tourProgress));
+  pstore.set('codeTours', tourProgress);
 }
 const tourStep = () => (tours.cur && tours.cur.data.steps[tours.at]) || null;
 /** The folder step whose overview shows in place of the code: a folder step, while no file is open. */
@@ -3339,7 +3344,7 @@ async function openTour(repo, topic, at = null) {
   if (err || !out.tour) { toast(err ? `Couldn’t open the walkthrough: ${err}` : 'That walkthrough isn’t written yet.', 'error'); return loadTours(); }
   tours.cur = { repo, topic, data: out.tour };
   tours.repo = repo;
-  store.set(`factory.tourRepo.${PROJECT}`, repo);
+  pstore.set('tourRepo', repo);
   const p = progressOf(repo, topic, out.tour.at);
   showStep(at ?? (p.done ? 0 : p.at));
 }
@@ -3517,7 +3522,7 @@ const tourActions = {
 document.addEventListener('change', (e) => {
   if (e.target.dataset.actChange !== 'tour-repo') return;
   tours.repo = e.target.value;
-  store.set(`factory.tourRepo.${PROJECT}`, tours.repo);
+  pstore.set('tourRepo', tours.repo);
   loadTours(tours.repo);
   renderLearn();
 });
@@ -3623,7 +3628,7 @@ function codeNodeClick(n) {
 // editor's scroll while another shows; the list is remembered in this browser.
 
 const tabHash = (t) => `#code/${t.key.replace('\n', '/')}`;
-const saveTabs = () => store.set(`factory.codeTabs.${PROJECT}`, JSON.stringify(cv.tabs.map((t) => ({ k: t.key, ...(t.preview && { p: 1 }) }))));
+const saveTabs = () => pstore.set('codeTabs', cv.tabs.map((t) => ({ k: t.key, ...(t.preview && { p: 1 }) })));
 /** The shown tab is kept: it is no longer replaced by the next file from the tree. */
 function pinTab(t = cv.cur) {
   if (!t.preview) return;

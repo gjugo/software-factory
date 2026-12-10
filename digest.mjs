@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { refOf, same } from './family.mjs';
 import { fenced, parseReport, run, str, writeJsonAtomic } from './util.mjs';
-import { diffIndex, drawGraph, LENSES, suggestLens, VISUAL_SCHEMA, visualPrompt } from './visual.mjs';
+import { diffIndex, drawGraph, layoutLine, LENSES, suggestLens, VISUAL_SCHEMA, visualPrompt } from './visual.mjs';
 
 export const DIGEST_VERSION = 1;
 const KEY_HUNKS = 3;
@@ -310,7 +310,7 @@ export function askPrompt({ d, group, thread = [], question, hunk, selection, so
   const parts = project ? [`## The project\n\n${project}`] : [];
   parts.push(`## The change\n\n${d.prs.map((p) => `- ${p.repo}#${p.number}: ${p.title}`).join('\n')}`);
   parts.push(source?.repos?.length
-    ? `## The code\n\nThe current directory holds the code as these pull requests leave it: ${source.repos.map((n) => (source.paths[n] ? `${n} in ${source.paths[n]}/` : `${n} at the root`)).join(', ')}. Read, Grep and Glob work there; the other repos are not checked out.`
+    ? `## The code\n\nThe current directory holds the code as these pull requests leave it: ${layoutLine(source.paths)}. Read, Grep and Glob work there; the other repos are not checked out.`
     : `## The code\n\nOnly the diff below is available this time${source?.error ? ` (checking out the code failed: ${source.error})` : ''}.`);
   const o = d.overview ?? {};
   if (o.what || o.why || o.how) parts.push(`What: ${o.what}\nWhy: ${o.why}\nHow: ${o.how}`);
@@ -479,10 +479,9 @@ export function createDigests(deps) {
   const memo = new Map(); // key → digest: a digest never changes once written
   const heads = new Map(); // `repo#n` → { at, pr }: a PR's head, read at most every 10 s
 
-  const writeJson = writeJsonAtomic;
   const save = () => {
     try {
-      writeJson(targetsFile, targets);
+      writeJsonAtomic(targetsFile, targets);
     } catch {
       // a status file: losing one write only loses a badge
     }
@@ -628,7 +627,7 @@ export function createDigests(deps) {
     const pending = (d) => [...(busy.get(fileOf(d)) ?? [])];
     function save(d) {
       try {
-        writeJson(fileOf(d), loaded.get(fileOf(d)) ?? {});
+        writeJsonAtomic(fileOf(d), loaded.get(fileOf(d)) ?? {});
       } catch {
         // kept in memory until the server restarts
       }
@@ -673,7 +672,7 @@ export function createDigests(deps) {
       // the code at the PRs' heads, for the model to read around the diff; without it, the diff alone
       source = deps.source ? await deps.source.checkout(d).catch((err) => ({ error: String(err.message ?? err).slice(0, 200) })) : null;
       const prompt = askPrompt({ d, group: g, thread: past, question: q, hunk: h, selection: sel, source, project: deps.project?.() });
-      const answer = await askClaude({ claude: deps.claude, system: deps.askSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source?.root ?? dir, schema: null, tools: source?.root ? ['Read', 'Grep', 'Glob'] : [] });
+      const answer = await askClaude({ claude: deps.claude, system: deps.askSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source?.root ?? dir, schema: null, tools: source?.root ? ['Read', 'Grep', 'Glob'] : [], deny: source?.deny ?? [] });
       entry.a = redact(answer.text);
       onCost(answer.costUsd);
     } catch (err) {
@@ -708,7 +707,7 @@ export function createDigests(deps) {
       source = await deps.source.checkout(d);
       const files = allFiles(d);
       const prompt = visualPrompt({ d, group: g, lens, diffText: diffForModel(files, g.hunks, 60_000).text, source, project: deps.project?.() });
-      const answer = await askClaude({ claude: deps.claude, system: deps.visualSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source.root, schema: VISUAL_SCHEMA, tools: ['Read', 'Grep', 'Glob'] });
+      const answer = await askClaude({ claude: deps.claude, system: deps.visualSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source.root, schema: VISUAL_SCHEMA, tools: ['Read', 'Grep', 'Glob'], deny: source.deny });
       onCost(answer.costUsd);
       const index = diffIndex(files, source.dirOf);
       all[k] = drawGraph(answer.out, { lens, read: source.read, exists: source.exists, index, paths: source.paths, redact });

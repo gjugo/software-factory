@@ -13,23 +13,57 @@
 //   <project>/code-src/<key>/                 the root repo at the root, each other repo in its folder, detached at
 //                                             origin/<defaultBranch>; <key> names the commits, so a push makes a new one
 //
-// fetched again when the last look is older than `mainMinutes` (or on demand). The tree being read is never removed.
+// fetched again in the background once the last look is older than `mainMinutes` (or at once, on demand). A tree
+// being read is never removed.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cloneRepo } from './machines.mjs';
-import { layout, prepareOrder } from './projects.mjs';
+import { layout, prepareOrder, repoBy } from './projects.mjs';
 import { must } from './util.mjs';
 
 const TREES_KEPT = 4;
 const MAIN_KEPT = 2;
 
 /**
+ * Files the model must never read, should a repo hold one: a tree is a clean checkout, so a local secret (gitignored)
+ * is never in it, but a committed one would be. A project's runtime.localFiles are kept out by name too.
+ */
+export const DENY_ALWAYS = ['Read(**/.env*)', 'Read(**/.mcp.json)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/*.p12)', 'Read(**/service-account*.json)', 'Read(**/test-accounts*.json)', 'Read(**/.claude/settings.local.json)'];
+
+/** The permission rules for a model reading a tree at `root` laid out as `paths`: the fixed patterns and the project's local files. */
+export function secretDenies(def, root, paths) {
+  const local = (def.runtime?.localFiles ?? []).flatMap((f) => {
+    const rel = paths[f?.repo];
+    if (rel == null || typeof f.path !== 'string') return [];
+    const abs = path.resolve(root, rel, f.path);
+    return abs.startsWith(root + path.sep) ? [abs] : [];
+  });
+  // `//` starts an absolute path in a permission rule
+  return [...DENY_ALWAYS, ...local.map((f) => `Read(/${f})`)];
+}
+
+/** Counts a hold on `key` in `map`; the returned release() takes it back once, however often it is called. */
+function hold(map, key) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const n = map.get(key) - 1;
+    if (n > 0) map.set(key, n);
+    else map.delete(key);
+  };
+}
+
+/**
  * deps: { dir: the project's folder, def: () => its project.json, mainMinutes: how long a look at the default branches
  * lasts (10) }. `checkout(d)` → { root, repos: [repo name], paths: { name: folder in root, '' for the root repo }, read,
- * exists, dirOf, release() } for a digest (read and exists: checkoutFiles; dirOf: a GitHub repo's folder in the tree);
+ * exists, dirOf, deny, release() } for a digest (read and exists: checkoutFiles; dirOf: a GitHub repo's folder in the tree);
  * a tree is not pruned until every checkout of it is released. `main({ fresh })` → the same for every repo at
- * origin/<defaultBranch>, plus `shas` { name: commit } and `error` when the last fetch failed (the older tree is kept).
+ * origin/<defaultBranch>, plus `shas` { name: commit } and `error` when the last fetch failed (the older tree is kept);
+ * a look older than mainMinutes is refreshed in the background, `fresh` waits for it. Every tree also carries `deny`:
+ * secretDenies for a model reading it.
  */
 export function createSource({ dir, def, mainMinutes = 10 }) {
   const base = path.join(dir, 'digest-src');
@@ -52,56 +86,58 @@ export function createSource({ dir, def, mainMinutes = 10 }) {
     return cloning.get(repo.name);
   }
 
-  /** Removes all but the newest trees; their worktrees are pruned from the clones. */
-  async function prune(keep) {
+  /** Removes all but the `kept` newest trees in `folder` that `skip` doesn't keep; their worktrees are pruned from the clones. */
+  async function pruneTrees(folder, kept, skip) {
     let names = [];
     try {
-      names = fs.readdirSync(treesDir);
+      names = fs.readdirSync(folder);
     } catch {
       return;
     }
     const old = names
-      .filter((n) => n !== keep && !making.has(n) && !inUse.has(n))
-      .map((n) => ({ n, t: fs.statSync(path.join(treesDir, n)).mtimeMs }))
+      .filter((n) => !skip(n))
+      .map((n) => ({ n, t: fs.statSync(path.join(folder, n)).mtimeMs }))
       .sort((a, b) => b.t - a.t)
-      .slice(TREES_KEPT - 1);
+      .slice(kept - 1);
     if (!old.length) return;
-    for (const { n } of old) fs.rmSync(path.join(treesDir, n), { recursive: true, force: true });
+    for (const { n } of old) fs.rmSync(path.join(folder, n), { recursive: true, force: true });
     for (const repo of def().repos) if (fs.existsSync(path.join(cloneDir(repo), '.git'))) await git(cloneDir(repo), ['worktree', 'prune']).catch(() => undefined);
   }
 
-  async function make(d, root) {
-    // the root repo first: the others' worktrees go inside its tree
+  /** Clones `repo` if needed and fetches `refspec` into it. */
+  async function fetchRef(repo, refspec) {
+    await ensureClone(repo);
+    await git(cloneDir(repo), ['fetch', '--quiet', 'origin', refspec]);
+  }
+
+  /**
+   * Makes the tree at `root`: each of `wanted` ({ repo, sha }, in prepareOrder: the root repo first, the others'
+   * worktrees go inside its tree) detached at its commit in its folder, then the ready file holding `ready`.
+   */
+  async function addTrees(root, wanted, ready) {
     const rel = layout(def()).rel;
-    const wanted = prepareOrder(def()).map((repo) => ({ repo, pr: d.prs.find((p) => p.repo === repo.github) })).filter((x) => x.pr?.headSha);
-    if (!wanted.length) throw new Error('no pull request to check out');
     fs.rmSync(root, { recursive: true, force: true });
-    // clones and fetches don't depend on each other; only the worktrees go in order
-    await Promise.all(wanted.map(async ({ repo, pr }) => {
-      await ensureClone(repo);
-      await git(cloneDir(repo), ['fetch', '--quiet', 'origin', `+refs/pull/${pr.number}/head:refs/factory/pr-${pr.number}`]);
-    }));
-    for (const { repo, pr } of wanted) {
+    for (const { repo, sha } of wanted) {
       const at = path.join(root, rel[repo.name]);
       if (rel[repo.name]) fs.mkdirSync(path.dirname(at), { recursive: true });
       await git(cloneDir(repo), ['worktree', 'prune']); // a tree removed by hand, or a failed try, is still registered
-      // a symlink in the PR is checked out as a plain file holding its target: nothing outside the tree is reachable
-      await git(cloneDir(repo), ['-c', 'core.symlinks=false', 'worktree', 'add', '--detach', '--quiet', at, pr.headSha]);
+      // a symlink in the code is checked out as a plain file holding its target: nothing outside the tree is reachable
+      await git(cloneDir(repo), ['-c', 'core.symlinks=false', 'worktree', 'add', '--detach', '--quiet', at, sha]);
     }
     fs.mkdirSync(root, { recursive: true });
-    fs.writeFileSync(path.join(root, '.factory-ready'), JSON.stringify({ paths: Object.fromEntries(wanted.map((x) => [x.repo.name, rel[x.repo.name]])) }));
+    fs.writeFileSync(path.join(root, '.factory-ready'), JSON.stringify({ paths: Object.fromEntries(wanted.map((x) => [x.repo.name, rel[x.repo.name]])), ...ready }));
+  }
+
+  async function make(d, root) {
+    const wanted = prepareOrder(def()).map((repo) => ({ repo, pr: d.prs.find((p) => p.repo === repo.github) })).filter((x) => x.pr?.headSha);
+    if (!wanted.length) throw new Error('no pull request to check out');
+    // clones and fetches don't depend on each other; only the worktrees go in order
+    await Promise.all(wanted.map(({ repo, pr }) => fetchRef(repo, `+refs/pull/${pr.number}/head:refs/factory/pr-${pr.number}`)));
+    await addTrees(root, wanted.map(({ repo, pr }) => ({ repo, sha: pr.headSha })), {});
   }
 
   async function checkout(d) {
-    inUse.set(d.key, (inUse.get(d.key) ?? 0) + 1);
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      const n = inUse.get(d.key) - 1;
-      if (n > 0) inUse.set(d.key, n);
-      else inUse.delete(d.key);
-    };
+    const release = hold(inUse, d.key);
     try {
       return withFiles(await open(d), release);
     } catch (err) {
@@ -110,7 +146,10 @@ export function createSource({ dir, def, mainMinutes = 10 }) {
     }
   }
 
-  const withFiles = (tree, release) => ({ ...tree, ...checkoutFiles(tree.root), dirOf: (github) => tree.paths[def().repos.find((r) => r.github === github)?.name], release });
+  const withFiles = (tree, release) => ({
+    ...tree, ...checkoutFiles(tree.root), deny: secretDenies(def(), tree.root, tree.paths),
+    dirOf: (github) => tree.paths[repoBy(def(), github)?.name], release,
+  });
 
   async function open(d) {
     const root = path.join(treesDir, d.key);
@@ -121,7 +160,7 @@ export function createSource({ dir, def, mainMinutes = 10 }) {
         making.set(d.key, p);
       }
       await making.get(d.key);
-      await prune(d.key).catch(() => undefined);
+      await pruneTrees(treesDir, TREES_KEPT, (n) => n === d.key || making.has(n) || inUse.has(n)).catch(() => undefined);
     }
     const now = new Date();
     fs.utimesSync(root, now, now); // the tree in use is the newest: pruning keeps it
@@ -132,77 +171,46 @@ export function createSource({ dir, def, mainMinutes = 10 }) {
   // ---------- every repo at its default branch, for the Code view ----------
   const mainBase = path.join(dir, 'code-src');
   const mainUse = new Map(); // tree key → checkouts not yet released
-  let head = null; // { key, checkedAt, error } of the tree the Code view reads now
+  let head = null; // { key, root, paths, shas, checkedAt, error } of the tree the Code view reads now
   let looking = null; // the fetch on its way
 
   /** Fetches every repo's default branch and makes the tree of those commits, unless it is there already. */
   async function look() {
     const d = def();
-    await Promise.all(d.repos.map(async (repo) => {
-      await ensureClone(repo);
-      await git(cloneDir(repo), ['fetch', '--quiet', 'origin', `+refs/heads/${repo.defaultBranch}:refs/remotes/origin/${repo.defaultBranch}`]);
-    }));
     const shas = {};
-    for (const repo of d.repos) shas[repo.name] = (await git(cloneDir(repo), ['rev-parse', '--verify', `refs/remotes/origin/${repo.defaultBranch}^{commit}`])).trim();
+    await Promise.all(d.repos.map(async (repo) => {
+      const ref = `refs/remotes/origin/${repo.defaultBranch}`;
+      await fetchRef(repo, `+refs/heads/${repo.defaultBranch}:${ref}`);
+      shas[repo.name] = (await git(cloneDir(repo), ['rev-parse', '--verify', `${ref}^{commit}`])).trim();
+    }));
     const rel = layout(d).rel;
-    const key = crypto.createHash('sha256').update(JSON.stringify([rel, shas])).digest('hex').slice(0, 16);
+    const key = crypto.createHash('sha256').update(JSON.stringify([rel, d.repos.map((r) => shas[r.name])])).digest('hex').slice(0, 16);
     const root = path.join(mainBase, key);
-    if (!fs.existsSync(path.join(root, '.factory-ready'))) {
-      fs.rmSync(root, { recursive: true, force: true });
-      for (const repo of prepareOrder(d)) {
-        const at = path.join(root, rel[repo.name]);
-        if (rel[repo.name]) fs.mkdirSync(path.dirname(at), { recursive: true });
-        await git(cloneDir(repo), ['worktree', 'prune']);
-        await git(cloneDir(repo), ['-c', 'core.symlinks=false', 'worktree', 'add', '--detach', '--quiet', at, shas[repo.name]]);
-      }
-      fs.writeFileSync(path.join(root, '.factory-ready'), JSON.stringify({ paths: rel, shas }));
+    if (!fs.existsSync(path.join(root, '.factory-ready'))) await addTrees(root, prepareOrder(d).map((repo) => ({ repo, sha: shas[repo.name] })), { shas });
+    if (head?.key !== key) {
+      const now = new Date();
+      fs.utimesSync(root, now, now); // the tree read now is the newest: pruning keeps it
     }
-    head = { key, checkedAt: Date.now() };
-    await pruneMain().catch(() => undefined);
+    head = { key, root, paths: rel, shas, checkedAt: Date.now() };
+    await pruneTrees(mainBase, MAIN_KEPT, (n) => n === head?.key || mainUse.has(n)).catch(() => undefined);
   }
 
-  /** Removes the trees of older commits that nobody is reading. */
-  async function pruneMain() {
-    const old = fs.readdirSync(mainBase)
-      .filter((n) => n !== head?.key && !mainUse.has(n))
-      .map((n) => ({ n, t: fs.statSync(path.join(mainBase, n)).mtimeMs }))
-      .sort((a, b) => b.t - a.t)
-      .slice(MAIN_KEPT - 1);
-    if (!old.length) return;
-    for (const { n } of old) fs.rmSync(path.join(mainBase, n), { recursive: true, force: true });
-    for (const repo of def().repos) if (fs.existsSync(path.join(cloneDir(repo), '.git'))) await git(cloneDir(repo), ['worktree', 'prune']).catch(() => undefined);
-  }
+  /** Looks again; a failure keeps the tree there is, saying why it may be old. */
+  const lookAgain = () => (looking ??= look().catch((err) => {
+    if (!head) throw err;
+    head = { ...head, checkedAt: Date.now(), error: String(err.message ?? err).slice(0, 200) };
+  }).finally(() => (looking = null)));
 
   async function main({ fresh = false } = {}) {
-    if (fresh || !head || Date.now() - head.checkedAt > mainMinutes * 60_000) {
-      looking ??= look().catch((err) => {
-        // offline, or a repo gone: keep reading the tree we have, and say why it may be old
-        if (!head) throw err;
-        head = { ...head, checkedAt: Date.now(), error: String(err.message ?? err).slice(0, 200) };
-      }).finally(() => (looking = null));
-      await looking;
-    }
-    const { key } = head;
-    const root = path.join(mainBase, key);
-    mainUse.set(key, (mainUse.get(key) ?? 0) + 1);
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      const n = mainUse.get(key) - 1;
-      if (n > 0) mainUse.set(key, n);
-      else mainUse.delete(key);
-    };
-    try {
-      const { paths, shas } = JSON.parse(fs.readFileSync(path.join(root, '.factory-ready'), 'utf8'));
-      const now = new Date();
-      fs.utimesSync(root, now, now);
-      return withFiles({ root, repos: Object.keys(paths), paths, shas, key, ...(head.error && { error: head.error }) }, release);
-    } catch (err) {
-      release();
+    if (fresh || !head) await lookAgain();
+    // an old look is refreshed behind the reader's back: this request reads the tree there is, the next one the new
+    else if (Date.now() - head.checkedAt > mainMinutes * 60_000) lookAgain().catch(() => undefined);
+    const { key, root, paths, shas, error } = head;
+    if (!fs.existsSync(path.join(root, '.factory-ready'))) {
       head = null; // removed by hand: made again next time
-      throw err;
+      throw new Error('the code checkout is gone; try again');
     }
+    return withFiles({ root, repos: Object.keys(paths), paths, shas, key, ...(error && { error }) }, hold(mainUse, key));
   }
 
   return { checkout, main };

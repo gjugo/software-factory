@@ -6,11 +6,11 @@
 //
 // The topics are the factory's, written for no stack in particular; which a repo offers follows from its files
 // (signalsOf). A project adds its own in tours.json, next to its project.json (cleanTopics).
+import { SLUG_RE } from './projects.mjs';
 import { str } from './util.mjs';
 
 export const MIN_STEPS = 3;
-export const MAX_STEPS = 12;
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const MAX_STEPS = 12;
 const MAX_EXTRAS = 20;
 
 const UI_FILE = /\.(tsx|jsx|vue|svelte|astro|html?|css|scss|sass|less|erb|cshtml|razor|blade\.php|dart|swift|kt)$/;
@@ -169,7 +169,8 @@ export function cleanTopics(raw, repoNames) {
   for (const [i, t] of raw.slice(0, MAX_EXTRAS).entries()) {
     const id = String(t?.id ?? '');
     const at = `tours.json #${i + 1}`;
-    if (!ID_RE.test(id)) errors.push(`${at}: id is lower-case letters, digits and -`);
+    // a slug's shape: the id becomes part of a file name (explore.mjs → tourFile)
+    if (!SLUG_RE.test(id)) errors.push(`${at}: id is lower-case letters, digits and -`);
     else if (TOPICS.some((x) => x.id === id) || topics.some((x) => x.id === id)) errors.push(`${at}: the id "${id}" is taken`);
     else if (!str(t.title, 80) || !str(t.brief, 3000)) errors.push(`${at}: a title and a brief are needed`);
     else {

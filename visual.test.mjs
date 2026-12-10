@@ -243,13 +243,14 @@ test('visualize draws a group from the checkout, keeps it next to the digest, an
   fs.writeFileSync(stub, `#!/usr/bin/env node
 let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   const tools = process.argv[process.argv.indexOf('--tools') + 1];
+  const deny = process.argv.includes('--disallowedTools') ? process.argv[process.argv.indexOf('--disallowedTools') + 1] : 'nothing denied';
   const digest = { overview: { what: 'w', why: 'y', how: 'h' }, groups: [{ title: 'Rows', kind: 'fix', risk: 'low', why: '', how: '', hunks: ['web:H1', 'web:H2'], lens: 'structure' }] };
   const ghosts = input.includes('the DEPENDENCIES');
   const visual = { nodes: ghosts ? [{ id: 'x', kind: 'module', name: 'nope', file: 'web/none.ts' }] : [
     { id: 'p', kind: 'page', name: 'OrdersPage', file: 'web/src/app/(shop)/orders/page.tsx' },
     { id: 'l', kind: 'component', name: 'OrderList', file: 'web/src/components/OrderList.tsx' },
     { id: 'r', kind: 'component', name: 'OrderRow', file: 'web/src/components/OrderRow.tsx', endLine: 3 },
-  ], edges: [{ from: 'p', to: 'l', kind: 'renders' }, { from: 'l', to: 'r', kind: 'renders' }], note: 'secret-x ' + tools };
+  ], edges: [{ from: 'p', to: 'l', kind: 'renders' }, { from: 'l', to: 'r', kind: 'renders' }], note: 'secret-x ' + tools + ' ' + deny };
   const out = input.includes('## What to draw') ? visual : digest;
   process.stdout.write(JSON.stringify({ structured_output: out, total_cost_usd: 0.03 }));
 });
@@ -260,7 +261,7 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
     prDiff: async () => DIFF,
   };
   let released = 0;
-  const source = { checkout: async () => ({ root, repos: ['web'], paths: { web: 'web' }, ...checkoutFiles(root), dirOf: repoPath, release: () => released++ }) };
+  const source = { checkout: async () => ({ root, repos: ['web'], paths: { web: 'web' }, ...checkoutFiles(root), dirOf: repoPath, deny: ['Read(**/.env*)'], release: () => released++ }) };
   const digests = createDigests({ gh, dir, system: 's', askSystem: 'a', visualSystem: 'v', claude: stub, source, redact: (s) => s.replace('secret-x', '***') });
   const refs = [{ repo: 'acme/web', number: 7 }];
   const d = await digests.generate('t', refs);
@@ -274,7 +275,7 @@ let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
   assert.deepEqual(v.nodes.map((n) => n.name), ['OrdersPage', 'OrderList', 'OrderRow', 'RootLayout', 'ShopLayout'], 'the layouts above the page are added');
   assert.equal(v.nodes.find((n) => n.name === 'OrderRow').state, 'modified');
   assert.match(v.mermaid, /n4 ==> n5\n {2}n5 ==> n1/);
-  assert.equal(v.note, '*** Read,Grep,Glob', 'redacted; the model read the checkout with read-only tools');
+  assert.equal(v.note, '*** Read,Grep,Glob Read(**/.env*)', 'redacted; the model read the checkout with read-only tools, secret files denied');
   assert.equal(released, 1);
   assert.deepEqual(out.drawing, []);
   assert.ok(fs.existsSync(path.join(dir, `${d.key}.${d.generatedAt}.visual.json`)));

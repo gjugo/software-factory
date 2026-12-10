@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { refOf, same } from './family.mjs';
-import { parseReport, run } from './util.mjs';
+import { fenced, parseReport, run, str, writeJsonAtomic } from './util.mjs';
+import { diffIndex, drawGraph, LENSES, suggestLens, VISUAL_SCHEMA, visualPrompt } from './visual.mjs';
 
 export const DIGEST_VERSION = 1;
 const KEY_HUNKS = 3;
@@ -216,6 +217,9 @@ const cutBody = (s) => {
   return t.length > MAX_BODY ? `${t.slice(0, MAX_BODY)}\n…(cut)` : t;
 };
 
+/** Each hunk id of these files → its file. */
+export const fileByHunk = (files) => new Map(files.flatMap((f) => f.hunks.map((h) => [h.id, f])));
+
 /** Every hunk id of these files. */
 const hunkIds = (files) => files.flatMap((f) => f.hunks.map((h) => h.id));
 
@@ -226,7 +230,7 @@ const hunkIds = (files) => files.flatMap((f) => f.hunks.map((h) => h.id));
  */
 export function digestPrompt({ prs, files, rest, noise, childFiles = [], context = {}, maxChars }) {
   const { text, truncated } = diffForModel(files, rest, maxChars);
-  const byId = new Map(files.flatMap((f) => f.hunks.map((h) => [h.id, f])));
+  const byId = fileByHunk(files);
   const parts = [];
   if (context.project) parts.push(`## The project\n\n${context.project}`);
   if (context.issue) parts.push(`## The issue: #${context.issue.number} ${context.issue.title}\n\n${cutBody(context.issue.body) || '(no description)'}`);
@@ -267,6 +271,7 @@ export const DIGEST_SCHEMA = {
           how: { type: 'string' },
           hunks: { type: 'array', items: { type: 'string' } },
           keyHunks: { type: 'array', items: { type: 'string' } },
+          lens: { enum: LENSES },
           notes: { type: 'array', items: { type: 'object', required: ['hunk', 'note'], properties: { hunk: { type: 'string' }, note: { type: 'string' } } } },
         },
       },
@@ -323,18 +328,17 @@ export function askPrompt({ d, group, thread = [], question, hunk, selection, so
 const allFiles = (d) => (d.childFiles?.length ? [...d.files, ...d.childFiles] : d.files);
 
 /** The whole change, asked about from the story: every hunk of every pull request. */
-export const wholeGroup = (d) => ({ id: 'all', title: 'The whole change, across its pull requests', why: d.overview?.why ?? '', how: d.overview?.how ?? '', hunks: hunkIds(allFiles(d)) });
+export const wholeGroup = (d) => ({ id: 'all', title: 'The whole change, across its pull requests', why: d.overview?.why ?? '', how: d.overview?.how ?? '', hunks: hunkIds(allFiles(d)), lens: d.wholeLens });
 
 /** `, lines 3–5` (or `, line 3`) for a selection with line numbers; nothing without. */
-const lineSpan = (s) => (!s.from ? '' : s.to > s.from ? `, lines ${s.from}–${s.to}` : `, line ${s.from}`);
+export const lineSpan = (s) => (!s.from ? '' : s.to > s.from ? `, lines ${s.from}–${s.to}` : `, line ${s.from}`);
 
 /** The code picked in the view, fenced so that backticks in it can't end the block early. */
 function selectionPart(d, s) {
   const f = d.files.find((x) => x.hunks.some((h) => h.id === s.hunk));
   const where = `${f ? `${f.repo} ${f.path}` : `hunk [${s.hunk}]`}${s.from ? `${lineSpan(s)} ${s.side === 'old' ? 'before' : 'after'} the change` : ''}`;
-  const fence = '`'.repeat(Math.max(3, ...[...s.text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
   const part = s.part ? `\n\nWithin it, specifically: ${JSON.stringify(s.part)}` : '';
-  return `## The selected code\n\nThe question is about this code, selected in ${where} (hunk [${s.hunk}]; a leading + is an added line, - a removed one):\n\n${fence}\n${s.text}\n${fence}${part}`;
+  return `## The selected code\n\nThe question is about this code, selected in ${where} (hunk [${s.hunk}]; a leading + is an added line, - a removed one):\n\n${fenced(s.text)}${part}`;
 }
 
 /** A selection sent by the view, trimmed to what the prompt can take; null when it has no code. */
@@ -351,8 +355,6 @@ export function cleanSelection(s) {
 }
 
 // ---------- validation ----------
-
-const str = (v, n = 1000) => String(v ?? '').trim().slice(0, n);
 
 /**
  * The model's answer made safe to show: unknown hunk ids dropped, a hunk claimed twice kept in its first group, every
@@ -378,6 +380,7 @@ export function normalize(out, rest, prs = []) {
       how: str(g.how),
       hunks,
       keyHunks: key.length ? key : hunks.slice(0, 1),
+      ...(LENSES.includes(g.lens) && { lens: g.lens }),
     });
   }
   const left = rest.filter((id) => !taken.has(id));
@@ -416,11 +419,12 @@ export const digestKey = (prs) =>
  * prompt on stdin, the role prompt as the system prompt, the schema enforced. Returns { out, costUsd }, or with
  * `schema: null` the answer as text: { text, costUsd }. Throws with what went wrong.
  */
-export async function askClaude({ claude = 'claude', system, prompt, model, timeoutMs, env, cwd, schema = DIGEST_SCHEMA, tools = [] }) {
+export async function askClaude({ claude = 'claude', system, prompt, model, timeoutMs, env, cwd, schema = DIGEST_SCHEMA, tools = [], deny = [] }) {
   // With tools, no settings files are read: the user's own allow rules (a bare "Read") would let the model read
   // anywhere, and a project's .claude/settings.json in the checkout comes from the PR. Without them, the read-only
-  // tools work inside `cwd` only and every other call is denied.
-  const args = ['-p', '--output-format', 'json', '--tools', tools.join(','), ...(tools.length ? ['--setting-sources', ''] : []), '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, ...(schema ? ['--json-schema', JSON.stringify(schema)] : []), ...(model ? ['--model', model] : [])];
+  // tools work inside `cwd` only and every other call is denied. `deny`: permission rules (`Read(**/.env*)`) that keep
+  // files inside `cwd` out of reach too, for Grep and Glob as well as Read.
+  const args = ['-p', '--output-format', 'json', '--tools', tools.join(','), ...(tools.length ? ['--setting-sources', ''] : []), ...(deny.length ? ['--disallowedTools', ...deny] : []), '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, ...(schema ? ['--json-schema', JSON.stringify(schema)] : []), ...(model ? ['--model', model] : [])];
   const t0 = Date.now();
   const r = await run(claude, args, { input: prompt, env, cwd, timeoutMs });
   if (r.code !== 0 && !r.stdout.trim()) {
@@ -447,7 +451,7 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
 /**
  * Builds digests, keeps them in `<dir>/<key>.json`, and owns their status per target: an issue's PRs
  * (`issue:N`) or a PR written by hand (`owner/repo#N`). deps: { gh, dir, system (role prompt text), askSystem (the same,
- * for questions about a group), source (source.mjs: the code at the PRs' heads, for questions), project() (what the
+ * for questions about a group), visualSystem (the same, for diagrams), source (source.mjs: the code at the PRs' heads, for questions), project() (what the
  * project is, for summaries and questions), claude, model,
  * digest: config.digest, env, redact, onChange(), onCost(usd), onError(target, err) }.
  * - `start(target, refs, context, { force, grouped })` builds in the background (`grouped`: the one PR whose
@@ -475,11 +479,7 @@ export function createDigests(deps) {
   const memo = new Map(); // key → digest: a digest never changes once written
   const heads = new Map(); // `repo#n` → { at, pr }: a PR's head, read at most every 10 s
 
-  // Written whole and renamed into place: two overlapping writes could leave a mix of both, unreadable JSON.
-  const writeJson = (f, v) => {
-    fs.writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify(v));
-    fs.renameSync(`${f}.${process.pid}.tmp`, f);
-  };
+  const writeJson = writeJsonAtomic;
   const save = () => {
     try {
       writeJson(targetsFile, targets);
@@ -487,7 +487,17 @@ export function createDigests(deps) {
       // a status file: losing one write only loses a badge
     }
   };
+  // each group's diagram opens on the digest's suggestion, or a guess from its files (a digest made before diagrams
+  // has none): set once, when the digest is made or first read
+  const withLenses = (d) => {
+    const byHunk = fileByHunk(allFiles(d));
+    const fileOf = (id) => byHunk.get(id);
+    for (const g of d.groups) g.lens = suggestLens(g, fileOf);
+    if (d.prs.length > 1) d.wholeLens = suggestLens(wholeGroup(d), fileOf);
+    return d;
+  };
   const remember = (key, d) => {
+    withLenses(d);
     memo.set(key, d);
     if (memo.size > 12) memo.delete(memo.keys().next().value);
     return d;
@@ -577,52 +587,82 @@ export function createDigests(deps) {
     return t.error ? { status: 'failed', at: t.at, error: t.error } : { status: 'ready', at: t.at, groups: t.groups };
   }
 
-  // ---------- questions: one thread per group, kept per digest in <key>.<generatedAt>.chat.json ----------
-  const chats = new Map(); // chat file → { groupId: [{ q, a, at, hunk, simple, error }] }
-  const asking = new Map(); // chat file → the group ids whose answers are on their way
-  const chatFile = (d) => path.join(dir, `${d.key}.${d.generatedAt}.chat.json`);
-  async function loadChats(d) {
-    const f = chatFile(d);
-    if (!chats.has(f)) {
-      let v = {};
-      try {
-        v = JSON.parse(await fs.promises.readFile(f, 'utf8'));
-      } catch {
-        // no questions yet
+  // ---------- what is kept next to each digest: questions' threads and diagrams ----------
+
+  /**
+   * A file of entries kept next to each digest, `<key>.<generatedAt>.<suffix>.json`, one entry per group (or group and
+   * view). `load(d)` reads it once and keeps the 12 newest in memory, never one with work on its way: that work would
+   * land in a copy no view reads. `claim(d, k, refusal)` marks work on its way and returns its release; a second claim
+   * of the same key throws `refusal`. `pending(d)`: the keys claimed. `save(d)` writes the entries back.
+   */
+  function sidecar(suffix) {
+    const loaded = new Map(); // file → entries
+    const busy = new Map(); // file → the keys with work on its way
+    const fileOf = (d) => path.join(dir, `${d.key}.${d.generatedAt}.${suffix}.json`);
+    async function load(d) {
+      const f = fileOf(d);
+      if (!loaded.has(f)) {
+        let v = {};
+        try {
+          v = JSON.parse(await fs.promises.readFile(f, 'utf8'));
+        } catch {
+          // nothing kept yet
+        }
+        if (!loaded.has(f)) loaded.set(f, v); // another request may have loaded it meanwhile
+        const old = loaded.size > 12 && [...loaded.keys()].find((k) => k !== f && !busy.has(k));
+        if (old) loaded.delete(old);
       }
-      if (!chats.has(f)) chats.set(f, v); // another request may have loaded it meanwhile
-      // the oldest goes, but never one with an answer on its way: that answer would land in a copy no view reads
-      const old = chats.size > 12 && [...chats.keys()].find((k) => k !== f && !asking.has(k));
-      if (old) chats.delete(old);
+      return loaded.get(f);
     }
-    return chats.get(f);
+    function claim(d, k, refusal) {
+      const f = fileOf(d);
+      const set = busy.get(f) ?? new Set();
+      if (set.has(k)) throw new Error(refusal);
+      set.add(k);
+      busy.set(f, set);
+      return () => {
+        set.delete(k);
+        if (!set.size) busy.delete(f);
+      };
+    }
+    const pending = (d) => [...(busy.get(fileOf(d)) ?? [])];
+    function save(d) {
+      try {
+        writeJson(fileOf(d), loaded.get(fileOf(d)) ?? {});
+      } catch {
+        // kept in memory until the server restarts
+      }
+    }
+    return { load, claim, pending, save };
   }
-  const pendingFor = (d) => [...(asking.get(chatFile(d)) ?? [])];
+  const chats = sidecar('chat'); // groupId → [{ q, a, at, hunk, sel, simple, error }]
+  const visuals = sidecar('visual'); // 'g1:flow' → diagram, or { lens, error, at }
+
+  /** The digest the view shows now (the stored copy, children's diffs and all) and its group `group` ('all': the whole change). */
+  async function groupOf(target, refs, group) {
+    const v = await view(target, refs);
+    const d = v.digest && ((await load(v.digest.key)) ?? v.digest);
+    if (!d) throw new Error('there is no summary yet');
+    const g = group === 'all' && d.prs.length > 1 ? wholeGroup(d) : d.groups.find((x) => x.id === group);
+    if (!g) throw new Error('that group is not in the summary any more: reload the view');
+    return { d, g };
+  }
 
   /**
    * Answers a question about one group of the digest the view shows now, and returns that digest's threads. The
    * question goes in its thread at once; the answer (or the error) replaces the wait. One question per group at a time.
    */
   async function ask(target, refs, { group, question, hunk, selection, simple }) {
-    const v = await view(target, refs);
-    // the stored digest, children's diffs and all: the view's copy leaves them out
-    const d = v.digest && ((await load(v.digest.key)) ?? v.digest);
-    if (!d) throw new Error('there is no summary to ask about yet');
-    const g = group === 'all' && d.prs.length > 1 ? wholeGroup(d) : d.groups.find((x) => x.id === group);
-    if (!g) throw new Error('that group is not in the summary any more: reload the view');
+    const { d, g } = await groupOf(target, refs, group);
     const q = simple ? SIMPLER : str(question, MAX_QUESTION);
     if (!q) throw new Error('type a question first');
     // code picked outside this group is dropped, like a hunk from another group
     const picked = simple ? null : cleanSelection(selection);
     const sel = picked && g.hunks.includes(picked.hunk) ? picked : null;
     const h = sel?.hunk ?? (hunk && g.hunks.includes(hunk) ? hunk : null);
-    const f = chatFile(d);
-    const busy = asking.get(f) ?? new Set();
-    if (busy.has(g.id)) throw new Error('the last question about this part is still being answered');
     // claimed before the first await, so a second question about this group sent meanwhile is refused
-    busy.add(g.id);
-    asking.set(f, busy);
-    const all = await loadChats(d); // never throws: a missing or unreadable file is no questions yet
+    const release = chats.claim(d, g.id, 'the last question about this part is still being answered');
+    const all = await chats.load(d); // never throws: a missing or unreadable file is no questions yet
     const thread = (all[g.id] ||= []);
     const entry = { q: redact(q), at: Date.now(), ...(h && { hunk: h }), ...(sel && { sel: { ...sel, text: redact(sel.text), ...(sel.part && { part: redact(sel.part) }) } }), ...(simple && { simple: true }) };
     const past = [...thread];
@@ -640,21 +680,60 @@ export function createDigests(deps) {
       entry.error = redact(String(err.message ?? err).slice(0, 300));
     } finally {
       source?.release?.();
-      busy.delete(g.id);
-      if (!busy.size) asking.delete(f);
+      release();
       all[g.id] = thread.slice(-THREAD_KEPT);
-      try {
-        writeJson(f, all);
-      } catch {
-        // kept in memory until the server restarts
-      }
+      chats.save(d);
       onChange();
     }
-    return { chats: all, asking: pendingFor(d) };
+    return { chats: all, asking: chats.pending(d) };
   }
+
+  /**
+   * Draws one group (or the whole change) in one view, reading the code at the PRs' heads; kept until `force`. The
+   * model's nodes and edges are checked against that code (visual.mjs) before anything is drawn. Returns the digest's
+   * diagrams and the ones on their way.
+   */
+  async function visualize(target, refs, { group, lens, force = false }) {
+    if (!LENSES.includes(lens)) throw new Error(`no such view: ${String(lens).slice(0, 40)}`);
+    if (!deps.source) throw new Error('diagrams need the code checked out, and this factory has no source');
+    const { d, g } = await groupOf(target, refs, group);
+    const k = `${g.id}:${lens}`;
+    const all = await visuals.load(d);
+    // kept, or already on its way (another browser asked first): its reply, or the next poll, brings it
+    if (visuals.pending(d).includes(k) || (!force && all[k] && !all[k].error)) return { visuals: all, drawing: visuals.pending(d) };
+    const release = visuals.claim(d, k, 'this diagram is still being drawn'); // nothing awaited since the check above
+    onChange();
+    let source = null;
+    try {
+      source = await deps.source.checkout(d);
+      const files = allFiles(d);
+      const prompt = visualPrompt({ d, group: g, lens, diffText: diffForModel(files, g.hunks, 60_000).text, source, project: deps.project?.() });
+      const answer = await askClaude({ claude: deps.claude, system: deps.visualSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source.root, schema: VISUAL_SCHEMA, tools: ['Read', 'Grep', 'Glob'] });
+      onCost(answer.costUsd);
+      const index = diffIndex(files, source.dirOf);
+      all[k] = drawGraph(answer.out, { lens, read: source.read, exists: source.exists, index, paths: source.paths, redact });
+    } catch (err) {
+      all[k] = { lens, error: redact(String(err.message ?? err).slice(0, 300)), at: Date.now() };
+    } finally {
+      source?.release?.();
+      release();
+      visuals.save(d);
+      onChange();
+    }
+    return { visuals: all, drawing: visuals.pending(d) };
+  }
+
+  /** When the digest's diagrams last changed: the view sends them only when the browser's copy is older. */
+  const stampOf = (all) => `${Object.keys(all).length}:${Math.max(0, ...Object.values(all).map((x) => x.at ?? 0))}`;
 
   // the children's diffs stay on the server: they are for the story and questions, never drawn
   const shown = ({ childFiles, ...d }) => d;
+
+  /** What the view carries besides the digest: threads, diagrams, and what is on its way. */
+  async function extras(d) {
+    const all = await visuals.load(d);
+    return { chats: await chats.load(d), asking: chats.pending(d), visuals: all, visualsAt: stampOf(all), drawing: visuals.pending(d) };
+  }
 
   async function view(target, refs) {
     const prs = await fetch(refs);
@@ -671,16 +750,16 @@ export function createDigests(deps) {
       }
       // a rerun that failed after this digest was made: say so above it, until the next one succeeds
       const failedSince = t?.key === current.key && t.error && t.at > current.generatedAt ? t.error : null;
-      return { status: 'ready', digest: shown(current), stale: false, running: isRunning, error: failedSince, chats: await loadChats(current), asking: pendingFor(current) };
+      return { status: 'ready', digest: shown(current), stale: false, running: isRunning, error: failedSince, ...(await extras(current)) };
     }
     const last = await load(t?.key);
     if (last) {
       // new commits, or another set of pull requests (a child linked or unlinked, a PR added to the issue)
       const staleWhy = last.prs.length === prs.length && prs.every((p) => last.prs.some((x) => same(x, p))) ? 'commits' : 'prs';
-      return { status: 'ready', digest: shown(last), stale: true, staleWhy, running: isRunning, error, chats: await loadChats(last), asking: pendingFor(last) };
+      return { status: 'ready', digest: shown(last), stale: true, staleWhy, running: isRunning, error, ...(await extras(last)) };
     }
     return { status: isRunning ? 'running' : error ? 'failed' : 'none', error, prs: prs.map(({ body, ...p }) => p) };
   }
 
-  return { start, generate, status, view, ask, prs: fetch };
+  return { start, generate, status, view, ask, visualize, prs: fetch };
 }

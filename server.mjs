@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { handleHook } from './terminal.mjs';
 import { createGithub } from './github.mjs';
@@ -356,12 +357,15 @@ async function handleRequest(req, res) {
       if (!onMac) return send(403, { error: 'the link is shown on the Mac only' });
       return send(200, { urls: lanUrls().map((u) => `${u}/?token=${LAN_TOKEN}`) });
     }
-    // xterm.js for the agents' terminals and highlight.js for the Changes view, from the factory's own node_modules (no
-    // CDN: it works offline and over --lan).
+    // xterm.js for the agents' terminals, highlight.js and Mermaid for the Changes view, from the factory's own
+    // node_modules (no CDN: it works offline and over --lan).
     const vendor = VENDOR[url.pathname];
+    // Monaco (the Code view's editor) loads its own files by path: served from its min/vs build, nothing outside it.
+    if (req.method === 'GET' && url.pathname.startsWith('/vendor/monaco/vs/')) return serveMonaco(url.pathname.slice('/vendor/monaco/vs/'.length), req, res, send);
     if (req.method === 'GET' && vendor) {
-      vendor[2] ??= fs.readFileSync(path.join(FACTORY, 'node_modules', vendor[0])); // read once: the versions are pinned
-      return res.writeHead(200, { 'content-type': vendor[1], 'cache-control': 'max-age=86400' }).end(vendor[2]);
+      // read and gzipped once (the versions are pinned): Mermaid is 5.5 MB as it is, 1.6 MB gzipped, for a phone on --lan
+      vendor[2] ??= zlib.gzipSync(fs.readFileSync(path.join(FACTORY, 'node_modules', vendor[0])));
+      return sendGzipped(req, res, vendor[1], vendor[2]);
     }
     if (req.method === 'GET' && url.pathname === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -392,8 +396,18 @@ async function handleRequest(req, res) {
     }
     if (req.method === 'GET' && url.pathname === '/api/repos') return send(200, { repos: await repoList(url.searchParams.has('fresh')) });
     if (req.method === 'GET' && url.pathname === '/api/local') return send(200, { local: await findLocal(String(url.searchParams.get('github') ?? '')) });
-    if (req.method === 'GET' && ['/api/prs', '/api/digest', '/api/file'].includes(url.pathname)) {
+    if (req.method === 'GET' && (['/api/prs', '/api/digest', '/api/file'].includes(url.pathname) || url.pathname.startsWith('/api/code/'))) {
       if (!p) return send(404, { error: 'no such project' });
+      // The Code view (explore.mjs): the project's repos at their default branches, read-only.
+      if (url.pathname.startsWith('/api/code/')) {
+        const q = (k) => url.searchParams.get(k);
+        if (url.pathname === '/api/code/tree') return send(200, await p.explorer.tree(url.searchParams.has('fresh')));
+        if (url.pathname === '/api/code/file') return send(200, await p.explorer.file(q('repo'), q('path')));
+        if (url.pathname === '/api/code/usages') return send(200, await p.explorer.usages(q('repo'), q('path')));
+        if (url.pathname === '/api/code/tours') return send(200, await p.explorer.tours(q('repo')));
+        if (url.pathname === '/api/code/tour') return send(200, { tour: await p.explorer.tour({ repo: q('repo'), topic: q('topic') }) });
+        return send(404, { error: 'not found' });
+      }
       if (url.pathname === '/api/prs') return send(200, { prs: await p.openPrList(url.searchParams.has('fresh')) });
       if (url.pathname === '/api/digest') return send(200, await p.digestView(Object.fromEntries(url.searchParams)));
       return send(200, await p.fileAt(Object.fromEntries(url.searchParams)), 'text/plain; charset=utf-8');
@@ -441,7 +455,36 @@ const VENDOR = {
   '/vendor/xterm.css': ['@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8'],
   '/vendor/addon-fit.js': ['@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8'],
   '/vendor/highlight.js': ['@highlightjs/cdn-assets/highlight.min.js', 'text/javascript; charset=utf-8'], // the Changes view's syntax colours
+  '/vendor/mermaid.js': ['mermaid/dist/mermaid.min.js', 'text/javascript; charset=utf-8'], // the diagrams
 };
+const MONACO = path.join(FACTORY, 'node_modules', 'monaco-editor', 'min', 'vs');
+const MONACO_TYPES = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', ttf: 'font/ttf', json: 'application/json' };
+const monacoCache = new Map(); // relative path → gzipped bytes (the version is pinned)
+
+/** One file of Monaco's build: a plain relative path under min/vs, of a type the editor loads, gzipped once. */
+function serveMonaco(rel, req, res, send) {
+  const ext = /^[\w./-]+\.(js|css|ttf|json)$/.exec(rel)?.[1];
+  const abs = ext && !rel.split('/').some((s) => s === '..' || s === '.' || !s) ? path.resolve(MONACO, rel) : null;
+  if (!abs?.startsWith(MONACO + path.sep)) return send(404, { error: 'not found' });
+  if (!monacoCache.has(rel)) {
+    let st;
+    try {
+      st = fs.lstatSync(abs);
+    } catch {
+      return send(404, { error: 'not found' });
+    }
+    if (!st.isFile()) return send(404, { error: 'not found' });
+    monacoCache.set(rel, zlib.gzipSync(fs.readFileSync(abs)));
+  }
+  return sendGzipped(req, res, MONACO_TYPES[ext], monacoCache.get(rel));
+}
+
+/** A pinned library file, gzipped once: sent as it is when the browser takes gzip, unpacked when not. Cached a day. */
+function sendGzipped(req, res, type, gz) {
+  const headers = { 'content-type': type, 'cache-control': 'max-age=86400', vary: 'accept-encoding' };
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(gz);
+  return res.writeHead(200, headers).end(zlib.gunzipSync(gz));
+}
 
 /** A request's JSON body ({} when empty). Parsed in here, a malformed body would throw outside the caller's try. */
 function readJson(req) {

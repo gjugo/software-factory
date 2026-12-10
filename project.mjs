@@ -51,9 +51,11 @@ export function createProject(initialDef, ctx) {
   let dirty = false;
   let removed = false; // killAll: the project is being taken off the factory
 
+  // the code the Changes view and the Code view read: PRs at their heads, every repo at its default branch
+  const source = createSource({ dir: project.dir, def, mainMinutes: config.explore?.mainMinutes ?? 10 });
   const digests = createDigests({
-    gh, dir: dirs.digests, system: rolePrompt(FACTORY, 'digest', {}), askSystem: rolePrompt(FACTORY, 'digest-ask', {}),
-    source: createSource({ dir: project.dir, def }), project: projectLine, claude: config.claude, model: config.model, digest: config.digest,
+    gh, dir: dirs.digests, system: rolePrompt(FACTORY, 'digest', {}), askSystem: rolePrompt(FACTORY, 'digest-ask', {}), visualSystem: rolePrompt(FACTORY, 'digest-visual', {}),
+    source, project: projectLine, claude: config.claude, model: config.model, digest: config.digest,
     env: sessionEnv(process.env, {}), redact,
     onChange: () => changed(),
     onCost: (usd) => (state.costUsd += usd),
@@ -730,7 +732,8 @@ export function createProject(initialDef, ctx) {
     const { job, target, refs, children } = await prTarget(q, { lenient: true });
     const v = await digests.view(target, refs);
     const unchanged = !!v.digest && q.have === `${v.digest.key}.${v.digest.generatedAt}`;
-    return { ...v, digest: unchanged ? undefined : v.digest, unchanged, issue: job?.id ?? null, children: children ?? null };
+    // `vhave` is the browser's `visualsAt`: the diagrams, polled with the rest, come only when they changed
+    return { ...v, digest: unchanged ? undefined : v.digest, unchanged, ...(unchanged && q.vhave === v.visualsAt && { visuals: undefined }), issue: job?.id ?? null, children: children ?? null };
   }
 
   /** You add or remove a child of a hand-written parent PR; a summary already made is made again for the new set. */
@@ -1284,6 +1287,11 @@ export function createProject(initialDef, ctx) {
     'POST /api/digest/ask': async (b) => {
       const { target, refs } = await prTarget(b, { lenient: true });
       return { data: await digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, selection: b.selection, simple: !!b.simple }) };
+    },
+    // A diagram of one group of the Changes view (or the whole change): drawn before the reply, which carries them all.
+    'POST /api/digest/visualize': async (b) => {
+      const { target, refs } = await prTarget(b, { lenient: true });
+      return { data: await digests.visualize(target, refs, { group: String(b.group ?? ''), lens: String(b.lens ?? ''), force: !!b.force }) };
     },
     'POST /api/machines/:name/refresh-db': async (b, name) => {
       if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);

@@ -24,6 +24,10 @@ For each group:
 - hunks: every hunk id in the group. Each id belongs to exactly one group; use every id in the diff to group.
 - keyHunks: up to three ids worth reading in full: where the real logic is. Not boilerplate, imports or renames.
 - notes: for a key or tricky hunk, one line saying what it does or what to check. Skip notes that repeat the code.
+- lens: the diagram that best explains this group to a reviewer: structure (classes and what they extend or hold,
+  React components and the parents that render them), dependencies (who imports or uses whom, config and wiring),
+  calls (what calls the changed functions and what they call: logic changes) or flow (one request end to end: a new
+  endpoint, a form that submits, anything that crosses from the UI to the API).
 
 overview: what (what the change delivers, from the user's point of view), why (the problem or request behind it),
 how (the approach in one or two sentences). Plain words, no marketing, no repeating the titles.

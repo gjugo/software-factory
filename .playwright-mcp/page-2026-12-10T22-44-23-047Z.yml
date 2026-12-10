@@ -1,0 +1,205 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - banner [ref=e3]:
+      - button "Switch project" [ref=e4] [cursor=pointer]:
+        - generic [ref=e8]: Demo
+      - generic [ref=e11]:
+        - generic [ref=e12]: Dry run
+        - generic [ref=e14]: Paused
+        - generic [ref=e17]: GitHub not checked yet
+      - generic [ref=e18]:
+        - generic "Claude usage by every session since the factory started keeping state" [ref=e19]: $0.25 used
+        - button "Resume" [ref=e20] [cursor=pointer]
+        - button "Open the side panel" [ref=e24] [cursor=pointer]
+        - button "More actions" [ref=e27] [cursor=pointer]
+    - generic [ref=e30]:
+      - generic "How many agents may work at once" [ref=e31]:
+        - text: Agents
+        - button "Fewer agents" [disabled] [ref=e32]
+        - generic [ref=e34]: 1 of 4
+        - button "More agents" [ref=e35] [cursor=pointer]
+      - 'generic "no stack: this project has no run setup" [ref=e38]':
+        - generic [ref=e40]: Ana
+        - text: idle
+      - 'generic "no stack: this project has no run setup" [ref=e41]':
+        - generic [ref=e43]: Bruno
+        - text: "off"
+      - 'generic "no stack: this project has no run setup" [ref=e44]':
+        - generic [ref=e46]: Cara
+        - text: "off"
+      - 'generic "no stack: this project has no run setup" [ref=e47]':
+        - generic [ref=e49]: Dino
+        - text: "off"
+      - 'generic "read-only: triage" [ref=e50]':
+        - generic [ref=e52]: CEO
+        - text: idle
+    - region "Needs you" [ref=e53]:
+      - generic [ref=e54]: Nothing needs you
+    - main [ref=e58]:
+      - generic [ref=e59]:
+        - navigation "Files" [ref=e60]:
+          - generic [ref=e61]:
+            - generic [ref=e62] [cursor=pointer]:
+              - button "All issues" [ref=e63]
+              - button "List the files again" [ref=e66]
+            - generic [ref=e69]: Find a file
+            - searchbox "Find a file" [ref=e70]
+          - tree "Files of the project’s repos" [ref=e71]:
+            - treeitem "sf main" [expanded] [level=1] [ref=e293] [cursor=pointer]:
+              - generic [ref=e296]: sf
+              - generic "On branch main" [ref=e297]: main
+            - treeitem ".impeccable" [level=2] [ref=e298] [cursor=pointer]
+            - treeitem "agents" [level=2] [ref=e304] [cursor=pointer]
+            - treeitem "bin" [level=2] [ref=e310] [cursor=pointer]
+            - treeitem "skill" [level=2] [ref=e316] [cursor=pointer]
+            - treeitem ".gitignore" [level=2] [ref=e322] [cursor=pointer]
+            - treeitem "CLAUDE.md" [level=2] [ref=e326] [cursor=pointer]
+            - treeitem "config.json" [level=2] [ref=e330] [cursor=pointer]
+            - treeitem "dashboard.html" [level=2] [ref=e334] [cursor=pointer]
+            - treeitem "DESIGN.md" [level=2] [ref=e338] [cursor=pointer]
+            - treeitem "digest.mjs" [level=2] [ref=e342] [cursor=pointer]
+            - treeitem "digest.test.mjs" [level=2] [ref=e346] [cursor=pointer]
+            - treeitem "family.mjs" [level=2] [ref=e350] [cursor=pointer]
+            - treeitem "family.test.mjs" [level=2] [ref=e354] [cursor=pointer]
+            - treeitem "github.mjs" [level=2] [ref=e358] [cursor=pointer]
+            - treeitem "guard.test.mjs" [level=2] [ref=e362] [cursor=pointer]
+            - treeitem "lan.mjs" [level=2] [ref=e366] [cursor=pointer]
+            - treeitem "lan.test.mjs" [level=2] [ref=e370] [cursor=pointer]
+            - treeitem "landed.mjs" [level=2] [ref=e374] [cursor=pointer]
+            - treeitem "landed.test.mjs" [level=2] [ref=e378] [cursor=pointer]
+            - treeitem "machines.mjs" [level=2] [ref=e382] [cursor=pointer]
+            - treeitem "machines.test.mjs" [level=2] [ref=e386] [cursor=pointer]
+            - treeitem "Makefile" [level=2] [ref=e390] [cursor=pointer]
+            - treeitem "package-lock.json" [level=2] [ref=e394] [cursor=pointer]
+            - treeitem "package.json" [level=2] [ref=e398] [cursor=pointer]
+            - treeitem "plan.mjs" [level=2] [ref=e402] [cursor=pointer]
+            - treeitem "plan.test.mjs" [level=2] [ref=e406] [cursor=pointer]
+            - treeitem "preview.mjs" [level=2] [ref=e410] [cursor=pointer]
+            - treeitem "PRODUCT.md" [level=2] [ref=e414] [cursor=pointer]
+            - treeitem "project.mjs" [level=2] [ref=e418] [cursor=pointer]
+            - treeitem "projects.mjs" [level=2] [ref=e422] [cursor=pointer]
+            - treeitem "projects.test.mjs" [level=2] [ref=e426] [cursor=pointer]
+            - treeitem "prompts.mjs" [level=2] [ref=e430] [cursor=pointer]
+            - treeitem "qa-brief.md" [level=2] [ref=e434] [cursor=pointer]
+            - treeitem "README.md" [level=2] [ref=e438] [cursor=pointer]
+            - treeitem "review.md" [level=2] [ref=e442] [cursor=pointer]
+            - treeitem "security-baseline.md" [level=2] [ref=e446] [cursor=pointer]
+            - treeitem "security-rules.md" [level=2] [ref=e450] [cursor=pointer]
+            - treeitem "server.mjs" [level=2] [ref=e454] [cursor=pointer]
+            - treeitem "source.mjs" [level=2] [ref=e458] [cursor=pointer]
+            - treeitem "terminal.mjs" [level=2] [ref=e462] [cursor=pointer]
+            - treeitem "terminal.test.mjs" [level=2] [ref=e466] [cursor=pointer]
+            - treeitem "test-accounts.example.json" [level=2] [ref=e470] [cursor=pointer]
+            - treeitem "util.mjs" [level=2] [ref=e474] [cursor=pointer]
+            - treeitem "ui main" [expanded] [level=1] [ref=e478] [cursor=pointer]:
+              - generic [ref=e481]: ui
+              - generic "On branch main" [ref=e482]: main
+            - treeitem "__tests__" [level=2] [ref=e483] [cursor=pointer]
+            - treeitem ".agents/skills" [level=2] [ref=e489] [cursor=pointer]
+            - treeitem ".claude" [level=2] [ref=e495] [cursor=pointer]
+            - treeitem ".github/workflows" [level=2] [ref=e501] [cursor=pointer]
+            - treeitem ".impeccable" [level=2] [ref=e507] [cursor=pointer]
+            - treeitem ".planning" [level=2] [ref=e513] [cursor=pointer]
+            - treeitem "brand/stripe" [level=2] [ref=e519] [cursor=pointer]
+            - treeitem "cloudbuild" [level=2] [ref=e525] [cursor=pointer]
+            - treeitem "docs" [level=2] [ref=e531] [cursor=pointer]
+            - treeitem "e2e" [level=2] [ref=e537] [cursor=pointer]
+            - treeitem "messages" [level=2] [ref=e543] [cursor=pointer]
+            - treeitem "public" [level=2] [ref=e549] [cursor=pointer]
+            - treeitem "scripts" [level=2] [ref=e555] [cursor=pointer]
+            - treeitem "src" [expanded] [level=2] [ref=e561] [cursor=pointer]
+            - treeitem "app" [level=3] [ref=e567] [cursor=pointer]
+            - treeitem "components" [level=3] [ref=e573] [cursor=pointer]
+            - treeitem "config" [level=3] [ref=e579] [cursor=pointer]
+            - treeitem "hooks" [level=3] [ref=e585] [cursor=pointer]
+            - treeitem "i18n" [level=3] [ref=e591] [cursor=pointer]
+            - treeitem "lib" [expanded] [level=3] [ref=e597] [cursor=pointer]
+            - treeitem "actions" [level=4] [ref=e603] [cursor=pointer]
+            - treeitem "ai-search" [level=4] [ref=e609] [cursor=pointer]
+            - treeitem "analytics" [level=4] [ref=e615] [cursor=pointer]
+            - treeitem "api" [level=4] [ref=e621] [cursor=pointer]
+            - treeitem "auth" [level=4] [ref=e627] [cursor=pointer]
+            - treeitem "demo" [level=4] [ref=e633] [cursor=pointer]
+            - treeitem "og" [level=4] [ref=e639] [cursor=pointer]
+            - treeitem "schema" [level=4] [ref=e645] [cursor=pointer]
+            - treeitem "areas.ts" [level=4] [ref=e651] [cursor=pointer]
+            - treeitem "cache-tags.ts" [level=4] [ref=e655] [cursor=pointer]
+            - treeitem "cookie-consent.ts" [level=4] [ref=e659] [cursor=pointer]
+            - treeitem "cover-crop.ts" [level=4] [ref=e663] [cursor=pointer]
+            - treeitem "croatian-identifiers.ts" [level=4] [ref=e667] [cursor=pointer]
+            - treeitem "env.ts" [level=4] [ref=e671] [cursor=pointer]
+            - treeitem "gallery-order.ts" [level=4] [ref=e675] [cursor=pointer]
+            - treeitem "helpers.ts" [level=4] [ref=e679] [cursor=pointer]
+            - treeitem "image-fit.ts" [level=4] [ref=e683] [cursor=pointer]
+            - treeitem "inquiry-draft.ts" [level=4] [ref=e687] [cursor=pointer]
+            - treeitem "preview-access.ts" [level=4] [ref=e691] [cursor=pointer]
+            - treeitem "price-bands.ts" [level=4] [ref=e695] [cursor=pointer]
+            - treeitem "provider-readiness.ts" [level=4] [ref=e699] [cursor=pointer]
+            - treeitem "rating.ts" [level=4] [ref=e703] [cursor=pointer]
+            - treeitem "route-progress-signal.ts" [level=4] [ref=e707] [cursor=pointer]
+            - treeitem "safe-redirect.ts" [level=4] [ref=e711] [cursor=pointer]
+            - treeitem "seo.ts" [level=4] [ref=e715] [cursor=pointer]
+            - treeitem "service-price-bounds.ts" [level=4] [ref=e719] [cursor=pointer]
+            - treeitem "service-pricing.ts" [level=4] [ref=e723] [cursor=pointer]
+            - treeitem "shop-gate.ts" [level=4] [ref=e727] [cursor=pointer]
+            - treeitem "shop-memory.ts" [level=4] [ref=e731] [cursor=pointer]
+            - treeitem "shop-ref.ts" [level=4] [ref=e735] [cursor=pointer]
+            - treeitem "shop.ts" [level=4] [ref=e739] [cursor=pointer]
+            - treeitem "sitemap-catalogue.ts" [level=4] [ref=e743] [cursor=pointer]
+            - treeitem "slate-serialize.ts" [level=4] [ref=e747] [cursor=pointer]
+            - treeitem "stripe.ts" [level=4] [ref=e751] [cursor=pointer]
+            - treeitem "typography.ts" [level=4] [ref=e755] [cursor=pointer]
+            - treeitem "utils.ts" [level=4] [ref=e759] [cursor=pointer]
+            - treeitem "providers" [level=3] [ref=e763] [cursor=pointer]
+            - treeitem "test" [level=3] [ref=e769] [cursor=pointer]
+            - treeitem "types" [level=3] [ref=e775] [cursor=pointer]
+            - treeitem "proxy.ts" [level=3] [ref=e781] [cursor=pointer]
+            - treeitem ".dockerignore" [level=2] [ref=e785] [cursor=pointer]
+            - treeitem ".env.example" [level=2] [ref=e789] [cursor=pointer]
+            - treeitem ".firebaserc" [level=2] [ref=e793] [cursor=pointer]
+            - treeitem ".gitignore" [level=2] [ref=e797] [cursor=pointer]
+            - treeitem ".prettierignore" [level=2] [ref=e801] [cursor=pointer]
+            - treeitem ".prettierrc" [level=2] [ref=e805] [cursor=pointer]
+            - treeitem "CHANGELOG.md" [level=2] [ref=e809] [cursor=pointer]
+            - treeitem "CLAUDE.md" [level=2] [ref=e813] [cursor=pointer]
+            - treeitem "cloud-run-service.yaml" [level=2] [ref=e817] [cursor=pointer]
+            - treeitem "components.json" [level=2] [ref=e821] [cursor=pointer]
+            - treeitem "DESIGN.md" [level=2] [ref=e825] [cursor=pointer]
+            - treeitem "Dockerfile" [level=2] [ref=e829] [cursor=pointer]
+            - treeitem "eslint.config.mjs" [level=2] [ref=e833] [cursor=pointer]
+            - treeitem "firebase.json" [level=2] [ref=e837] [cursor=pointer]
+            - treeitem "next.config.ts" [level=2] [ref=e841] [cursor=pointer]
+            - treeitem "package.json" [level=2] [ref=e845] [cursor=pointer]
+            - treeitem "playwright.config.ts" [level=2] [ref=e849] [cursor=pointer]
+            - treeitem "pnpm-lock.yaml" [level=2] [ref=e853] [cursor=pointer]
+            - treeitem "postcss.config.mjs" [level=2] [ref=e857] [cursor=pointer]
+            - treeitem "PRODUCT.md" [level=2] [ref=e861] [cursor=pointer]
+            - treeitem "README.md" [level=2] [ref=e865] [cursor=pointer]
+            - treeitem "tsconfig.json" [level=2] [ref=e869] [cursor=pointer]
+            - treeitem "vitest.config.mts" [level=2] [ref=e873] [cursor=pointer]
+        - region "Code" [ref=e262]:
+          - tablist "Open files" [ref=e263]:
+            - generic [ref=e877]:
+              - tab "util.mjs" [ref=e878] [cursor=pointer]
+              - button "Close util.mjs" [ref=e882] [cursor=pointer]
+            - generic [ref=e885]:
+              - tab "utils.ts" [selected] [ref=e886] [cursor=pointer]
+              - button "Close utils.ts" [ref=e889] [cursor=pointer]
+          - generic [ref=e271]:
+            - generic "ui/src/lib/utils.ts" [ref=e892]:
+              - generic [ref=e893]: ui
+              - generic [ref=e894]: /
+              - generic [ref=e895]: src
+              - generic [ref=e896]: /
+              - generic [ref=e897]: lib
+              - generic [ref=e898]: /
+              - generic [ref=e899]: utils.ts
+            - generic [ref=e900]:
+              - button "Walkthroughs" [ref=e901] [cursor=pointer]
+              - button "Learn" [ref=e905] [cursor=pointer]
+          - generic [ref=e909]:
+            - heading "Opening…" [level=2] [ref=e912]
+            - paragraph [ref=e913]: src/lib/utils.ts
+  - generic [ref=e914]:
+    - alert
+    - alert

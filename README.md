@@ -179,7 +179,8 @@ Digests are kept in `projects/<slug>/digests/`. From a terminal: `node bin/diges
 
 **Asking.** Under each group's why and how, *Explain more simply* asks for the same change in plain words (press it
 again for simpler still), and *Ask about this* opens a question box; the *Ask* on a hunk's header line asks about that
-hunk. Each question is one `claude -p` call that gets the project, the group's summary and diff and the thread so far,
+hunk, and selecting lines in a group's diff shows *Ask about selection*, which asks about just those lines (one hunk,
+one side of a side-by-side diff, up to 150 lines). Each question is one `claude -p` call that gets the project, the group's summary and diff and the thread so far,
 and runs in a checkout of the PRs at their heads with only Read, Grep and Glob, so it can read the callers, tests and
 types around the diff (`source.mjs`: its own clones in `projects/<slug>/digest-src/`, made like a machine's and laid
 out like its work folder; the last four checkouts are kept; no project or user settings are loaded, so a PR's

@@ -267,14 +267,16 @@ export const DIGEST_SCHEMA = {
 /** The question *Explain more simply* sends. Asked again, the thread above it makes the next answer simpler still. */
 export const SIMPLER = 'Explain this change more simply: plain words, no jargon, short sentences, for someone who has never seen this code. Start with what it changes for the person using the app, then how, in at most five sentences.';
 export const MAX_QUESTION = 2000;
+export const MAX_SELECTION = 8000; // characters of code selected in the view to ask about
 const THREAD_KEPT = 20; // exchanges per group kept on disk
 const THREAD_SHOWN = 8; // and shown to the model as the conversation so far
 
 /**
  * The prompt for one question about a group: what the change is, the group's summary and its hunks in full, the
- * conversation so far, then the question. `hunk`: the id the question is about, when asked from one hunk.
+ * conversation so far, then the question. `hunk`: the id the question is about, when asked from one hunk; `selection`:
+ * the lines picked in the view ({ hunk, text, from, to, side, part }), when asked about those.
  */
-export function askPrompt({ d, group, thread = [], question, hunk, source, project, maxChars = 60_000 }) {
+export function askPrompt({ d, group, thread = [], question, hunk, selection, source, project, maxChars = 60_000 }) {
   const parts = project ? [`## The project\n\n${project}`] : [];
   parts.push(`## The change\n\n${d.prs.map((p) => `- ${p.repo}#${p.number}: ${p.title}`).join('\n')}`);
   parts.push(source?.repos?.length
@@ -285,9 +287,36 @@ export function askPrompt({ d, group, thread = [], question, hunk, source, proje
   parts.push(`## The part being reviewed: ${group.title}\n\nWhy: ${group.why || 'not stated'}\nHow: ${group.how || 'not stated'}`);
   parts.push(`## Its diff\n\n${diffForModel(d.files, group.hunks, maxChars).text}`);
   const past = thread.filter((x) => x.a).slice(-THREAD_SHOWN);
-  if (past.length) parts.push(`## The conversation so far\n\n${past.map((x) => `Q${x.hunk ? ` (about [${x.hunk}])` : ''}: ${x.q}\nA: ${x.a}`).join('\n\n')}`);
-  parts.push(`## The question${hunk ? ` (about hunk [${hunk}])` : ''}\n\n${question}`);
+  const about = (x) => (x.sel ? ` (about selected code in [${x.sel.hunk}]${lineSpan(x.sel)})` : x.hunk ? ` (about [${x.hunk}])` : '');
+  if (past.length) parts.push(`## The conversation so far\n\n${past.map((x) => `Q${about(x)}: ${x.q}\nA: ${x.a}`).join('\n\n')}`);
+  if (selection) parts.push(selectionPart(d, selection));
+  parts.push(`## The question${selection ? ' (about the selected code)' : hunk ? ` (about hunk [${hunk}])` : ''}\n\n${question}`);
   return parts.join('\n\n');
+}
+
+/** `, lines 3–5` (or `, line 3`) for a selection with line numbers; nothing without. */
+const lineSpan = (s) => (!s.from ? '' : s.to > s.from ? `, lines ${s.from}–${s.to}` : `, line ${s.from}`);
+
+/** The code picked in the view, fenced so that backticks in it can't end the block early. */
+function selectionPart(d, s) {
+  const f = d.files.find((x) => x.hunks.some((h) => h.id === s.hunk));
+  const where = `${f ? `${f.repo} ${f.path}` : `hunk [${s.hunk}]`}${s.from ? `${lineSpan(s)} ${s.side === 'old' ? 'before' : 'after'} the change` : ''}`;
+  const fence = '`'.repeat(Math.max(3, ...[...s.text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  const part = s.part ? `\n\nWithin it, specifically: ${JSON.stringify(s.part)}` : '';
+  return `## The selected code\n\nThe question is about this code, selected in ${where} (hunk [${s.hunk}]; a leading + is an added line, - a removed one):\n\n${fence}\n${s.text}\n${fence}${part}`;
+}
+
+/** A selection sent by the view, trimmed to what the prompt can take; null when it has no code. */
+export function cleanSelection(s) {
+  if (!s || typeof s.text !== 'string') return null;
+  // cut before trimming: /\s+$/ on a long run of spaces backtracks quadratically, and the body can be 32 MB
+  const text = s.text.slice(0, MAX_SELECTION).trimEnd();
+  if (!text.trim()) return null;
+  const num = (v) => (Number.isInteger(v) && v > 0 && v < 1e7 ? v : null);
+  const from = num(s.from);
+  const to = num(s.to);
+  const part = str(s.part, 300);
+  return { hunk: str(s.hunk, 100), text, side: s.side === 'old' ? 'old' : 'new', ...(from && { from, to: to && to >= from ? to : from }), ...(part && { part }) };
 }
 
 // ---------- validation ----------
@@ -379,7 +408,7 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
  * digest: config.digest, env, redact, onChange(), onCost(usd), onError(target, err) }.
  * - `start(target, refs, context, { force })` builds in the background; `generate(...)` does it and waits.
  * - `view(target, refs)`: the digest at the PRs' current heads, else the last one (stale), else the status.
- * - `ask(target, refs, { group, question, hunk, simple })`: answers a question about one group, kept in its thread.
+ * - `ask(target, refs, { group, question, hunk, selection, simple })`: answers a question about one group, kept in its thread.
  * - `status(target)`: { status: running | ready | failed, at, groups, error } or null, for the dashboard's badges.
  */
 export function createDigests(deps) {
@@ -524,7 +553,7 @@ export function createDigests(deps) {
    * Answers a question about one group of the digest the view shows now, and returns that digest's threads. The
    * question goes in its thread at once; the answer (or the error) replaces the wait. One question per group at a time.
    */
-  async function ask(target, refs, { group, question, hunk, simple }) {
+  async function ask(target, refs, { group, question, hunk, selection, simple }) {
     const v = await view(target, refs);
     const d = v.digest;
     if (!d) throw new Error('there is no summary to ask about yet');
@@ -532,7 +561,10 @@ export function createDigests(deps) {
     if (!g) throw new Error('that group is not in the summary any more: reload the view');
     const q = simple ? SIMPLER : str(question, MAX_QUESTION);
     if (!q) throw new Error('type a question first');
-    const h = hunk && g.hunks.includes(hunk) ? hunk : null;
+    // code picked outside this group is dropped, like a hunk from another group
+    const picked = simple ? null : cleanSelection(selection);
+    const sel = picked && g.hunks.includes(picked.hunk) ? picked : null;
+    const h = sel?.hunk ?? (hunk && g.hunks.includes(hunk) ? hunk : null);
     const f = chatFile(d);
     const busy = asking.get(f) ?? new Set();
     if (busy.has(g.id)) throw new Error('the last question about this part is still being answered');
@@ -541,7 +573,7 @@ export function createDigests(deps) {
     asking.set(f, busy);
     const all = await loadChats(d); // never throws: a missing or unreadable file is no questions yet
     const thread = (all[g.id] ||= []);
-    const entry = { q: redact(q), at: Date.now(), ...(h && { hunk: h }), ...(simple && { simple: true }) };
+    const entry = { q: redact(q), at: Date.now(), ...(h && { hunk: h }), ...(sel && { sel: { ...sel, text: redact(sel.text), ...(sel.part && { part: redact(sel.part) }) } }), ...(simple && { simple: true }) };
     const past = [...thread];
     thread.push(entry);
     onChange();
@@ -549,7 +581,7 @@ export function createDigests(deps) {
     try {
       // the code at the PRs' heads, for the model to read around the diff; without it, the diff alone
       source = deps.source ? await deps.source.checkout(d).catch((err) => ({ error: String(err.message ?? err).slice(0, 200) })) : null;
-      const prompt = askPrompt({ d, group: g, thread: past, question: q, hunk: h, source, project: deps.project?.() });
+      const prompt = askPrompt({ d, group: g, thread: past, question: q, hunk: h, selection: sel, source, project: deps.project?.() });
       const answer = await askClaude({ claude: deps.claude, system: deps.askSystem, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: source?.root ?? dir, schema: null, tools: source?.root ? ['Read', 'Grep', 'Glob'] : [] });
       entry.a = redact(answer.text);
       onCost(answer.costUsd);

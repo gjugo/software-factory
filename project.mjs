@@ -7,13 +7,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statuslineCommand } from './terminal.mjs';
 import { createDigests } from './digest.mjs';
+import { createFamily, editLinks, pickChildren } from './family.mjs';
 import { createSource } from './source.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
-import { dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
+import { dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
@@ -58,6 +59,9 @@ export function createProject(initialDef, ctx) {
     onCost: (usd) => (state.costUsd += usd),
     onError: (target, err) => activity(`✗ changes summary for ${target.replace(/^issue:/, '#')}: ${oneLine(err.message, 120)}`),
   });
+
+  // A hand-written parent PR's children (family.mjs), for its story; you correct a wrong match in state.links.
+  const family = createFamily({ gh, childRepos: () => def().repos.filter((r) => r.github !== parentRepo(def())) });
 
   /** Save (at the server's next flush) and tell the dashboards. save false: only live data changed. */
   function changed(save = true) {
@@ -684,8 +688,13 @@ export function createProject(initialDef, ctx) {
     if (job.prs?.length) digests.start(issueTarget(job.id), prRefs(job.prs), digestContext(job), { force });
   }
 
-  /** The target a request names: a factory issue, a PR of one (which means the whole issue), or a PR written by hand. */
-  function prTarget(q) {
+  /**
+   * The target a request names: a factory issue, a PR of one (which means the whole issue), or a PR written by hand. A
+   * hand-written PR in the parent repo (projects.mjs → parentRepo) brings its children (`children`, each with why it
+   * was picked), for the story. `lenient`: reading the child repos' PRs may fail without failing the request (the view
+   * and questions show the last summary).
+   */
+  async function prTarget(q, { lenient = false } = {}) {
     let job;
     if (q.issue != null) {
       job = state.jobs[String(q.issue)];
@@ -695,7 +704,13 @@ export function createProject(initialDef, ctx) {
       const number = Number(q.number);
       if (!repoOf(repo) || !Number.isInteger(number) || number < 1) throw new Error('unknown repository or PR number');
       job = jobForPr(repo, number);
-      if (!job) return { job: null, target: `${repo}#${number}`, refs: [{ repo, number }] };
+      if (!job) {
+        const target = `${repo}#${number}`;
+        if (repo !== parentRepo(def())) return { job: null, target, refs: [{ repo, number }] };
+        const [[parent], candidates] = await Promise.all([digests.prs([{ repo, number }]), family.candidates().catch((err) => (lenient ? [] : Promise.reject(err)))]);
+        const children = pickChildren({ repo, number, headRef: parent.headRef, body: parent.body }, candidates, state.links?.[target]);
+        return { job: null, target, refs: prRefs([{ repo, number }, ...children]), children, grouped: { repo, number } };
+      }
     }
     if (!job.prs?.length) throw new Error('that issue has no pull requests yet');
     return { job, target: issueTarget(job.id), refs: prRefs(job.prs) };
@@ -704,15 +719,32 @@ export function createProject(initialDef, ctx) {
   /** The digest view; `have` is `<key>.<generatedAt>` of the digest the browser holds, so an unchanged one isn't sent
    * again. The key alone is not enough: *Summarise again* writes a new digest under the same key (the same heads). */
   async function digestView(q) {
-    const { job, target, refs } = prTarget(q);
+    const { job, target, refs, children } = await prTarget(q, { lenient: true });
     const v = await digests.view(target, refs);
     const unchanged = !!v.digest && q.have === `${v.digest.key}.${v.digest.generatedAt}`;
-    return { ...v, digest: unchanged ? undefined : v.digest, unchanged, issue: job?.id ?? null };
+    return { ...v, digest: unchanged ? undefined : v.digest, unchanged, issue: job?.id ?? null, children: children ?? null };
+  }
+
+  /** You add or remove a child of a hand-written parent PR; a summary already made is made again for the new set. */
+  async function changeLinks(b) {
+    const repo = String(b.repo ?? '');
+    const number = Number(b.number);
+    if (!repo || repo !== parentRepo(def()) || !Number.isInteger(number) || number < 1) throw new Error(`only a pull request of ${parentRepo(def()) ?? 'the parent repository'} has children`);
+    if (jobForPr(repo, number)) throw new Error('a factory issue’s pull requests are linked by the factory');
+    const target = `${repo}#${number}`;
+    const add = b.add != null;
+    const ref = family.parseRef(add ? b.add : b.remove);
+    if (add) await gh.prInfo(ref.repo, ref.number); // throws for a PR that doesn't exist
+    (state.links ??= {})[target] = editLinks(state.links[target], ref, add);
+    // made again only when there is a summary: before the first one, fixing a wrong match must not pay for one
+    if (!digests.status(target)) return;
+    const t = await prTarget({ repo, number });
+    digests.start(t.target, t.refs, { project: projectLine() }, { grouped: t.grouped });
   }
 
   /** A question about one group of the Changes view; answers with the digest's threads. */
-  function digestAsk(b) {
-    const { target, refs } = prTarget(b);
+  async function digestAsk(b) {
+    const { target, refs } = await prTarget(b, { lenient: true });
     return digests.ask(target, refs, { group: String(b.group ?? ''), question: b.question, hunk: b.hunk ? String(b.hunk) : null, selection: b.selection, simple: !!b.simple });
   }
 
@@ -1145,7 +1177,7 @@ export function createProject(initialDef, ctx) {
   function snapshot() {
     const d = def();
     return {
-      project: { ...d, issueRepos: issueRepos(d), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
+      project: { ...d, issueRepos: issueRepos(d), parentRepo: parentRepo(d), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
       jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
@@ -1240,10 +1272,11 @@ export function createProject(initialDef, ctx) {
     'POST /api/audits/:id/:fid/file': async (b, audit, f) => fileFinding(audit, f, !!b.factory),
     'POST /api/audits/:id/:fid/accept': (b, audit, f) => acceptFinding(f),
     'POST /api/jobs/:n/preview': (b, job) => ctx.preview.start(api, job),
-    'POST /api/digest': (b) => {
-      const { job, target, refs } = prTarget(b);
-      digests.start(target, refs, job ? digestContext(job) : { project: projectLine() }, { force: !!b.force });
+    'POST /api/digest': async (b) => {
+      const { job, target, refs, grouped } = await prTarget(b);
+      digests.start(target, refs, job ? digestContext(job) : { project: projectLine() }, { force: !!b.force, grouped });
     },
+    'POST /api/digest/links': (b) => changeLinks(b),
     'POST /api/machines/:name/refresh-db': async (b, name) => {
       if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);
       if (busy[busyKey(name)]) throw new Error(`${name} is working`);

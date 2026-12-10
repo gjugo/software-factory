@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { refOf, same } from './family.mjs';
 import { parseReport, run } from './util.mjs';
 
 export const DIGEST_VERSION = 1;
@@ -215,8 +216,15 @@ const cutBody = (s) => {
   return t.length > MAX_BODY ? `${t.slice(0, MAX_BODY)}\n…(cut)` : t;
 };
 
-/** The task: what the change was for, then the diff. `context`: { project, issue, plan, devSummary, assumptions, decisions }. */
-export function digestPrompt({ prs, files, rest, noise, context = {}, maxChars }) {
+/** Every hunk id of these files. */
+const hunkIds = (files) => files.flatMap((f) => f.hunks.map((h) => h.id));
+
+/**
+ * The task: what the change was for, then the diff. `context`: { project, issue, plan, devSummary, assumptions,
+ * decisions }. `childFiles`: the diffs of a parent PR's children, shown for the story only (their hunks are never
+ * grouped).
+ */
+export function digestPrompt({ prs, files, rest, noise, childFiles = [], context = {}, maxChars }) {
   const { text, truncated } = diffForModel(files, rest, maxChars);
   const byId = new Map(files.flatMap((f) => f.hunks.map((h) => [h.id, f])));
   const parts = [];
@@ -231,6 +239,11 @@ export function digestPrompt({ prs, files, rest, noise, context = {}, maxChars }
     const lines = noise.flatMap((g) => g.hunks.map((id) => `- [${id}] ${byId.get(id)?.repo}: ${byId.get(id)?.path} (${g.category})`));
     parts.push(`## Already sorted as noise (do not group these)\n\n${[...new Set(lines)].join('\n')}`);
   }
+  if (childFiles.length) {
+    const child = diffForModel(childFiles, hunkIds(childFiles), Math.round(maxChars * 0.4));
+    parts.push(`## The other pull requests' diffs (for the story and their cards only: do not group these hunks)${child.truncated ? ' (large: some hunks are one-line stubs)' : ''}\n\n${child.text}`);
+  }
+  if (prs.length > 1) parts.push(`## The story\n\nThere are ${prs.length} pull requests: also return prs (one card per pull request, named exactly as ${prs.map(refOf).join(', ')}) and story (the steps in the order the work had to land).`);
   parts.push(`## The diff to group${truncated ? ' (large: some hunks are shown as one-line stubs; group them by their file and header)' : ''}\n\n${text || '(nothing left to group)'}`);
   return parts.join('\n\n');
 }
@@ -262,6 +275,18 @@ export const DIGEST_SCHEMA = {
   },
 };
 
+const MAX_STEPS = 6;
+/** With several pull requests: a card per PR (what, why) and the story, the steps in the order the work landed. */
+export const FAMILY_SCHEMA = {
+  ...DIGEST_SCHEMA,
+  required: [...DIGEST_SCHEMA.required, 'prs', 'story'],
+  properties: {
+    ...DIGEST_SCHEMA.properties,
+    prs: { type: 'array', items: { type: 'object', required: ['pr', 'what', 'why'], properties: { pr: { type: 'string' }, what: { type: 'string' }, why: { type: 'string' } } } },
+    story: { type: 'array', items: { type: 'object', required: ['prs', 'text'], properties: { prs: { type: 'array', items: { type: 'string' } }, text: { type: 'string' } } } },
+  },
+};
+
 // ---------- questions about a group ----------
 
 /** The question *Explain more simply* sends. Asked again, the thread above it makes the next answer simpler still. */
@@ -285,7 +310,7 @@ export function askPrompt({ d, group, thread = [], question, hunk, selection, so
   const o = d.overview ?? {};
   if (o.what || o.why || o.how) parts.push(`What: ${o.what}\nWhy: ${o.why}\nHow: ${o.how}`);
   parts.push(`## The part being reviewed: ${group.title}\n\nWhy: ${group.why || 'not stated'}\nHow: ${group.how || 'not stated'}`);
-  parts.push(`## Its diff\n\n${diffForModel(d.files, group.hunks, maxChars).text}`);
+  parts.push(`## Its diff\n\n${diffForModel(allFiles(d), group.hunks, maxChars).text}`);
   const past = thread.filter((x) => x.a).slice(-THREAD_SHOWN);
   const about = (x) => (x.sel ? ` (about selected code in [${x.sel.hunk}]${lineSpan(x.sel)})` : x.hunk ? ` (about [${x.hunk}])` : '');
   if (past.length) parts.push(`## The conversation so far\n\n${past.map((x) => `Q${about(x)}: ${x.q}\nA: ${x.a}`).join('\n\n')}`);
@@ -293,6 +318,12 @@ export function askPrompt({ d, group, thread = [], question, hunk, selection, so
   parts.push(`## The question${selection ? ' (about the selected code)' : hunk ? ` (about hunk [${hunk}])` : ''}\n\n${question}`);
   return parts.join('\n\n');
 }
+
+/** The digest's files and its children's (a parent PR's story keeps theirs apart: they are not grouped). */
+const allFiles = (d) => (d.childFiles?.length ? [...d.files, ...d.childFiles] : d.files);
+
+/** The whole change, asked about from the story: every hunk of every pull request. */
+export const wholeGroup = (d) => ({ id: 'all', title: 'The whole change, across its pull requests', why: d.overview?.why ?? '', how: d.overview?.how ?? '', hunks: hunkIds(allFiles(d)) });
 
 /** `, lines 3–5` (or `, line 3`) for a selection with line numbers; nothing without. */
 const lineSpan = (s) => (!s.from ? '' : s.to > s.from ? `, lines ${s.from}–${s.to}` : `, line ${s.from}`);
@@ -327,7 +358,7 @@ const str = (v, n = 1000) => String(v ?? '').trim().slice(0, n);
  * The model's answer made safe to show: unknown hunk ids dropped, a hunk claimed twice kept in its first group, every
  * hunk the model left out put in "Other changes", at most 3 key hunks per group (the first hunk when it named none).
  */
-export function normalize(out, rest) {
+export function normalize(out, rest, prs = []) {
   const allowed = new Set(rest);
   const taken = new Set();
   const notes = {};
@@ -354,7 +385,20 @@ export function normalize(out, rest) {
   groups.forEach((g, i) => (g.id = `g${i + 1}`));
   const lookClosely = (Array.isArray(out?.lookClosely) ? out.lookClosely : []).filter((l) => allowed.has(l?.hunk)).map((l) => ({ hunk: l.hunk, reason: str(l.reason, 300) }));
   const o = out?.overview ?? {};
-  return { overview: { what: str(o.what), why: str(o.why), how: str(o.how) }, groups, notes, lookClosely };
+  return { overview: { what: str(o.what), why: str(o.why), how: str(o.how) }, groups, notes, lookClosely, ...(prs.length > 1 && family(out, prs)) };
+}
+
+/** The cards and the story, made safe: only these PRs, each card once, a card for every PR, at most six steps. */
+function family(out, prs) {
+  const known = new Set(prs.map(refOf));
+  const cards = new Map();
+  // read through `prs` below: a card for a pull request not in the change is never shown
+  for (const c of Array.isArray(out?.prs) ? out.prs : []) if (typeof c?.pr === 'string' && !cards.has(c.pr)) cards.set(c.pr, { pr: c.pr, what: str(c.what, 600), why: str(c.why, 600) });
+  const story = (Array.isArray(out?.story) ? out.story : [])
+    .map((s) => ({ prs: [...new Set((Array.isArray(s?.prs) ? s.prs : []).filter((r) => known.has(r)))], text: str(s?.text, 600) }))
+    .filter((s) => s.text)
+    .slice(0, MAX_STEPS);
+  return { prCards: prs.map((p) => cards.get(refOf(p)) ?? { pr: refOf(p), what: '', why: '' }), story };
 }
 
 // ---------- running it ----------
@@ -406,10 +450,12 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
  * for questions about a group), source (source.mjs: the code at the PRs' heads, for questions), project() (what the
  * project is, for questions), claude, model,
  * digest: config.digest, env, redact, onChange(), onCost(usd), onError(target, err) }.
- * - `start(target, refs, context, { force })` builds in the background; `generate(...)` does it and waits.
+ * - `start(target, refs, context, { force, grouped })` builds in the background (`grouped`: the one PR whose
+ *   files are grouped, the others only told as the story); `generate(...)` does it and waits.
  * - `view(target, refs)`: the digest at the PRs' current heads, else the last one (stale), else the status.
  * - `ask(target, refs, { group, question, hunk, selection, simple })`: answers a question about one group, kept in its thread.
  * - `status(target)`: { status: running | ready | failed, at, groups, error } or null, for the dashboard's badges.
+ * - `prs(refs)`: the pull requests as they are now (heads cached for 10 s).
  */
 export function createDigests(deps) {
   const { gh, dir, redact = (s) => s, onChange = () => {}, onCost = () => {}, onError = () => {} } = deps;
@@ -471,20 +517,24 @@ export function createDigests(deps) {
     );
   }
 
-  async function build(prs, key, context) {
+  async function build(prs, key, context, grouped) {
     const diffs = await Promise.all(prs.map((p) => gh.prDiff(p.repo, p.number)));
-    const files = prs.flatMap((p, i) => parseDiff(diffs[i], p.repo));
+    // a parent PR's story: only its own files are grouped; its children's are kept for the story and for questions
+    const own = (p) => !grouped || same(p, grouped);
+    const parsed = prs.map((p, i) => parseDiff(diffs[i], p.repo));
+    const files = parsed.filter((_, i) => own(prs[i])).flat();
+    const childFiles = parsed.filter((_, i) => !own(prs[i])).flat();
     // GitHub's anchor for a file on the PR's Files tab (…/files#diff-<sha256 of the path>), made here because the
     // dashboard over plain-HTTP --lan has no crypto.subtle.
     for (const f of files) f.anchor = crypto.createHash('sha256').update(f.path).digest('hex');
     const { noise, rest } = classify(files);
-    const base = { version: DIGEST_VERSION, key, generatedAt: Date.now(), prs: prs.map(({ body, ...p }) => p), files, noise, stats: { files: files.length, additions: files.reduce((s, f) => s + f.additions, 0), deletions: files.reduce((s, f) => s + f.deletions, 0) } };
+    const base = { version: DIGEST_VERSION, key, generatedAt: Date.now(), prs: prs.map(({ body, ...p }) => p), files, ...(childFiles.length && { childFiles }), noise, stats: { files: files.length, additions: files.reduce((s, f) => s + f.additions, 0), deletions: files.reduce((s, f) => s + f.deletions, 0) } };
     let result = { overview: { what: '', why: '', how: '' }, groups: [], notes: {}, lookClosely: [] };
     let costUsd = 0;
-    if (rest.length) {
-      const prompt = digestPrompt({ prs, files, rest, noise, context, maxChars: cfg.maxDiffChars ?? 150_000 });
-      const answer = await askClaude({ claude: deps.claude, system: deps.system, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: dir });
-      result = normalize(answer.out, rest);
+    if (rest.length || childFiles.length) {
+      const prompt = digestPrompt({ prs, files, rest, noise, childFiles, context, maxChars: cfg.maxDiffChars ?? 150_000 });
+      const answer = await askClaude({ claude: deps.claude, system: deps.system, prompt, model: cfg.model || deps.model, timeoutMs: (cfg.minutes ?? 5) * 60_000, env: deps.env, cwd: dir, schema: prs.length > 1 ? FAMILY_SCHEMA : DIGEST_SCHEMA });
+      result = normalize(answer.out, rest, prs);
       costUsd = answer.costUsd;
     }
     // redacted value by value: in JSON text a secret holding `"` or `\` is escaped and would not match
@@ -495,10 +545,10 @@ export function createDigests(deps) {
   }
 
   /** The digest for these pull requests at their current heads, made unless one is cached (or `force`). */
-  async function generate(target, refs, context = {}, { force = false } = {}) {
+  async function generate(target, refs, context = {}, { force = false, grouped = null } = {}) {
     const prs = await fetch(refs, { fresh: true });
     const key = digestKey(prs);
-    const d = (!force && (await load(key))) || (await build(prs, key, context));
+    const d = (!force && (await load(key))) || (await build(prs, key, context, grouped));
     targets[target] = { key, groups: d.groups.length, at: Date.now() };
     save();
     return d;
@@ -555,9 +605,10 @@ export function createDigests(deps) {
    */
   async function ask(target, refs, { group, question, hunk, selection, simple }) {
     const v = await view(target, refs);
-    const d = v.digest;
+    // the stored digest, children's diffs and all: the view's copy leaves them out
+    const d = v.digest && ((await load(v.digest.key)) ?? v.digest);
     if (!d) throw new Error('there is no summary to ask about yet');
-    const g = d.groups.find((x) => x.id === group);
+    const g = group === 'all' && d.prs.length > 1 ? wholeGroup(d) : d.groups.find((x) => x.id === group);
     if (!g) throw new Error('that group is not in the summary any more: reload the view');
     const q = simple ? SIMPLER : str(question, MAX_QUESTION);
     if (!q) throw new Error('type a question first');
@@ -602,6 +653,9 @@ export function createDigests(deps) {
     return { chats: all, asking: pendingFor(d) };
   }
 
+  // the children's diffs stay on the server: they are for the story and questions, never drawn
+  const shown = ({ childFiles, ...d }) => d;
+
   async function view(target, refs) {
     const prs = await fetch(refs);
     const current = await load(digestKey(prs));
@@ -617,12 +671,16 @@ export function createDigests(deps) {
       }
       // a rerun that failed after this digest was made: say so above it, until the next one succeeds
       const failedSince = t?.key === current.key && t.error && t.at > current.generatedAt ? t.error : null;
-      return { status: 'ready', digest: current, stale: false, running: isRunning, error: failedSince, chats: await loadChats(current), asking: pendingFor(current) };
+      return { status: 'ready', digest: shown(current), stale: false, running: isRunning, error: failedSince, chats: await loadChats(current), asking: pendingFor(current) };
     }
     const last = await load(t?.key);
-    if (last) return { status: 'ready', digest: last, stale: true, running: isRunning, error, chats: await loadChats(last), asking: pendingFor(last) };
+    if (last) {
+      // new commits, or another set of pull requests (a child linked or unlinked, a PR added to the issue)
+      const staleWhy = last.prs.length === prs.length && prs.every((p) => last.prs.some((x) => same(x, p))) ? 'commits' : 'prs';
+      return { status: 'ready', digest: shown(last), stale: true, staleWhy, running: isRunning, error, chats: await loadChats(last), asking: pendingFor(last) };
+    }
     return { status: isRunning ? 'running' : error ? 'failed' : 'none', error, prs: prs.map(({ body, ...p }) => p) };
   }
 
-  return { start, generate, status, view, ask };
+  return { start, generate, status, view, ask, prs: fetch };
 }

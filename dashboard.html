@@ -367,6 +367,25 @@
   .cg-look .warn { color: var(--amber); }
   .cg-look .where { font: 12px var(--mono); overflow-wrap: anywhere; }
   .cg-look .btn { grid-row: 1 / span 2; grid-column: 3; align-self: center; }
+  /* the story of a change across pull requests: its steps, then a row per pull request */
+  .cg-story { margin: 0; padding: 0 0 0 22px; max-width: 84ch; display: grid; gap: 8px; }
+  .cg-story li { padding-left: 4px; text-wrap: pretty; }
+  .cg-story li::marker { color: var(--text-3); font-size: 12px; font-weight: 550; }
+  .cg-chip { margin-right: 6px; vertical-align: 1px; }
+  button.cg-chip { border: 0; cursor: pointer; }
+  button.cg-chip:hover { background: var(--hover); color: var(--text); }
+  button.cg-chip:focus-visible { outline: none; box-shadow: var(--focus); }
+  .cg-prs li { grid-template-columns: minmax(0, 1fr) auto; scroll-margin-top: 12px; }
+  .cg-prs li.flash { background: var(--accent-soft); transition: background .2s; }
+  .cg-prs .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+  .cg-prs .head .muted { font-size: 12px; }
+  .cg-prs p { grid-column: 1; }
+  .cg-prs .cg-pr-what { color: var(--text); font-size: 13px; }
+  .cg-prs .links { grid-column: 2; grid-row: 1 / span 3; display: flex; align-items: flex-start; gap: 4px; }
+  .cg-prs-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+  .cg-prs-add input.text { width: min(260px, 100%); height: 30px; }
+  .cg-whole { margin-top: 14px; }
+  @media (max-width: 640px) { .cg-prs li { grid-template-columns: minmax(0, 1fr); } .cg-prs .links { grid-column: 1; grid-row: auto; flex-wrap: wrap; } }
   details.cg-group { scroll-margin-top: 12px; }
   details.cg-group + details.cg-group { margin-top: 12px; }
   details.cg-group > summary { border-radius: 8px; }
@@ -1633,21 +1652,23 @@ function changesHtml(t, j) {
   if (v.status === 'running') return placeholder('diff', 'Summarising the changes…', 'Claude reads the diff and groups it by what each part does. It usually takes under a minute; this view updates on its own.', 'inline');
   if (v.status !== 'ready') {
     const why = v.status === 'failed' ? `The last try failed: ${esc(v.error)}` : 'No summary yet. It groups the diff by what each part does and says what, how and why, in about a minute.';
-    return placeholder('diff', v.status === 'failed' ? 'The summary failed' : 'Summarise the changes', `${why}<br><span class="gap" style="display:inline-block">${gen(v.status === 'failed' ? 'Try again' : 'Summarise', true)}</span>`, 'inline');
+    const ph = placeholder('diff', v.status === 'failed' ? 'The summary failed' : 'Summarise the changes', `${why}<br><span class="gap" style="display:inline-block">${gen(v.status === 'failed' ? 'Try again' : 'Summarise', true)}</span>`, 'inline');
+    // a parent PR's children, before paying for a summary: a wrong match is fixed here first
+    return v.children ? `${ph}<section class="block">${prRowsHtml(null, hereRef(t), v.children)}</section>` : ph;
   }
-  return digestHtml(v.digest, { t, j, stale: v.stale, running: v.running, error: v.error, gen, chats: v.chats || {}, asking: v.asking || [] });
+  return digestHtml(v.digest, { t, j, stale: v.stale, staleWhy: v.staleWhy, running: v.running, error: v.error, gen, chats: v.chats || {}, asking: v.asking || [], children: v.children });
 }
 
 function digestHtml(d, args) {
   const { j, stale, running, error } = args;
   // threads and open boxes bump viewEpoch; drafts are in too, so a pane drawn again keeps what is being typed
-  const typed = d.groups.map((g) => (askOpen[askKey(d, g.id)] ? drafts[`ask:${askKey(d, g.id)}`] || '' : '')).join('\u0000');
-  const sig = [d.key, d.generatedAt, viewEpoch, WIDE_DIFF.matches, stale, running, error, j?.column, j && qaPassed(j), typed].join('|');
+  const typed = [...d.groups.map((g) => g.id), 'all'].map((id) => (askOpen[askKey(d, id)] ? drafts[`ask:${askKey(d, id)}`] || '' : '')).join('\u0000');
+  const sig = [d.key, d.generatedAt, viewEpoch, WIDE_DIFF.matches, stale, args.staleWhy, running, error, j?.column, j && qaPassed(j), typed, JSON.stringify(args.children ?? null)].join('|');
   if (viewMemo.sig !== sig) Object.assign(viewMemo, { sig, html: drawDigest(d, args) });
   return viewMemo.html;
 }
 
-function drawDigest(d, { t, j, stale, running, error, gen, chats, asking }) {
+function drawDigest(d, { t, j, stale, staleWhy, running, error, gen, chats, asking, children }) {
   const hunks = new Map(d.files.flatMap((f) => f.hunks.map((h) => [h.id, { h, f }])));
   const groupOf = new Map(d.groups.flatMap((g) => g.hunks.map((id) => [id, g])));
   const done = reviewedSet(d);
@@ -1664,7 +1685,9 @@ function drawDigest(d, { t, j, stale, running, error, gen, chats, asking }) {
   ])}<span class="grow"></span>
     <span class="seg cg-mode" role="group" aria-label="Diff layout">${[['unified', 'Unified'], ['split', 'Split']].map(([k, l]) => `<button type="button" data-act="cg-mode" data-mode="${k}" aria-pressed="${diffMode === k}">${l}</button>`).join('')}</span>
     ${running ? '<span class="working">updating…</span>' : `<button class="btn ghost sm" data-act="cg-generate" data-force="1"${t.issue != null ? ` data-n="${esc(t.issue)}"` : ''} title="Summarise again from the current diff">${icon('refresh', 'sm')}Summarise again</button>`}</div>`;
-  const staleNote = stale ? `<p class="cg-note">${icon('alert', 'sm')}<span class="grow">${running ? 'New commits were pushed since this summary. A new one is on its way; this is the previous version.' : 'New commits were pushed since this summary, so it may miss them.'}${error ? ` The last try failed: ${esc(error)}` : ''}</span>${running ? '' : gen('Summarise again')}</p>` : error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Summarising again failed: ${esc(error)}. This is the earlier summary of the same commits.</span></p>` : '';
+  // new commits, or another set of pull requests (a child linked or unlinked): the server says which
+  const [soon, since] = staleWhy === 'prs' ? ['The pull requests in this change were changed. A new summary is on its way; this is the previous one.', 'The pull requests in this change were changed since this summary.'] : ['New commits were pushed since this summary. A new one is on its way; this is the previous version.', 'New commits were pushed since this summary, so it may miss them.'];
+  const staleNote = stale ? `<p class="cg-note">${icon('alert', 'sm')}<span class="grow">${running ? soon : since}${error ? ` The last try failed: ${esc(error)}` : ''}</span>${running ? '' : gen('Summarise again')}</p>` : error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Summarising again failed: ${esc(error)}. This is the earlier summary of the same commits.</span></p>` : '';
   const o = d.overview;
   const summary = o.what || o.why || o.how ? `<dl class="cg-why">${[['What', o.what], ['Why', o.why], ['How', o.how]].filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${fmt(x)}</dd>`).join('')}</dl>` : '<p class="hint">Only noise changed: nothing to summarise.</p>';
 
@@ -1707,7 +1730,56 @@ function drawDigest(d, { t, j, stale, running, error, gen, chats, asking }) {
   const approve = j && j.column === 'needs-you' && qaPassed(j) ? `<section class="block"><div class="box cg-approve"><div class="grow"><span class="strong">${nDone === d.groups.length ? 'You have reviewed every group.' : `${nDone} of ${d.groups.length} groups reviewed.`}</span><p class="hint">QA passed. Approving merges the pull requests in order and closes the issue.</p></div>
     <button class="btn primary" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button><button class="btn" data-act="send-back-open" data-n="${esc(j.id)}">${icon('undo', 'sm')}Send back</button></div></section>` : '';
 
-  return `<section class="block">${stats}${staleNote}${summary}</section>${look}<section class="block">${heading}${groupsHtml}</section>${noise}${approve}`;
+  const story = storyHtml(d, { t, children, chats, asking, hunks });
+  return `<section class="block">${stats}${staleNote}${summary}</section>${story}${look}<section class="block">${heading}${groupsHtml}</section>${noise}${approve}`;
+}
+
+const prRef = (p) => `${p.repo}#${p.number}`;
+/** The project's repos a parent PR's children come from: every repo but the parent. */
+const childRepoNames = () => (S.project?.repos || []).filter((r) => r.github !== S.project.parentRepo).map((r) => r.name);
+/** The PR a view is about (`owner/repo#N`), or null on an issue's view. */
+const hereRef = (t) => (t.issue == null ? prRef(t) : null);
+const prDomId = (ref) => domId(`cg-pr-${ref}`);
+const FOUND_BY = { branch: 'Found by its branch name', 'parent names it': 'Named in this pull request', 'names the parent': 'Names this pull request', 'added by you': 'Added by you' };
+
+/**
+ * With several pull requests: how the change was built (the steps in the order they landed), a row per pull request
+ * with what and why, and questions about the whole change. Nothing for a single pull request.
+ */
+function storyHtml(d, { t, children, chats, asking, hunks }) {
+  // a parent PR keeps its rows (and the field to add one) even with no children found
+  if (d.prs.length < 2 && !children) return '';
+  const short = (ref) => { const p = d.prs.find((x) => prRef(x) === ref); return p ? `${shortRepo(p.repo)} #${p.number}` : ref; };
+  const here = hereRef(t);
+  // the pull request this view is about has no row of its own: its chip just names it
+  const chip = (r) => (r === here ? `<span class="badge accent cg-chip">${esc(short(r))}</span>` : `<button type="button" class="badge cg-chip" data-act="cg-pr-show" data-ref="${esc(r)}" title="Show this pull request">${esc(short(r))}</button>`);
+  const steps = d.story?.length ? `<section class="block"><h3>How it was built</h3><ol class="cg-story">${d.story.map((s) => `<li>${s.prs.map(chip).join('')}${fmt(s.text)}</li>`).join('')}</ol></section>` : '';
+  const whole = d.prs.length > 1 ? `<div class="cg-whole">${askHtml(d, { id: 'all', title: 'the whole change' }, chats.all || [], asking.includes('all'), hunks)}</div>` : '';
+  return `${steps}<section class="block">${prRowsHtml(d, here, children)}${whole}</section>`;
+}
+
+/**
+ * A row per pull request of the change: what and why from the summary (when there is one), its state, and links to
+ * review it. On a parent PR the rows are its children, each with why it was picked, a remove button and a field to add
+ * one. The parent repo is the project's issues repo, else its root (projects.mjs → parentRepo).
+ */
+function prRowsHtml(d, here, children) {
+  const cards = new Map((d?.prCards || []).map((c) => [c.pr, c]));
+  const rows = children ? children : (d?.prs || []).filter((p) => prRef(p) !== here);
+  const li = (c) => {
+    const ref = prRef(c);
+    const p = d?.prs.find((x) => prRef(x) === ref) || c;
+    const card = cards.get(ref);
+    const state = String(p.state || '').toLowerCase();
+    const review = here ? `<a class="btn sm" href="#pr/${esc(p.repo)}/${p.number}">${icon('diff', 'sm')}Review changes</a>` : '';
+    const remove = children ? `<button type="button" class="btn ghost icon-only sm" data-act="cg-link-remove" data-ref="${esc(ref)}" aria-label="Not part of this change: remove ${esc(shortRepo(p.repo))} #${p.number}" title="Not part of this change">${icon('x', 'sm')}</button>` : '';
+    return `<li id="${prDomId(ref)}"><div class="head"><b>${esc(shortRepo(p.repo))} #${p.number}</b><span>${esc(p.title || '')}</span>${state && state !== 'open' ? `<span class="badge${state === 'merged' ? ' green' : ''}">${esc(state)}</span>` : ''}${c.why ? `<span class="muted">${esc(FOUND_BY[c.why] || c.why)}</span>` : ''}</div>
+      ${card?.what ? `<p class="cg-pr-what">${fmt(card.what)}</p>` : ''}${card?.why ? `<p>${fmt(card.why)}</p>` : ''}
+      <div class="links">${review}${p.url ? `<a class="btn ghost icon-only sm" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Open ${esc(shortRepo(p.repo))} #${p.number} on GitHub" title="Open on GitHub">${icon('external', 'sm')}</a>` : ''}${remove}</div></li>`;
+  };
+  const add = children ? `<div class="cg-prs-add"><label class="sr" for="cgPrAdd">Add a pull request to this change</label><input id="cgPrAdd" class="text" data-draft="prAdd" placeholder="${esc(childRepoNames()[0] || 'repo')}#123 or a link" value="${esc(drafts.prAdd || '')}" autocomplete="off" spellcheck="false"><button type="button" class="btn sm" data-act="cg-link-add">${icon('plus', 'sm')}Add pull request</button></div>` : '';
+  const none = children && !children.length ? `<p class="hint">No pull requests in ${esc(childRepoNames().join(', ') || 'the other repositories')} share this branch name or are linked from its description.</p>` : '';
+  return `<h3>${here ? 'The other pull requests in this change' : 'Pull requests in this change'} <span class="muted">${rows.length}</span></h3>${none}${rows.length ? `<ul class="criteria cg-prs">${rows.map(li).join('')}</ul>` : ''}${add}`;
 }
 
 /** Where a hunk is, short: `ui/client.ts:15`. */
@@ -1753,7 +1825,7 @@ function askHtml(d, g, thread, pending, hunks) {
     </div>` : '';
   const bar = `<div class="cg-ask-bar">
       <button class="btn ghost sm" data-act="cg-simple" data-g="${g.id}"${pending ? ' disabled' : ''}>${icon('simplify', 'sm')}${thread.some((x) => x.simple && x.a) ? 'Simpler still' : 'Explain more simply'}</button>
-      ${box ? '' : `<button class="btn ghost sm" data-act="cg-ask-open" data-g="${g.id}">${icon('chat', 'sm')}Ask about this</button>`}
+      ${box ? '' : `<button class="btn ghost sm" data-act="cg-ask-open" data-g="${g.id}">${icon('chat', 'sm')}${g.id === 'all' ? 'Ask about the whole change' : 'Ask about this'}</button>`}
     </div>`;
   return `<div class="cg-ask" id="${domId(`cg-ask-${k}`)}">${items}${bar}${form}</div>`;
 }
@@ -1951,7 +2023,11 @@ function jumpTo(id) {
     if (gel) gel.open = true;
     if (folded) { const fold = document.getElementById(moreFoldId(d, g)); if (fold) fold.open = true; }
   }
-  const el = document.getElementById(`h-${domId(id)}`);
+  flashTo(document.getElementById(`h-${domId(id)}`));
+}
+
+/** Scrolls to an element and marks it for a moment. */
+function flashTo(el) {
   if (!el) return;
   scrollToEl(el);
   el.classList.add('flash');
@@ -2022,6 +2098,17 @@ const changeActions = {
     const t = currentTarget();
     if (!t) return;
     if (await post('/api/digest', { ...t, force: el.dataset.force === '1' }, btn)) loadChanges(t, { force: true });
+  },
+  'cg-pr-show': (el) => flashTo(document.getElementById(prDomId(el.dataset.ref))),
+  'cg-link-add': async (el, btn) => {
+    const t = currentTarget();
+    const ref = String(drafts.prAdd || '').trim();
+    if (!t || !ref) return toast(`Name a pull request like ${childRepoNames()[0] || 'repo'}#123, or paste its link`, 'error');
+    if (await post('/api/digest/links', { ...t, add: ref }, btn)) { delete drafts.prAdd; loadChanges(t, { force: true }); }
+  },
+  'cg-link-remove': async (el, btn) => {
+    const t = currentTarget();
+    if (t && (await post('/api/digest/links', { ...t, remove: el.dataset.ref }, btn))) loadChanges(t, { force: true });
   },
   'cg-mode': (el) => { diffMode = el.dataset.mode; store.set('factory.diffMode', diffMode); bump(); },
   'cg-ctx': (el) => expandContext(el),
@@ -2135,6 +2222,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('keydown', (e) => {
   const g = e.target.dataset?.ask;
   if (g && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); askGroup(g, false, document.querySelector(`[data-act="cg-ask"][data-g="${CSS.escape(g)}"]`)); }
+  if (e.target.id === 'cgPrAdd' && e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('[data-act="cg-link-add"]'); if (b && !b.disabled) actions['cg-link-add'](b, b); }
 });
 // ---------- asking about selected code: select lines in a group's diff, and a button by the selection asks about them ----------
 

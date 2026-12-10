@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { askPrompt, classify, cleanSelection, createDigests, diffForModel, digestKey, markMoves, normalize, parseDiff, repoKey, SIMPLER, whitespaceOnly } from './digest.mjs';
+import { askPrompt, classify, cleanSelection, createDigests, diffForModel, digestKey, digestPrompt, markMoves, normalize, parseDiff, repoKey, SIMPLER, whitespaceOnly } from './digest.mjs';
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 111..222 100644
@@ -360,4 +360,72 @@ test('source checks out each PR repo at its head, laid out like a work folder, a
   for (const k of ['k3', 'k4', 'k5', 'k6']) (await source.checkout(d(k))).release();
   assert.deepEqual(fs.readdirSync(path.join(tmp, 'project', 'digest-src', 'trees')).sort(), ['k2', 'k3', 'k4', 'k5', 'k6'], 'the oldest released tree goes; one in use stays on top of the newest');
   held.release();
+});
+
+test('normalize keeps a card per pull request and a short story, only about these pull requests', () => {
+  const prs = [{ repo: 'acme/ws', number: 118 }, { repo: 'acme/api', number: 102 }];
+  const out = {
+    groups: [],
+    prs: [{ pr: 'acme/api#102', what: 'API', why: 'fee' }, { pr: 'acme/api#102', what: 'again', why: '' }, { pr: 'evil/x#1', what: 'x', why: 'x' }],
+    story: [{ prs: ['acme/api#102', 'evil/x#1', 'acme/api#102'], text: 'First the API.' }, { prs: [], text: '' }, ...Array.from({ length: 8 }, (_, i) => ({ prs: [], text: `step ${i}` }))],
+  };
+  const n = normalize(out, [], prs);
+  assert.deepEqual(n.prCards, [{ pr: 'acme/ws#118', what: '', why: '' }, { pr: 'acme/api#102', what: 'API', why: 'fee' }]);
+  assert.deepEqual(n.story[0], { prs: ['acme/api#102'], text: 'First the API.' });
+  assert.equal(n.story.length, 6);
+  assert.equal(normalize(out, [], prs.slice(0, 1)).story, undefined, 'one pull request: no story');
+});
+
+test('digestPrompt shows the children for the story and asks for it; their hunks are not to group', () => {
+  const own = parseDiff(DIFF, 'acme/ws');
+  const kids = parseDiff(DIFF, 'acme/api');
+  const { rest, noise } = classify(own);
+  const prs = [{ repo: 'acme/ws', number: 118, title: 'docs', body: '' }, { repo: 'acme/api', number: 102, title: 'api', body: '' }];
+  const p = digestPrompt({ prs, files: own, rest, noise, childFiles: kids, maxChars: 100_000 });
+  const [before, after] = p.split('## The diff to group');
+  assert.match(before, /## The other pull requests' diffs[^\n]*do not group[\s\S]*\[api:H1\]/);
+  assert.match(before, /## The story[\s\S]*acme\/api#102/);
+  assert.doesNotMatch(after, /\[api:H/);
+  assert.doesNotMatch(digestPrompt({ prs: prs.slice(0, 1), files: own, rest, noise, maxChars: 100_000 }), /## The story|other pull requests/);
+});
+
+test('a parent PR with children: only its own diff is grouped, the story is kept, and the whole change can be asked about', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'digest-family-'));
+  const stub = path.join(dir, 'claude.cjs');
+  fs.writeFileSync(stub, `#!/usr/bin/env node
+let input = ''; process.stdin.on('data', (c) => (input += c)).on('end', () => {
+  const schema = process.argv.includes('--json-schema');
+  const family = schema && JSON.parse(process.argv[process.argv.indexOf('--json-schema') + 1]).required.includes('story');
+  const out = { overview: { what: 'w', why: 'y', how: 'h' }, groups: [{ title: 'All', kind: 'docs', risk: 'low', why: '', how: '', hunks: ['ws:H1', 'ws:H2', 'ws:H4', 'ws:H5', 'api:H1'] }],
+    prs: [{ pr: 'acme/api#102', what: 'fee in the API', why: 'the new fee' }], story: [{ prs: ['acme/api#102'], text: 'First the API.' }] };
+  process.stdout.write(JSON.stringify(schema ? { structured_output: family ? out : { ...out, prs: undefined, story: undefined }, total_cost_usd: 0 } : { result: input.includes('[api:H1]') ? 'saw the API diff' : 'no API diff', total_cost_usd: 0 }));
+});
+`);
+  fs.chmodSync(stub, 0o755);
+  const gh = {
+    prInfo: async (repo, n) => ({ number: n, url: 'u', title: 'T', body: '', author: { login: 'a' }, state: 'OPEN', headRefOid: `h${n}`, headRefName: 'b' }),
+    prDiff: async () => DIFF,
+  };
+  const digests = createDigests({ gh, dir, system: 's', askSystem: 'a', claude: stub });
+  const refs = [{ repo: 'acme/ws', number: 118 }, { repo: 'acme/api', number: 102 }];
+  const d = await digests.generate('acme/ws#118', refs, {}, { grouped: refs[0] });
+  assert.deepEqual(d.groups[0].hunks, ['ws:H1', 'ws:H2', 'ws:H4', 'ws:H5'], 'a child hunk is never grouped here');
+  assert.ok(d.files.every((f) => f.repo === 'acme/ws'));
+  assert.ok(d.childFiles.length && d.childFiles.every((f) => f.repo === 'acme/api'));
+  assert.equal(d.stats.files, d.files.length);
+  assert.equal(d.story[0].text, 'First the API.');
+  assert.equal(d.prCards[1].what, 'fee in the API');
+  const whole = await digests.ask('acme/ws#118', refs, { group: 'all', question: 'what came first?' });
+  assert.equal(whole.chats.all[0].a, 'saw the API diff');
+  const v = await digests.view('acme/ws#118', refs);
+  assert.equal(v.digest.childFiles, undefined, 'the children’s diffs are not sent to the browser');
+  assert.ok(v.digest.story);
+  // a child unlinked: the last summary shows, marked as about another set of pull requests
+  const fewer = await digests.view('acme/ws#118', refs.slice(0, 1));
+  assert.equal(fewer.stale, true);
+  assert.equal(fewer.staleWhy, 'prs');
+  // one pull request: there is no whole change to ask about
+  const single = [{ repo: 'acme/ui', number: 7 }];
+  await digests.generate('u', single);
+  await assert.rejects(digests.ask('u', single, { group: 'all', question: 'x' }), /not in the summary/);
 });

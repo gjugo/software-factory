@@ -16,6 +16,7 @@ import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
+import { reviewGate, sendBackWhy } from './reviewgate.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
@@ -636,7 +637,7 @@ export function createProject(initialDef, ctx) {
   // ---------- build ----------
 
   function startBuild(job, agent) {
-    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0 });
+    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewSentBack: false, reviewMissing: [], fixKind: null });
     move(job, 'building', `${agent} is building it`);
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job),
@@ -680,10 +681,18 @@ export function createProject(initialDef, ctx) {
       const continues = job.continues ?? 0;
       if (continues >= MAX_CONTINUES) return needsYou(job, `no pull request was opened${ended}, but ${what}. Try again finishes it`);
       job.continues = continues + 1;
-      return sendToFix(job, `The session ended${ended} before opening a pull request: ${what}.`);
+      return sendToFix(job, `The session ended${ended} before opening a pull request: ${what}.`, 'continue');
     }
     if (!DRY && (report?.done === false || job.prs.some((p) => p.isDraft))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
-    if (kind === 'fix' && !pushed) return needsYou(job, 'the fix session pushed nothing');
+    // a review send-back may only have run checks that changed nothing
+    if (kind === 'fix' && !pushed && job.fixKind !== 'review') return needsYou(job, 'the fix session pushed nothing');
+    // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
+    const gate = reviewGate(job, kind);
+    if (gate.gated) job.reviewMissing = gate.missing;
+    if (gate.sendBack) {
+      job.reviewSentBack = true;
+      return sendToFix(job, sendBackWhy(gate.missing), 'review');
+    }
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you
   }
@@ -817,8 +826,10 @@ export function createProject(initialDef, ctx) {
 
   // ---------- fix ----------
 
-  function sendToFix(job, why) {
+  /** `kind`: what the fix is for when it is part of the build ('continue', 'review'); null for a fix after it. */
+  function sendToFix(job, why, kind = null) {
     job.fixWhy = why;
+    job.fixKind = kind;
     move(job, 'fixing', oneLine(why, 120));
   }
 
@@ -931,6 +942,7 @@ export function createProject(initialDef, ctx) {
     if (report.acceptance?.length) lines.push('', '**Acceptance criteria**', ...report.acceptance.map((a) => `- ${tick(a.met)} ${a.criterion}${a.how ? ` — ${a.how}` : ''}`));
     if (job.devReview?.length) lines.push('', `**Adversarial review** (by ${job.agent ?? 'the developer'})`, ...job.devReview.map((r) => `- **${r.check ?? ''}**: ${r.result ?? ''}`.replace(/\n/g, ' ')));
     else lines.push('', '**Adversarial review**: the developer reported none');
+    if (job.reviewMissing?.length) lines.push('', `**Missing from the adversarial review** (after one send-back): ${job.reviewMissing.join(', ')}`);
     if (report.problems?.length) lines.push('', '**Problems**', ...report.problems.map((p) => `- ${p.repo ? `\`${p.repo}\` ` : ''}${p.what}${p.fix ? ` → ${p.fix}` : ''}`));
     lines.push('', `**Security review:** ${findings.length ? Object.entries(severityCounts(findings)).map(([s, n]) => `${n} ${s}`).join(', ') : 'no findings'}`);
     if (findings.length) {
@@ -1277,7 +1289,7 @@ export function createProject(initialDef, ctx) {
       // Work committed but never pushed is finished where it is, not rebuilt from the default branch.
       const what = job.agent && job.branch ? await committedWork(job.agent, job.branch) : null;
       if (!what) return move(job, 'ready', 'again, at your request');
-      sendToFix(job, `The manager asked you to finish it: ${what}, with no pull request yet.`);
+      sendToFix(job, `The manager asked you to finish it: ${what}, with no pull request yet.`, 'continue');
     },
     // For work that landed some other way (merged by hand on GitHub) or isn't wanted: the factory merges nothing.
     'POST /api/jobs/:n/close': async (b, job) => {

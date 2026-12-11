@@ -22,6 +22,10 @@ HOW TO TEST
    (browser_take_screenshot, no filename) of every important state, in a sensible order: they become the evidence on
    the issue and on every pull request. Without a stack to run, check what the tests and the code can show.
 5. The security review below.
+6. The adversarial review: every PR body has an "### Adversarial review" section with one line per check (/simplify,
+   /code-review and its level, /security-review run or skipped with a reason, the tests), and it agrees with the
+   developer's reported review in your task. A missing section, a check left out, or a check claimed but not done (the
+   diff, the commits or a test run say otherwise) goes into "problems".
 A merge conflict with the default branch is not a fail, nor is a red check that has nothing to do with the change (say why).
 
 WHAT TO CHECK ON THIS PROJECT (the QA brief)

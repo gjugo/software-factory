@@ -114,6 +114,7 @@ export function qaTask(job) {
     prList(job),
     job.devSummary ? `\nThe developer's summary: ${job.devSummary}` : '',
     job.devReview?.length ? `Their adversarial review (check what you can; a claim that doesn't hold is a problem):\n${job.devReview.map((r) => `- ${r.check}: ${r.result}`).join('\n')}` : '',
+    job.reviewMissing?.length ? `Their adversarial review is incomplete even after it was sent back to them once: it is missing ${job.reviewMissing.join(', ')}. Report each one the PR bodies don't show ran as a problem.` : '',
     job.assumptions?.length ? `Their assumptions:\n${job.assumptions.map((a) => `- ${a}`).join('\n')}` : '',
     job.qa?.verdict === 'fail' ? `\nThe previous QA round failed with: ${job.qa.summary}\nCheck that those problems are fixed.` : '',
     plan ? `\n${plan}\nCheck the change against it: a departure the PRs don't list under "Deviations from the approved plan" is a problem. Where it has mockups, take your screenshots of the same screens at the same sizes.` : '',

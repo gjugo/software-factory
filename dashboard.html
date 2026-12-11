@@ -439,7 +439,8 @@
   .cg-viz-note { margin: 0; padding: 0 12px 12px; max-width: 84ch; font-size: 12.5px; color: var(--text-2); }
   .cg-viz-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 7px 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); }
   .cg-viz-key { display: inline-flex; align-items: center; gap: 6px; }
-  .cg-viz-key i { width: 12px; height: 12px; border: 1px solid; border-radius: 3px; }
+  .cg-viz-key i { width: 12px; height: 12px; border: 1px solid; border-radius: 4px; }
+  .cg-viz-key .outside { border: 1px dashed var(--text-3); }
   .cg-viz-key .added { border-color: var(--green); background: color-mix(in srgb, var(--green) 14%, var(--surface)); }
   .cg-viz-key .modified { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, var(--surface)); }
   .cg-viz-key .removed { border: 1px dashed var(--red); background: color-mix(in srgb, var(--red) 12%, var(--surface)); }
@@ -549,7 +550,7 @@
   .cv-tab:hover { background: var(--hover); color: var(--text-2); }
   .cv-tab.on { background: var(--surface); color: var(--text); box-shadow: inset 0 2px var(--accent); }
   .cv-tab [role="tab"] { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 100%; min-width: 0; padding: 0 2px 0 12px; font: 500 12.5px var(--sans); cursor: pointer; white-space: nowrap; }
-  .cv-tab [role="tab"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 2px; }
+  .cv-tab [role="tab"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 4px; }
   .cv-tab .icon { flex: none; color: inherit; opacity: .8; }
   .cv-tab.on .icon { color: var(--accent-text); opacity: 1; }
   .cv-tab .dot { margin: 0 3px; }
@@ -563,6 +564,7 @@
   @media (pointer: coarse) { .cv-tabs { height: 40px; } .cv-tab .x { opacity: 1; width: 28px; height: 28px; } }
   .cv-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 16px; border-bottom: 1px solid var(--line); }
   .cv-path { flex: 1; min-width: 0; display: flex; align-items: baseline; font: 12px var(--mono); color: var(--text-3); overflow: hidden; white-space: nowrap; }
+  .cv-path .cv-none { font: 13px var(--sans); color: var(--text-3); }
   .cv-path .cv-seg { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
   .cv-path .cv-seg:last-child { color: var(--text); font-weight: 600; flex: none; max-width: 100%; }
   .cv-path .slash { padding: 0 3px; color: var(--line-strong); flex: none; }
@@ -581,7 +583,10 @@
   .code-view.resizing .cv-edit { pointer-events: none; }
   .cv-learn-head { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 6px; border-bottom: 1px solid var(--line); }
   .cv-learn-head .tabs { margin: 0; border: 0; flex: 1; min-width: 0; }
-  .cv-learn-head .tab { height: 40px; }
+  .cv-learn-head .tab { height: 40px; padding: 0 8px; }
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* four tabs in a narrow column: the strip scrolls, and its cut edge fades so the cut reads as "more" */
+  .cv-learn-head .tabs.cut { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
   .cv-compose[hidden] { display: none; }
   /* Key parts: the file's most important functions, listed here and marked in the editor */
   .cv-sum { margin: 0 0 8px; color: var(--text); text-wrap: pretty; }
@@ -614,7 +619,7 @@
   .cv-edit .cv-tour-line { background: color-mix(in srgb, var(--violet) 7%, transparent); }
   .dot.violet { color: var(--violet); }
   .tw-repo { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12px; color: var(--text-3); }
-  .tw-repo select { font: 600 13px var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; height: 28px; padding: 0 6px; }
+  .tw-repo select { font: 600 13px var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); height: var(--tap); padding: 0 6px; }
   .tw-lede { margin: 0 0 12px; color: var(--text-2); font-size: 12.5px; text-wrap: pretty; }
   .tw-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
   .tw-list > li { border-bottom: 1px solid var(--line); margin: 0 -8px; }
@@ -640,14 +645,14 @@
   .tw-progress { display: flex; align-items: center; gap: 10px; font: 12px var(--sans); color: var(--text-3); font-variant-numeric: tabular-nums; }
   .tw-progress span { flex: none; }
   .tw-progress .bar { flex: 1; height: 3px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
-  .tw-progress .bar i { display: block; height: 100%; background: var(--violet); border-radius: 2px; transition: width .3s cubic-bezier(.2, .8, .2, 1); }
+  .tw-progress .bar i { display: block; height: 100%; background: var(--violet); border-radius: 4px; transform-origin: left; transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
   .tw-stale { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--amber-soft); color: var(--amber); font-size: 12px; }
   .tw-stale .btn { color: var(--amber); }
   .tw-steps { margin-top: 8px; }
   .tw-steps summary { cursor: pointer; font: 500 12px var(--sans); color: var(--text-2); width: fit-content; border-radius: 4px; }
   .tw-steps summary:focus-visible { box-shadow: var(--focus); outline: none; }
   .tw-steps ol { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 1px; max-height: 40vh; overflow-y: auto; }
-  .tw-steps button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border-radius: 5px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+  .tw-steps button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; border-radius: 4px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
   @media (pointer: coarse) { .tw-steps button { min-height: 38px; } }
   .tw-steps button:hover { background: var(--hover); }
   .tw-steps button:focus-visible { box-shadow: var(--focus); }
@@ -672,9 +677,9 @@
   .tw-notice { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text); }
   .tw-notice li::marker { color: var(--violet); }
   .tw-step code { font: .92em var(--mono); background: var(--surface-2); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }
-  .tw-try { margin: 0; padding-left: 18px; display: grid; gap: 10px; }
+  .tw-try { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .tw-try li::marker { color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .tw-try .cv-ref { display: inline-block; margin-top: 2px; font: 12px var(--mono); }
+  .tw-try .cv-ref { display: inline-block; max-width: 100%; margin-top: 2px; font: 12px var(--mono); overflow-wrap: anywhere; }
   /* the player fills the column, so Back and Next sit at its foot even on a short step */
   .cv-learn-body:has(> .tw-nav) { display: flex; flex-direction: column; }
   .cv-learn-body:has(> .tw-nav) > * { flex: none; }
@@ -711,7 +716,7 @@
   .cv-viz-body > .cg-viz-canvas { flex: 1; max-height: none; padding: 20px 16px; }
   .cv-viz-body > .cg-viz-msg, .cv-viz-body > .cg-note { margin: 16px; }
   .cv-viz .cg-viz-foot { flex: none; }
-  .cv-viz-what { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font: 500 12px var(--sans); }
+  .cv-viz-what { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 8px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent-text); font: 500 12px var(--sans); }
   .cv-viz-what .btn { width: 20px; height: 20px; min-height: 0; padding: 0; color: inherit; }
   /* Used in: who imports the file, an example of a use, and every file with its lines */
   .cv-ex { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -955,7 +960,7 @@
         <aside class="cv-learn" aria-label="Learn">
           <div class="cv-grip" id="cvGrip" role="separator" aria-orientation="vertical" aria-label="Learn width" tabindex="0" title="Drag to resize, double-click to reset"></div>
           <div class="cv-learn-head"><div class="tabs" role="tablist" aria-label="Learn" id="cvTabs"></div><button class="btn ghost icon-only sm close" data-act="cv-learn" aria-label="Close Learn"><svg class="icon sm"><use href="#i-x"/></svg></button></div>
-          <div class="cv-learn-body" id="cvLearn" role="tabpanel" aria-live="polite"></div>
+          <div class="cv-learn-body" id="cvLearn" role="tabpanel"></div><p class="sr" id="cvSay" role="status"></p>
           <form class="cv-compose" id="cvCompose">
             <div id="cvAttach"></div>
             <label class="sr" for="cvAsk">Your question</label>
@@ -2319,7 +2324,9 @@ function vizDrawn(sk, v, { go, click, keys, count, leftOut, btn }) {
     : r?.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">The diagram didn’t render: ${esc(r.error)}</span></p>`
     : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot live accent"></span>Drawing…</p>';
   const legend = keys.map(([st, l]) => `<span class="cg-viz-key"><i class="${st}"></i>${l}</span>`);
-  if (v.inferred || v.nodes.some((n) => n.inferred)) legend.push('<span class="cg-viz-key" title="The model drew this link, but its source’s code doesn’t name the target"><i class="inferred"></i>Not found in the code</span>');
+  // a dashed box has no file of its own (a package, a table, a person); a dashed link isn't named in its source's code
+  if (v.nodes.some((n) => n.inferred)) legend.push('<span class="cg-viz-key" title="A package, table or person the code uses: it has no file in the repos"><i class="outside"></i>Outside the repos</span>');
+  if (v.inferred) legend.push('<span class="cg-viz-key" title="The model drew this link, but its source’s code doesn’t name the target"><i class="inferred"></i>Link not found in the code</span>');
   const left = v.dropped?.nodes ? `<span title="${leftOut}">${plural(v.dropped.nodes, 'part')} left out</span>` : '';
   return {
     body: `${canvas}${v.note ? `<p class="cg-viz-note">${fmt(v.note)}</p>` : ''}`,
@@ -2337,7 +2344,7 @@ const SHAPES = ':is(rect, path, polygon, circle, ellipse)';
 const STATE_CSS = [
   ['added', 'var(--green)', 14, ''], ['modified', 'var(--amber)', 14, ''], ['removed', 'var(--red)', 12, 'stroke-dasharray: 4 3;'], ['here', 'var(--accent)', 12, ''],
 ].map(([st, hue, pct, more]) => `:is(.${st} ${SHAPES}, rect.${st}) { fill: color-mix(in srgb, ${hue} ${pct}%, var(--surface)) !important; stroke: ${hue} !important; ${more} }`).join('\n')
-  + `\n.inferred ${SHAPES} { stroke-dasharray: 3 3; }\n.has-hunk:hover ${SHAPES} { stroke-width: 2px !important; }\n.node small { font-size: 11px; color: var(--text-3); }`;
+  + `\n.node, .node ${SHAPES} { filter: none !important; }\n.inferred ${SHAPES} { stroke-dasharray: 3 3; }\n.has-hunk:hover ${SHAPES} { stroke-width: 2px !important; }\n.node small { font-size: 11px; color: var(--text-3); }`;
 
 /** Mermaid set to the dashboard's tokens, read now: light or dark, whichever the page shows. */
 function mermaidConfig() {
@@ -2949,7 +2956,7 @@ function revealInTree(repo, path, self = false) {
 function treeRow({ kind, repo, path, depth, label, open, extra = '' }) {
   const cur = kind === 'file' ? cv.file?.repo === repo && cv.file?.path === path : tourFolder()?.repo === repo && tourFolder().path === path;
   const ic = kind === 'file' ? `<span class="spacer"></span>${icon('file', 'sm')}` : `${icon('chev', 'sm chev')}${kind === 'dir' ? icon('folder', 'sm') : ''}`;
-  return `<button type="button" class="cv-row${kind === 'repo' ? ' repo' : ''}" role="treeitem" aria-level="${depth + 1}" style="--d:${depth}" data-act="cv-${kind === 'file' ? 'file' : 'dir'}" data-repo="${esc(repo)}" data-path="${esc(path)}"${cur ? ' aria-current="true"' : ''}${kind === 'file' ? '' : ` aria-expanded="${open}"`}>${ic}<span class="nm">${label}</span>${extra}</button>`;
+  return `<button type="button" class="cv-row${kind === 'repo' ? ' repo' : ''}" role="treeitem" tabindex="-1" aria-level="${depth + 1}" style="--d:${depth}" data-act="cv-${kind === 'file' ? 'file' : 'dir'}" data-repo="${esc(repo)}" data-path="${esc(path)}"${cur ? ' aria-current="true"' : ''}${kind === 'file' ? '' : ` aria-expanded="${open}"`}>${ic}<span class="nm">${label}</span>${extra}</button>`;
 }
 function treeHtml() {
   if (!cv.tree) return cv.treeErr ? `<p class="cv-tree-note">Couldn’t list the files: ${esc(cv.treeErr)}</p>` : `<p class="cv-tree-note"><span class="dot live accent"></span> Listing the files…</p>`;
@@ -3015,10 +3022,18 @@ function renderCodeTree() {
   const key = [cv.tree, cv.treeErr, cv.treeStale, cv.query, [...cv.open].join('|'), cv.file?.repo, cv.file?.path, tourFolder()];
   if (!treeMemo.key || key.some((v, i) => v !== treeMemo.key[i])) treeMemo = { key, html: treeHtml() };
   patch(body, treeMemo.html);
+  roveTree();
   if (cv.scrollToCurrent) {
     const cur = body.querySelector('[aria-current="true"]');
     if (cur) { cur.scrollIntoView({ block: 'nearest' }); cv.scrollToCurrent = false; }
   }
+}
+
+/** The tree is one Tab stop (the arrows move within it): the focused row, else the open file's, else the first. */
+function roveTree(to) {
+  const rows = [...$('cvTree').querySelectorAll('.cv-row')];
+  const stop = to || rows.find((r) => r === document.activeElement) || rows.find((r) => r.getAttribute('aria-current')) || rows[0];
+  for (const r of rows) r.tabIndex = r === stop ? 0 : -1;
 }
 
 function renderCodeBar() {
@@ -3027,7 +3042,7 @@ function renderCodeBar() {
   const path = segs.map((s) => `<span class="cv-seg">${esc(s)}</span>`).join('<span class="slash">/</span>');
   const n = cv.thread.length + (cv.pending ? 1 : 0);
   patch($('cvBar'), `<button class="btn ghost sm files-btn" data-act="cv-files">${icon('back', 'sm')}Files</button>
-    <div class="cv-path" title="${esc(segs.join('/'))}">${path || '<span class="cv-seg">Pick a file</span>'}</div>
+    <div class="cv-path" title="${esc(segs.join('/'))}">${path || '<span class="cv-none">Pick a file</span>'}</div>
     <div class="tools">
       ${cv.file ? `<span class="seg" role="group" aria-label="Show">${[['code', 'code', 'Code', 'The file’s code'], ['diagram', 'graph', 'Diagram', 'A diagram of the file: its structure, dependencies, calls or flow']].map(([m, ic, label, title]) => `<button type="button" data-act="cv-mode" data-mode="${m}" aria-pressed="${cv.mode === m}" aria-label="${label}" title="${title}">${icon(ic, 'sm')}<span class="lbl">${label}</span></button>`).join('')}</span>
       <button class="btn ghost sm keys-btn" data-act="cv-keys-toggle" aria-pressed="${keysShown()}" aria-label="Key parts" title="${keysShown() ? 'Hide the marks on the key parts' : 'Mark the parts of this file that matter most, with what they do and why'}">${icon('keys', 'sm')}<span class="lbl">Key parts</span></button>
@@ -3063,7 +3078,7 @@ function learnInline(t) {
   const code = (c) => `<code>${c}</code>`;
   const LINK = /^\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)$/; // the split's own link pattern, anchored: https only
   return esc(t).split(/(\[[^\]\n]+\]\(https:\/\/[^\s)]+\)|`[^`]+`)/).map((part, i) => {
-    if (!(i % 2)) return part.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    if (!(i % 2)) return part.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\s][^*\n]*?)\*(?=[\s.,;:!?)]|$)/g, '$1<em>$2</em>');
     if (part[0] === '`') return lineRef(part.slice(1, -1)) ?? code(part.slice(1, -1));
     const m = part.match(LINK);
     if (!m) return part;
@@ -3207,11 +3222,17 @@ async function loadUses() {
 const CV_TABS = ['keys', 'uses', 'ask', 'tours'];
 const CV_TAB_NAMES = { keys: 'Key parts', uses: 'Used in', ask: 'Questions', tours: 'Walkthroughs' };
 let learnMemo = { key: null, html: '' };
+/** Fades the Learn tabs' right edge while some of them are scrolled out of the column. */
+function cutTabs() {
+  const el = $('cvTabs');
+  el.classList.toggle('cut', el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+}
 function renderLearn() {
   const n = cv.thread.length + (cv.pending ? 1 : 0);
   const counts = { keys: cv.guide?.items.length, uses: cv.uses?.supported && cv.uses.users.length + cv.uses.more, ask: n };
   patch($('cvTabs'), CV_TABS.map((k) => [k, CV_TAB_NAMES[k], counts[k]]).map(([k, label, count]) =>
     `<button type="button" class="tab" role="tab" data-act="cv-tab" data-tab="${k}" aria-selected="${cv.tab === k}" aria-controls="cvLearn">${label}${count ? ` <span class="badge">${count}</span>` : ''}</button>`).join(''));
+  cutTabs();
   // markdown and highlighting are redone only when what the open tab shows changed, not on every state push
   const key = cv.tab === 'keys' ? ['keys', cv.file, cv.guide, cv.guiding, cv.guideErr, cv.pending]
     : cv.tab === 'tours' ? ['tours', tours.cur, tours.at, tours.cur ? !!tourStepHere() : JSON.stringify(tours.lists[tourRepo()]?.topics ?? null), tours.listErr, tours.opening, cv.pending, cv.tree?.length]
@@ -3368,7 +3389,13 @@ function showStep(i) {
   saveProgress();
   cv.tab = 'tours';
   const s = tourStep();
-  if (!s) { markTour(); return renderCode(); }
+  if (!s) {
+    // the end card: a tour that ended on a folder leaves the last file it showed open, not an empty editor
+    const last = cv.key ? null : data.steps.findLast((x) => x.kind !== 'folder');
+    if (!last) { markTour(); return renderCode(); }
+    placeTab(`${last.repo}\n${last.path}`, true);
+    return go(codeHash(last.repo, last.path), { replace: true });
+  }
   if (s.kind === 'folder') {
     revealInTree(s.repo, s.path, true);
     cv.scrollToCurrent = true;
@@ -3392,8 +3419,8 @@ function markTour(reveal = false) {
   const violet = range && hexVar('--violet');
   tourMarks.set(range ? [{ range, options: {
     isWholeLine: true, className: 'cv-tour-line', linesDecorationsClassName: 'cv-tour-bar',
-    overviewRuler: { color: violet, position: monaco.editor.OverviewRulerLane.Center },
-    minimap: { color: violet, position: monaco.editor.MinimapPosition.Inline },
+    overviewRuler: { color: `${violet}99`, position: monaco.editor.OverviewRulerLane.Center },
+    minimap: { color: `${violet}59`, position: monaco.editor.MinimapPosition.Inline },
   } }] : []);
   for (const fn of lensListeners) fn();
   if (!reveal || !s) return;
@@ -3432,7 +3459,8 @@ function catalogHtml() {
   const head = `<div class="tw-repo"><label for="twRepo">Walkthroughs of</label><select id="twRepo" data-act-change="tour-repo">${repos.map((r) => `<option${r === repo ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
     <p class="tw-lede">Like a senior developer sitting next to you: each one opens the folders and files that matter, in order, and says what they are for and why they are built that way.</p>`;
   if (!list) return head + (tours.listErr ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t list them: ${esc(tours.listErr)}</span><button type="button" class="btn ghost sm" data-act="tour-reload">${icon('refresh', 'sm')}Try again</button></p>` : `<p class="cg-a wait" role="status"><span class="dot live accent"></span>Listing the walkthroughs…</p>`);
-  const rows = list.topics.map((t) => {
+  // the ones there are to read come first, then the ones still to write, each in the catalogue's order
+  const rows = [...list.topics].sort((a, b) => !!b.at - !!a.at).map((t) => {
     const p = t.at ? progressOf(repo, t.id, t.at) : null;
     const done = p?.done, started = p && !done && p.seen.length;
     const mark = done ? `<span class="tw-mark done" title="Finished">${icon('check-circle', 'sm')}</span>` : `<span class="tw-mark${started ? ' started' : ''}${t.writing ? ' writing' : ''}" aria-hidden="true"></span>`;
@@ -3446,7 +3474,7 @@ function catalogHtml() {
       : `<li><div class="tw-topic">${body}${meta}</div></li>`;
   }).join('');
   return `${head}<ol class="tw-list">${rows}</ol>
-    <div class="cv-keys-foot"><p class="hint">Written by Claude once per repo and topic, then kept. Every step is checked against the files git tracks, and its lines are found again when the code changes.</p></div>`;
+    <div class="cv-keys-foot"><p class="hint">Written by Claude once per repo and topic, then kept: writing one takes a minute or two and adds to the usage at the top. Every step is checked against the files git tracks, and its lines are found again when the code changes.</p></div>`;
 }
 function playerHtml() {
   const { data } = tours.cur;
@@ -3456,7 +3484,7 @@ function playerHtml() {
   const head = `<header class="tw-head">
       <button type="button" class="btn ghost sm" data-act="tour-list">${icon('back', 'sm')}All walkthroughs</button>
       <h3>${esc(data.title)}</h3>
-      <div class="tw-progress"><span>${s ? `Step ${i + 1} of ${n}` : 'The end'}</span><div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${Math.min(i + 1, n)}"><i style="width:${(Math.min(i + 1, n) / n) * 100}%"></i></div></div>
+      <div class="tw-progress"><span>${s ? `Step ${i + 1} of ${n}` : 'The end'}</span><div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${Math.min(i + 1, n)}"><i style="transform:scaleX(${Math.min(i + 1, n) / n})"></i></div></div>
       ${data.stale ? `<p class="tw-stale">${icon('alert', 'sm')}<span class="grow">Some files changed since this was written; the lines were found again.</span><button type="button" class="btn ghost sm" data-act="tour-rewrite">Rewrite</button></p>` : ''}
       <details class="tw-steps" id="twSteps"><summary>All steps</summary><ol>${steps}</ol></details>
     </header>`;
@@ -3586,13 +3614,16 @@ function renderCodeViz() {
   vizMemo = { key, html: `${head}<div class="cv-viz-body">${body}</div>${foot}` };
   patch(el, vizMemo.html);
 }
-/** Shows the diagram of the current view, drawing it when it was never drawn (a failure waits for Try again). */
-function showCodeViz() {
+/**
+ * Shows the diagram of the current view. Switching to it never starts a model run: a view never drawn offers its Draw
+ * button. `draw`: a diagram was asked for (Diagram on a selection, a key part's view), so one never drawn is drawn.
+ */
+function showCodeViz(draw = false) {
   cv.mode = 'diagram';
   pinTab();
   renderCode();
   const view = vizView();
-  if (!cv.visuals[view] && !cv.drawing.has(view) && !cv.drawErr[view]) drawCodeViz(false);
+  if (draw && !cv.visuals[view] && !cv.drawing.has(view) && !cv.drawErr[view]) drawCodeViz(false);
 }
 /** Asks the server to draw the current view (`force`: again); the reply carries all of the file's diagrams. */
 async function drawCodeViz(force) {
@@ -3949,7 +3980,7 @@ async function findKeys(btn, force = false) {
   t.guiding = false;
   // the file changed on disk since it opened: open it as it is now, and its key parts follow
   if (out && out.blob !== f.blob) return fileChanged(t);
-  if (out) { t.guide = out; t.keyAt = null; } else {
+  if (out) { t.guide = out; t.keyAt = null; $('cvSay').textContent = `Found ${plural(out.items.length, 'key part')}.`; } else {
     t.guideErr = true;
     if (!t.guide) cv.guideOn.delete(t.key); // a failed first try isn't asked again, paid for, each time the file reopens
   }
@@ -4069,7 +4100,7 @@ function selViz() {
   if (!sel) return;
   cv.vizSel = { from: sel.from, to: sel.to, text: sel.text };
   hideSelBar();
-  showCodeViz();
+  showCodeViz(true);
 }
 /** Ask… or Teach me on the selection (from the bar or the editor's menu). */
 function selAction(teach) {
@@ -4100,7 +4131,7 @@ async function askCode(teach, btn) {
   const out = await post('/api/code/ask', { repo: f.repo, path: f.path, question, selection: sel, teach }, btn);
   if (t.file !== f) return; // opened again meanwhile
   t.pending = null;
-  if (out?.thread) t.thread = out.thread;
+  if (out?.thread) { t.thread = out.thread; $('cvSay').textContent = teach ? 'The lesson is ready under Questions.' : 'The answer is ready under Questions.'; }
   else if (!teach && cv.cur === t && !$('cvAsk').value) { $('cvAsk').value = question; t.sel = sel; } // nothing came back: the question waits to be sent again
   if (route.kind === 'code') renderCode();
 }
@@ -4111,6 +4142,9 @@ $('cvFilter').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { e.preventDefault(); $('cvTree').querySelector('.cv-row')?.focus(); }
   if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.target.value = ''; cv.query = ''; renderCodeTree(); }
 });
+$('cvTabs').addEventListener('scroll', cutTabs, { passive: true });
+addEventListener('resize', () => { if (route.kind === 'code') cutTabs(); });
+$('cvTree').addEventListener('focusin', (e) => { const row = e.target.closest('.cv-row'); if (row) roveTree(row); });
 // the tree's keys, as in an editor: up and down move, right opens a folder, left closes it or goes to its folder
 $('cvTree').addEventListener('keydown', (e) => {
   const row = e.target.closest('.cv-row');
@@ -4158,7 +4192,7 @@ const codeActions = {
   'cv-uses-again': () => { cv.usesErr = null; loadUses(); renderLearn(); },
   // a link in Learn opens its file; on a narrow screen the Learn sheet steps aside so the code shows (the link navigates)
   'cv-go': () => { if (!WIDE.matches) cv.learnOpen = false; },
-  'cv-viz-go': (el) => { if (!WIDE.matches) cv.learnOpen = false; cv.lens = el.dataset.lens; cv.vizSel = null; showCodeViz(); },
+  'cv-viz-go': (el) => { if (!WIDE.matches) cv.learnOpen = false; cv.lens = el.dataset.lens; cv.vizSel = null; showCodeViz(true); },
   'cv-use-ask': async (el) => {
     if (!cv.file || cv.pending) return;
     const draft = $('cvAsk').value; // a question being typed waits in the box, not lost to this one
@@ -4167,11 +4201,15 @@ const codeActions = {
     await askCode(false);
     if (draft.trim() && !$('cvAsk').value) $('cvAsk').value = draft;
   },
-  // the toolbar's Key parts: finds and marks them, or takes the marks off again (the list stays in Learn)
+  // the toolbar's Key parts: marks them, or takes the marks off again (the list stays in Learn); never found yet, it
+  // opens the Key parts tab, whose button starts the model run
   'cv-keys-toggle': (el, btn) => {
     if (keysShown()) { cv.guideOn.delete(cv.key); markKeys(); return renderCode(); }
     if (!WIDE.matches) cv.learnOpen = true;
-    findKeys(btn);
+    if (cv.guide || cv.guiding) return findKeys(btn);
+    cv.tab = 'keys';
+    cv.learnOpen = true;
+    renderCode();
   },
   'cv-keys': (el, btn) => findKeys(btn),
   'cv-keys-again': (el, btn) => findKeys(btn, true),

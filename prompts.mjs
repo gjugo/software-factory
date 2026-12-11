@@ -168,8 +168,12 @@ export function ceoTask({ inbox, chat, board, workers, maxWorkers }) {
   const parts = [`The board now:\n${board}`, `Agents working at once: ${workers} (max ${maxWorkers}).`];
   if (inbox.length) parts.push(`New issues to triage (each with its id in brackets: use it as "issue" in your report):\n\n${inbox.map((j) => `[${j.id ?? j.issue}] ${issueBlock(j)}`).join('\n\n---\n\n')}`);
   else parts.push('No new issues to triage.');
-  if (chat.length) parts.push(`The manager's message${chat.length > 1 ? 's' : ''} (you may file issues for what they ask):\n${chat.map((c) => `> ${c.text}`).join('\n\n')}`);
+  const quote = (t) => String(t).split('\n').map((l) => `> ${l}`).join('\n');
+  const talk = chat.filter((c) => c.mode !== 'plan');
+  const plans = chat.filter((c) => c.mode === 'plan');
+  if (talk.length) parts.push(`The manager's message${talk.length > 1 ? 's' : ''} (you may file issues for what they ask):\n${talk.map((c) => quote(c.text)).join('\n\n')}`);
   else parts.push('No message from the manager: do not file new issues.');
+  if (plans.length) parts.push(`Plan request${plans.length > 1 ? 's' : ''} from the manager (plan mode: draft the discovery questions, file nothing for ${plans.length > 1 ? 'them' : 'it'}):\n${plans.map((c) => `[plan request ${c.id}]\n${quote(c.text)}`).join('\n\n')}`);
   parts.push('Decide, then end with your JSON report.');
   return parts.join('\n\n');
 }

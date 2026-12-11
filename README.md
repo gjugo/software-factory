@@ -153,7 +153,11 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
 
 - **CEO** (`agents/ceo.md`), one per project: a read-only Claude session. It triages new issues (Ready, or Needs info
   with proposed acceptance criteria), files well-specified issues *only* when you ask in the dashboard's CEO chat
-  (with `Depends on #N` when one must land first), and sets how many agents work at once.
+  (with `Depends on #N` when one must land first), and sets how many agents work at once. Switch the chat to
+  **Plan** (or ⇧⇥ in the message box) to ask for a feature with a plan instead: the CEO reads the code and drafts a
+  few questions, each with options and its recommendation; a wizard under your message takes them one at a time
+  (your answers are kept in the browser until you file or discard them), and **File for planning** files an issue
+  labelled `factory:plan` with your request and answers, which goes straight to a planner.
 - **Plan** (`agents/planner.md`), for bigger issues you label `factory:plan` as well: after triage, an agent writes a
   plan before anyone builds it, in a read-only session: summary, open questions, approach, the work in phases (each
   a checklist of tasks that can be built, tested and merged on its own), changes by repo, API and data, UI, risks,

@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, MAX_QUESTIONS, planComment, planFromComment, planImages, planQuestions, supersededComment, withQuestions } from './plan.mjs';
-import { planTask } from './prompts.mjs';
+import { answersText, intakeIssueBody, MAX_QUESTIONS, planComment, planIntake, planFromComment, planImages, planQuestions, supersededComment, withQuestions } from './plan.mjs';
+import { ceoTask, planTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
 const PLAN = '### Summary\nAdd a filter.\n\n### Open questions\n1. Which default? A or B. Recommend A.';
@@ -155,4 +155,32 @@ test('a planner report whose plan draws a Mermaid diagram is read whole', async 
   const report = { summary: 's', plan: '### Approach\n```mermaid\nflowchart LR\n  A --> B\n```\n', questions: [] };
   assert.deepEqual(parseReport(`Planned it.\n\`\`\`json\n${JSON.stringify(report)}\n\`\`\``), report);
   assert.deepEqual(parseReport('```json\n{"a":1}```'), { a: 1 }, 'a block closed on its last line');
+});
+
+// ---------- plan mode ----------
+
+test('a plan intake keeps the CEO title and questions, and falls back to the request without them', () => {
+  const raw = { title: 'Provider rating', summary: 'rate after delivery', questions: [{ question: 'Who rates?', options: [{ label: 'Anyone' }, { label: 'Buyers' }], recommended: 1 }] };
+  const i = planIntake(raw, 'add ratings');
+  assert.equal(i.title, 'Provider rating');
+  assert.equal(i.questions[0].id, 'q1');
+  assert.equal(i.questions[0].recommended, 1);
+  const none = planIntake(undefined, 'Add a provider rating\nto order history');
+  assert.equal(none.title, 'Add a provider rating to order history');
+  assert.deepEqual(none.questions, []);
+});
+
+test('intake answers name the recommendation as the CEO’s, not the planner’s', () => {
+  const qs = planQuestions([{ question: 'Who rates?', options: [{ label: 'Anyone' }, { label: 'Buyers' }], recommended: 1 }]);
+  const text = answersText(qs, {}, '', 'the recommendation');
+  assert.match(text, /Planner decides: go with the recommendation \(\*\*B\.\*\* Buyers\)/);
+  const body = intakeIssueBody({ request: 'Add ratings', summary: 'ratings', answers: text });
+  assert.match(body, /^Add ratings\n/);
+  assert.match(body, /### Questions and answers\n\n1\. Who rates\?/);
+});
+
+test('the CEO task keeps plan requests apart from messages that may file issues', () => {
+  const task = ceoTask({ inbox: [], chat: [{ id: 'cab12', mode: 'plan', text: 'ratings\nfor providers' }], board: '(empty)', workers: 1, maxWorkers: 4 });
+  assert.match(task, /No message from the manager: do not file new issues/);
+  assert.match(task, /\[plan request cab12\]\n> ratings\n> for providers/);
 });

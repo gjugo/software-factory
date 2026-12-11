@@ -155,8 +155,13 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   with proposed acceptance criteria), files well-specified issues *only* when you ask in the dashboard's CEO chat
   (with `Depends on #N` when one must land first), and sets how many agents work at once.
 - **Plan** (`agents/planner.md`), for bigger issues you label `factory:plan` as well: after triage, an agent writes a
-  plan before anyone builds it, in a read-only session: summary, open questions (numbered, with options and a
-  recommendation), approach, changes by repo, API and data, UI, risks, out of scope, testing, review level, size.
+  plan before anyone builds it, in a read-only session: summary, open questions, approach, the work in phases (each
+  a checklist of tasks that can be built, tested and merged on its own), changes by repo, API and data, UI, risks,
+  out of scope, testing, review level, size. Mermaid diagrams show the architecture, the main request flow and any
+  new states; the dashboard and GitHub both draw them. Each open question comes with options and a recommendation,
+  and the Plan tab gives each its own answer: an option (the recommendation is picked to start with), the planner's
+  call, or your own words. **Send answers** posts them on the issue in one comment, and the planner writes the next
+  version with them; Approve instead builds it with the recommended answers.
   When the UI changes it loads `/impeccable` and makes one desktop and one mobile mockup per changed screen with
   `impeccable generate-image`, next to screenshots of the screen as it is now. The factory posts the plan on the issue
   and it waits in *Plan review*. To change it: reply on the issue, use **Revise** with a note, or **Discuss** to talk

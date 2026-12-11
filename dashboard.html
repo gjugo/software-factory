@@ -1657,16 +1657,22 @@ function mdBlocks(md, inline = mdInline) {
 // A plan's diagram: drawn by Mermaid (strict) on first sight, kept per source and colour scheme.
 const planSvg = new Map();
 
+/** What in a diagram's source could load from elsewhere: url(), HTML or SVG tags, image and shape data, escapes, links. */
+const OUTSIDE = /url\s*\(|<\s*\/?\s*(?!br\s*\/?\s*>)[a-z]|@\{|\\|href|src\s*=|(^|[^\w])\/\/[\w.-]|[a-z][\w+.-]*:\/\//i;
+
 function planDiagram(src) {
   // no config (front matter or directives), styles or click handlers: the planner's diagram is drawn as the dashboard
   // configures Mermaid, carries no CSS of its own (a url() in it would load from anywhere), and does nothing
-  const clean = src.replace(/^\s*---\n[\s\S]*?\n---[ \t]*(\n|$)/, '').split('\n')
+  const clean = src.replace(/^\s*---\n[\s\S]*?\n---[ \t]*(\n|$)/, '').replace(/%%\{[\s\S]*?\}%%/g, '').split('\n')
     .filter((l) => !/^\s*(%%\{|click\s|style\s|classDef\s|linkStyle\s)/.test(l)).join('\n');
+  // Mermaid draws in the live page to measure, so a picture or a url() in the source would load before any cleaning:
+  // a source that could reach outside the dashboard isn't drawn at all, only shown
+  if (OUTSIDE.test(clean)) return `<figure class="plan-diagram"><p class="cg-note">${icon('alert', 'sm')}<span class="grow">Not drawn: this diagram links to something outside the dashboard (a picture, a URL or a style).</span></p><pre class="code"><code>${esc(clean)}</code></pre></figure>`;
   const k = `${DARK.matches ? 'dark' : 'light'}:${clean}`;
   const r = planSvg.get(k);
   // a drawn diagram changes only this pane: the Changes view's memo stays (bump would throw it away)
-  // an image node (A@{ img: "https://…" }) would load from anywhere too: drawn without its picture
-  if (!r) drawMermaid(planSvg, k, clean, { cap: 40, done: renderDetail, post: (svg) => svg.replace(/<image\b[^>]*?(\/>|>[\s\S]*?<\/image>)/g, '') });
+  // the source filter is a first pass; what Mermaid drew is made inert whatever the source said (plainSvg)
+  if (!r) drawMermaid(planSvg, k, clean, { cap: 40, done: renderDetail, post: plainSvg });
   const body = r?.svg ? `<div class="cg-viz-canvas">${r.svg}</div>`
     : r?.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">This diagram didn’t draw: ${esc(r.error)}</span></p><pre class="code"><code>${esc(clean)}</code></pre>`
     : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Drawing…</p>';
@@ -2579,6 +2585,27 @@ function mermaidConfig() {
 const renderViz = (sk, v, go) => drawMermaid(vizSvg, sk, v.mermaid, { post: (svg) => decorateSvg(svg, v, go), cap: 24, evict: (old) => vizNodes.delete(old) });
 
 /** Draws `src` with Mermaid into `cache` under `key` ({ svg } or { error }), once at a time, then `done` re-renders. */
+/**
+ * An SVG that loads nothing and runs nothing: no element that fetches (image, img, media, frames, script, links), no
+ * href or src but a #fragment, no event handler, and no CSS that reaches out (url() to anything but #fragment,
+ * @import, escapes that could spell either). Parsed in an inert <template>, so nothing loads while it is cleaned.
+ */
+function plainSvg(svg) {
+  const t = document.createElement('template');
+  t.innerHTML = svg;
+  const LOADS = 'image, img, video, audio, source, picture, iframe, object, embed, script, a, use:not([href^="#"]):not([*|href^="#"]), animate, set, foreignObject img';
+  t.content.querySelectorAll(LOADS).forEach((n) => n.remove());
+  const reaches = (css) => /\\|@import|image-set|url\(\s*(?!['"]?#)/i.test(css);
+  for (const el of t.content.querySelectorAll('*')) {
+    for (const { name, value } of [...el.attributes]) {
+      const n = name.toLowerCase();
+      if (n.startsWith('on') || ((n === 'src' || n === 'href' || n.endsWith(':href')) && !value.trim().startsWith('#')) || reaches(value)) el.removeAttribute(name);
+    }
+  }
+  for (const st of t.content.querySelectorAll('style')) if (reaches(st.textContent)) st.remove();
+  return t.innerHTML;
+}
+
 async function drawMermaid(cache, key, src, { post = (svg) => svg, cap, evict = () => {}, done = bump }) {
   if (mermaidBusy.has(key)) return;
   mermaidBusy.add(key);

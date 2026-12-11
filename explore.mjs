@@ -819,8 +819,8 @@ export function createExplorer(deps) {
         const { text } = trackedText(tr, p);
         return text == null ? null : { file: text };
       }
-      const names = foldersOf(tr).get(p);
-      return names ? { folder: names } : null;
+      const entries = foldersOf(tr).get(p);
+      return entries ? { folder: entries } : null;
     };
   }
 
@@ -840,7 +840,7 @@ export function createExplorer(deps) {
       if (at.folder) {
         // a named entry that left the folder is left out, as placeTour does when it is written; each one kept says
         // whether it is a file or a folder, so the player needn't wait for the Code view's file list to tell
-        const children = s.children?.filter((c) => at.folder.has(c.name)).map((c) => ({ ...c, kind: at.folder.get(c.name) }));
+        const children = s.children?.flatMap((c) => (at.folder.has(c.name) ? [{ ...c, kind: at.folder.get(c.name) }] : []));
         if (children && children.length !== s.children.length) stale = true;
         steps.push(children ? { ...s, children } : s);
         continue;

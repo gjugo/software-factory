@@ -222,3 +222,8 @@ export function intakeIssueBody({ request, summary, answers, asked = true }) {
     "<sub>Asked for in plan mode on the factory dashboard: the CEO drafted the questions, the manager answered them, and a planner writes the plan before anyone builds it.</sub>",
   ]);
 }
+
+/** The last `n` chat messages, and every older plan request not filed yet: its questions don't scroll away unanswered. */
+export function recentChat(chat, n) {
+  return chat.filter((c, i) => i >= chat.length - n || (c.mode === 'plan' && !c.intake?.filed));
+}

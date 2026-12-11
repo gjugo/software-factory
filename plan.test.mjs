@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, intakeIssueBody, MAX_QUESTIONS, planComment, planIntake, planFromComment, planImages, planQuestions, supersededComment, withQuestions } from './plan.mjs';
+import { answersText, intakeIssueBody, MAX_QUESTIONS, planComment, planIntake, planFromComment, planImages, planQuestions, recentChat, supersededComment, withQuestions } from './plan.mjs';
 import { ceoTask, planTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
@@ -183,4 +183,13 @@ test('the CEO task keeps plan requests apart from messages that may file issues'
   const task = ceoTask({ inbox: [], chat: [{ id: 'cab12', mode: 'plan', text: 'ratings\nfor providers' }], board: '(empty)', workers: 1, maxWorkers: 4 });
   assert.match(task, /No message from the manager: do not file new issues/);
   assert.match(task, /\[plan request cab12\]\n> ratings\n> for providers/);
+});
+
+test('a plan request waiting for answers is kept when the chat is cut, and goes once filed', () => {
+  const chat = [{ id: 'p1', mode: 'plan', text: 'ratings', intake: { questions: [] } }, { id: 'p2', mode: 'plan', text: 'x', intake: { filed: { issue: 3 } } }];
+  for (let i = 0; i < 50; i++) chat.push({ from: 'ceo', text: `note ${i}` });
+  const kept = recentChat(chat, 40);
+  assert.equal(kept.length, 41);
+  assert.equal(kept[0].id, 'p1');
+  assert.ok(!kept.some((c) => c.id === 'p2'));
 });

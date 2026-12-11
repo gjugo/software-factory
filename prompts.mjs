@@ -87,6 +87,14 @@ export function fixTask(job, why, resumed) {
   ]);
 }
 
+/** Why a build goes back before QA (reviewgate.mjs): its adversarial review leaves out `missing`. fixTask wraps it. */
+export const reviewSendBack = (missing) =>
+  joinLines([
+    `Adversarial review incomplete: your report is missing ${missing.join(', ')}.`,
+    '',
+    'Run each missing check now, in the order your instructions give, on the code as it is on the branch (a check that edits code is followed by the checks after it). Push what they change. Update the "### Adversarial review" section of every PR body so it matches, and end with the full JSON report, with every check in "review". This round is part of the build, not a QA fix round.',
+  ]);
+
 /** Back to the developer whose build ended without a pull request but left commits on their machine. */
 export function continueTask(job, why, resumed) {
   return joinLines([
@@ -114,6 +122,7 @@ export function qaTask(job) {
     prList(job),
     job.devSummary ? `\nThe developer's summary: ${job.devSummary}` : '',
     job.devReview?.length ? `Their adversarial review (check what you can; a claim that doesn't hold is a problem):\n${job.devReview.map((r) => `- ${r.check}: ${r.result}`).join('\n')}` : '',
+    job.reviewMissing?.length ? `Their adversarial review is incomplete even after it was sent back to them once: it is missing ${job.reviewMissing.join(', ')}. Report each one the PR bodies don't show ran as a problem.` : '',
     job.assumptions?.length ? `Their assumptions:\n${job.assumptions.map((a) => `- ${a}`).join('\n')}` : '',
     job.qa?.verdict === 'fail' ? `\nThe previous QA round failed with: ${job.qa.summary}\nCheck that those problems are fixed.` : '',
     plan ? `\n${plan}\nCheck the change against it: a departure the PRs don't list under "Deviations from the approved plan" is a problem. Where it has mockups, take your screenshots of the same screens at the same sizes.` : '',

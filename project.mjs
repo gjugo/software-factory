@@ -14,8 +14,9 @@ import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS }
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
-import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
+import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
+import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
@@ -636,7 +637,7 @@ export function createProject(initialDef, ctx) {
   // ---------- build ----------
 
   function startBuild(job, agent) {
-    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0 });
+    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null });
     move(job, 'building', `${agent} is building it`);
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job),
@@ -656,7 +657,8 @@ export function createProject(initialDef, ctx) {
     job.agent = agent;
     if (report?.summary) job.devSummary = report.summary;
     if (report?.assumptions) job.assumptions = report.assumptions;
-    if (Array.isArray(report?.review)) job.devReview = report.review;
+    // a fix round (dev.md) or a send-back may report only the checks it ran: the build's other entries still stand
+    if (Array.isArray(report?.review)) job.devReview = kind === 'fix' ? mergeReview(job.devReview, report.review) : report.review;
     if (Array.isArray(report?.mergeOrder)) job.mergeOrder = report.mergeOrder;
     if (Array.isArray(report?.decisions)) job.decisions = report.decisions;
     const before = job.prHeads ?? {};
@@ -680,10 +682,17 @@ export function createProject(initialDef, ctx) {
       const continues = job.continues ?? 0;
       if (continues >= MAX_CONTINUES) return needsYou(job, `no pull request was opened${ended}, but ${what}. Try again finishes it`);
       job.continues = continues + 1;
-      return sendToFix(job, `The session ended${ended} before opening a pull request: ${what}.`);
+      return sendToFix(job, `The session ended${ended} before opening a pull request: ${what}.`, 'continue');
     }
     if (!DRY && (report?.done === false || job.prs.some((p) => p.isDraft))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
-    if (kind === 'fix' && !pushed) return needsYou(job, 'the fix session pushed nothing');
+    // a review send-back may only have run checks that changed nothing
+    if (kind === 'fix' && !pushed && job.fixKind !== 'review') return needsYou(job, 'the fix session pushed nothing');
+    // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
+    const gate = reviewGate(job, kind);
+    if (gate) job.reviewMissing = gate.missing;
+    // a QA fix round isn't gated, but a check it reports is no longer missing
+    else if (job.reviewMissing?.length) job.reviewMissing = job.reviewMissing.filter((m) => missingChecks(job.devReview).includes(m));
+    if (gate?.sendBack) return sendToFix(job, reviewSendBack(gate.missing), 'review');
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you
   }
@@ -817,8 +826,10 @@ export function createProject(initialDef, ctx) {
 
   // ---------- fix ----------
 
-  function sendToFix(job, why) {
+  /** `kind`: what the fix is for when it is part of the build ('continue', 'review'); null for a fix after it. */
+  function sendToFix(job, why, kind = null) {
     job.fixWhy = why;
+    job.fixKind = kind;
     move(job, 'fixing', oneLine(why, 120));
   }
 
@@ -931,6 +942,7 @@ export function createProject(initialDef, ctx) {
     if (report.acceptance?.length) lines.push('', '**Acceptance criteria**', ...report.acceptance.map((a) => `- ${tick(a.met)} ${a.criterion}${a.how ? ` — ${a.how}` : ''}`));
     if (job.devReview?.length) lines.push('', `**Adversarial review** (by ${job.agent ?? 'the developer'})`, ...job.devReview.map((r) => `- **${r.check ?? ''}**: ${r.result ?? ''}`.replace(/\n/g, ' ')));
     else lines.push('', '**Adversarial review**: the developer reported none');
+    if (job.reviewMissing?.length) lines.push('', `**Missing from the adversarial review** (after one send-back): ${job.reviewMissing.join(', ')}`);
     if (report.problems?.length) lines.push('', '**Problems**', ...report.problems.map((p) => `- ${p.repo ? `\`${p.repo}\` ` : ''}${p.what}${p.fix ? ` → ${p.fix}` : ''}`));
     lines.push('', `**Security review:** ${findings.length ? Object.entries(severityCounts(findings)).map(([s, n]) => `${n} ${s}`).join(', ') : 'no findings'}`);
     if (findings.length) {
@@ -1277,7 +1289,7 @@ export function createProject(initialDef, ctx) {
       // Work committed but never pushed is finished where it is, not rebuilt from the default branch.
       const what = job.agent && job.branch ? await committedWork(job.agent, job.branch) : null;
       if (!what) return move(job, 'ready', 'again, at your request');
-      sendToFix(job, `The manager asked you to finish it: ${what}, with no pull request yet.`);
+      sendToFix(job, `The manager asked you to finish it: ${what}, with no pull request yet.`, 'continue');
     },
     // For work that landed some other way (merged by hand on GitHub) or isn't wanted: the factory merges nothing.
     'POST /api/jobs/:n/close': async (b, job) => {

@@ -169,6 +169,10 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   the adversarial review (`review.md`: `/simplify`, `/code-review <level> --fix`, `/security-review`, then the tests;
   a repo's own CLAUDE.md may add to it), and opens one PR per changed repo against its default branch ("Part of
   owner/repo#N", sibling PRs, merge order).
+  It reports the checks as `review` in its JSON. A build whose `review` leaves out `/simplify`, `/code-review`,
+  `/security-review` (run, or skipped with a reason) or the tests goes back to the same developer once, naming what
+  is missing (`reviewgate.mjs`; not a QA fix round). Still incomplete the second time, it goes on to QA, which is told
+  the missing checks; QA also checks each PR body's `### Adversarial review` section against the report.
 - **QA** (`agents/qa.md`): another agent, fresh session: diffs, each repo's gates, the change exercised on its own
   stack and in a browser, screenshots, and a security review of the change (`security-rules.md` with the project's
   security notes). A confirmed Critical/High finding introduced by the change fails QA. The report goes on the issue

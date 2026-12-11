@@ -1658,12 +1658,15 @@ function mdBlocks(md, inline = mdInline) {
 const planSvg = new Map();
 
 function planDiagram(src) {
-  // no directives or click handlers: the planner's diagram is drawn as the dashboard configures Mermaid, and does nothing
-  const clean = src.split('\n').filter((l) => !/^\s*(%%\{|click\s)/.test(l)).join('\n');
+  // no config (front matter or directives), styles or click handlers: the planner's diagram is drawn as the dashboard
+  // configures Mermaid, carries no CSS of its own (a url() in it would load from anywhere), and does nothing
+  const clean = src.replace(/^\s*---\n[\s\S]*?\n---[ \t]*(\n|$)/, '').split('\n')
+    .filter((l) => !/^\s*(%%\{|click\s|style\s|classDef\s|linkStyle\s)/.test(l)).join('\n');
   const k = `${DARK.matches ? 'dark' : 'light'}:${clean}`;
   const r = planSvg.get(k);
   // a drawn diagram changes only this pane: the Changes view's memo stays (bump would throw it away)
-  if (!r) drawMermaid(planSvg, k, clean, { cap: 40, done: renderDetail });
+  // an image node (A@{ img: "https://…" }) would load from anywhere too: drawn without its picture
+  if (!r) drawMermaid(planSvg, k, clean, { cap: 40, done: renderDetail, post: (svg) => svg.replace(/<image\b[^>]*?(\/>|>[\s\S]*?<\/image>)/g, '') });
   const body = r?.svg ? `<div class="cg-viz-canvas">${r.svg}</div>`
     : r?.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">This diagram didn’t draw: ${esc(r.error)}</span></p><pre class="code"><code>${esc(clean)}</code></pre>`
     : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Drawing…</p>';
@@ -2126,7 +2129,7 @@ const actions = {
     if (!j?.plan?.ask) return;
     const k = pqKey(j);
     const answers = Object.fromEntries(j.plan.ask.map((q) => [q.id, { choice: pqPick(j, q), text: drafts[`pa:${k}:${q.id}`] || '' }]));
-    if (await post(`/api/jobs/${n}/answer-plan`, { answers, note: drafts[`pa:${k}:note`] || '' }, btn)) {
+    if (await post(`/api/jobs/${n}/answer-plan`, { version: j.plan.version, answers, note: drafts[`pa:${k}:note`] || '' }, btn)) {
       for (const d of Object.keys(drafts)) if (d.startsWith(`pa:${k}:`)) delete drafts[d];
       delete planPicks[k];
       toast(`#${n}: your answers go to the planner`);

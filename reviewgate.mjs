@@ -2,8 +2,11 @@
 // project wires it into afterDev; prompts.mjs → reviewSendBack says what the developer is told.
 import { str } from './util.mjs';
 
-/** A skip with nothing else said: "skipped", "not run", "n/a". A skip with its reason ("skipped: docs only") counts. */
-const bareSkip = (result) => /\bskip|\bnot run\b|^n\/a\b/i.test(result) && !/[a-z]{3}/i.test(result.replace(/\bskip(ped|s)?\b|\bnot run\b|\bn\/a\b/gi, ''));
+/** A result that says the check didn't run: "skipped…", "was skipped", "did not run", "n/a", "not applicable". */
+const skipped = (result) => /^\W*(?:(?:it|this|check|was|is|been|did)\s+)*(?:skip|not run|not applicable|n\/a\b)/i.test(result);
+const SKIP_WORDS = /\bskip(?:ped|ping|s)?\b|\bnot (?:run|applicable)\b|\bn\/a\b|\b(?:it|this|check|was|is|been|did)\b/gi;
+/** A skip with nothing else said ("skipped", "Skipping.", "did not run"). A skip with its reason ("skipped: docs only") counts. */
+const bareSkip = (result) => skipped(result) && !/[a-z]{3}/i.test(result.replace(SKIP_WORDS, ''));
 const REVIEWERS = /\/(simplify|code-review|security-review)\b/i;
 
 const CHECKS = [
@@ -15,15 +18,25 @@ const CHECKS = [
 
 /**
  * The checks a developer's `review` (their JSON report's list of {check, result}) leaves out, by name. An entry with
- * no result doesn't count; /security-review counts when it ran or was skipped with a reason.
+ * no result doesn't count; /security-review counts when it ran or was skipped with a reason, the others (review.md:
+ * always) only when they ran.
  */
 export function missingChecks(review) {
   const entries = (Array.isArray(review) ? review : []).map((e) => ({ check: str(e?.check), result: str(e?.result) })).filter((e) => e.result);
   return CHECKS.flatMap(({ name, is, unreasoned }) => {
     const found = entries.filter((e) => is(e.check));
     if (!found.length) return [name];
-    return unreasoned && found.every((e) => bareSkip(e.result)) ? [unreasoned] : [];
+    if (unreasoned) return found.every((e) => bareSkip(e.result)) ? [unreasoned] : [];
+    return found.every((e) => skipped(e.result)) ? [name] : [];
   });
+}
+
+/** A send-back's review on top of the build's: its entries replace those of the same check, the rest are kept. */
+export function mergeReview(before, after) {
+  // the same check by kind: "/code-review medium --fix" replaces "/code-review high --fix"
+  const kindOf = (e) => CHECKS.find((c) => c.is(str(e?.check)))?.name ?? str(e?.check);
+  const checks = new Set(after.map(kindOf));
+  return [...(Array.isArray(before) ? before : []).filter((e) => !checks.has(kindOf(e))), ...after];
 }
 
 /**

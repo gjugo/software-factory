@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { missingChecks, reviewGate } from './reviewgate.mjs';
+import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
 
 const COMPLETE = [
   { check: '/simplify', result: '2 cleanups applied' },
@@ -38,6 +38,29 @@ test('/security-review skipped with a reason counts; a bare skip does not', () =
   assert.deepEqual(missingChecks(withSec('skipped: docs and tests only, no attack surface')), []);
   assert.deepEqual(missingChecks(withSec('Skipped — pure styling')), []);
   for (const bare of ['skipped', 'Skipped.', 'not run', 'n/a']) assert.deepEqual(missingChecks(withSec(bare)), ['/security-review (skipped without a reason)'], bare);
+});
+
+test('a skip worded another way is still a bare skip', () => {
+  const withSec = (result) => [...without('/security-review'), { check: '/security-review', result }];
+  for (const bare of ['Skipping.', 'was skipped', 'did not run', 'Not applicable']) assert.deepEqual(missingChecks(withSec(bare)), ['/security-review (skipped without a reason)'], bare);
+  assert.deepEqual(missingChecks(withSec('Not run — no attack surface')), []);
+});
+
+test('/simplify, /code-review and the tests may not be skipped, even with a reason', () => {
+  const skip = (name, result) => [...without(name), { check: name, result }];
+  assert.deepEqual(missingChecks(skip('/simplify', 'skipped: small change')), ['/simplify']);
+  assert.deepEqual(missingChecks(skip('/code-review', 'not run')), ['/code-review']);
+  assert.deepEqual(missingChecks(skip('tests', 'skipped')), ['tests']);
+  assert.deepEqual(missingChecks(skip('tests', 'unit 40 ✓, e2e skipped (no stack)')), []);
+});
+
+test('a send-back’s review replaces the same checks and keeps the build’s others', () => {
+  const merged = mergeReview(without('/simplify'), [{ check: '/simplify', result: '1 cleanup' }, { check: 'tests', result: 'unit 413 ✓' }]);
+  assert.deepEqual(missingChecks(merged), []);
+  assert.equal(merged.filter((e) => e.check === 'tests').length, 1);
+  assert.deepEqual(mergeReview(null, COMPLETE), COMPLETE);
+  const relevel = mergeReview(COMPLETE, [{ check: '/code-review medium --fix', result: 'no findings' }]);
+  assert.deepEqual(relevel.filter((e) => e.check.startsWith('/code-review')).map((e) => e.check), ['/code-review medium --fix']);
 });
 
 test('test tiers named other ways count as the tests entry', () => {

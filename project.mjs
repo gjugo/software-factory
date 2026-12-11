@@ -16,7 +16,7 @@ import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
-import { reviewGate } from './reviewgate.mjs';
+import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
@@ -657,7 +657,8 @@ export function createProject(initialDef, ctx) {
     job.agent = agent;
     if (report?.summary) job.devSummary = report.summary;
     if (report?.assumptions) job.assumptions = report.assumptions;
-    if (Array.isArray(report?.review)) job.devReview = report.review;
+    // a fix round (dev.md) or a send-back may report only the checks it ran: the build's other entries still stand
+    if (Array.isArray(report?.review)) job.devReview = kind === 'fix' ? mergeReview(job.devReview, report.review) : report.review;
     if (Array.isArray(report?.mergeOrder)) job.mergeOrder = report.mergeOrder;
     if (Array.isArray(report?.decisions)) job.decisions = report.decisions;
     const before = job.prHeads ?? {};
@@ -689,6 +690,8 @@ export function createProject(initialDef, ctx) {
     // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
     const gate = reviewGate(job, kind);
     if (gate) job.reviewMissing = gate.missing;
+    // a QA fix round isn't gated, but a check it reports is no longer missing
+    else if (job.reviewMissing?.length) job.reviewMissing = job.reviewMissing.filter((m) => missingChecks(job.devReview).includes(m));
     if (gate?.sendBack) return sendToFix(job, reviewSendBack(gate.missing), 'review');
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you

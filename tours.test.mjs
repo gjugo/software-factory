@@ -255,6 +255,16 @@ test('a kept walkthrough follows the code: lines found again, a lost step left o
   assert.equal(s.calls(), 1, 'reading a walkthrough never asks the model');
 });
 
+test('a folder step says which of its entries are files and which are folders', async () => {
+  const root = { title: 'The repo', repo: 'web', path: '', kind: 'folder', say: 's', children: [{ name: 'package.json', what: 'deps' }, { name: 'src', what: 'code' }] };
+  const s = setup([root, ...STEPS.slice(0, 3)]);
+  await s.ex.writeTour({ repo: 'web', topic: 'map' });
+  await s.ex.writing('web', 'map');
+  const t = await s.ex.tour({ repo: 'web', topic: 'map' });
+  assert.deepEqual(t.steps[0].children.map((c) => [c.name, c.kind]), [['package.json', 'file'], ['src', 'folder']], 'the player needn’t wait for the file list to tell');
+  assert.deepEqual(t.steps[1].children.map((c) => c.kind), ['folder', 'folder']);
+});
+
 test('a walkthrough with too few steps in the code fails, and says why', async () => {
   const s = setup(STEPS.slice(3));
   await s.ex.writeTour({ repo: 'web', topic: 'request' });

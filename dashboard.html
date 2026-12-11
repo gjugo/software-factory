@@ -3438,12 +3438,14 @@ function docsHtml(docs) {
   return `<ul class="lesson-docs">${docs.map((d) => `<li><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${icon('external', 'sm')}<span>${esc(d.title)}</span><span class="host">${esc(host(d.url))}</span></a>${d.checked ? '' : '<span class="unchecked">Couldn’t check this link just now</span>'}</li>`).join('')}</ul>`;
 }
 const stepWhere = (s) => `${s.repo}${s.path ? `/${s.path}` : ''}`;
-/** A folder's entries the step names, each a row that opens it (a file in the preview tab, a folder in the tree). */
+/**
+ * A folder's entries the step names, each a row that opens it (a file in the preview tab, a folder in the tree). The
+ * server says which is which (`kind`): the Code view's file list may not have arrived yet on a #tour/… link.
+ */
 function childrenHtml(s) {
-  const files = new Set(cvRepo(s.repo)?.files ?? []);
   return `<ul class="tw-children">${s.children.map((c) => {
     const p = s.path ? `${s.path}/${c.name}` : c.name;
-    const file = files.has(p);
+    const file = c.kind === 'file';
     return `<li><button type="button" data-act="${file ? 'cv-file' : 'tour-dir'}" data-repo="${esc(s.repo)}" data-path="${esc(p)}" title="${file ? 'Open this file' : 'Show this folder in the tree'}">${icon(file ? 'file' : 'folder', 'sm')}<code>${esc(c.name)}${file ? '' : '/'}</code><span>${esc(c.what)}</span></button></li>`;
   }).join('')}</ul>`;
 }

@@ -83,7 +83,10 @@ export const oneLine = (s, n = 200) => {
 
 /** The JSON report an agent ends its final message with (the last ```json block), or null. */
 export function parseReport(text) {
-  const blocks = [...String(text ?? '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
+  // The block ends at a fence that starts a line: one inside a JSON string (a plan's ```mermaid) never does, its
+  // newlines being escaped. A block closed on its last line (…}```) is still read, after those.
+  const s = String(text ?? '');
+  const blocks = [...s.matchAll(/```json[ \t]*\n([\s\S]*?)```/g), ...s.matchAll(/```json[ \t]*\n([\s\S]*?)\n[ \t]*```/g)];
   for (const m of blocks.reverse()) {
     try {
       return JSON.parse(m[1]);

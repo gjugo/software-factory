@@ -116,7 +116,11 @@ test('the Open questions section is written from the list, after the Summary, in
   const text = withQuestions('### Summary\nAdd a filter.\n\n### Approach\nA query param.\n\n### Open questions\n1. stale', planQuestions(ASK));
   assert.match(text, /^### Summary\nAdd a filter\.\n\n### Open questions\n1\. \*\*Which default\?\*\* It decides the first view\.\n {3}- \*\*A\.\*\* Newest first\n {3}- \*\*B\.\*\* Oldest first: as today _\(recommended\)_\n2\. \*\*Anything to rename\?\*\*\n\n### Approach/);
   assert.doesNotMatch(text, /stale/);
-  assert.equal(withQuestions(PLAN, []), PLAN, 'no list: the text as written');
+});
+
+test('a revision with every question answered loses the Open questions section it copied forward', () => {
+  const v2 = withQuestions(`${PLAN}\n   - **A.** Newest first _(recommended)_\n\n### Approach\nA query param.`, []);
+  assert.equal(v2, '### Summary\nAdd a filter.\n\n### Approach\nA query param.');
 });
 
 test('answers read as the option picked, your words, or the planner\'s recommendation', () => {
@@ -144,4 +148,11 @@ test('a revision from the answer panel hands the planner your answers', () => {
   const t = planTask(job, { resumed: true, discuss: false, note: '', answers });
   assert.match(t, /answers to your open questions[\s\S]*→ \*\*A\.\*\* Newest first/);
   assert.match(t, /a question left to you: decide it/);
+});
+
+test('a planner report whose plan draws a Mermaid diagram is read whole', async () => {
+  const { parseReport } = await import('./util.mjs');
+  const report = { summary: 's', plan: '### Approach\n```mermaid\nflowchart LR\n  A --> B\n```\n', questions: [] };
+  assert.deepEqual(parseReport(`Planned it.\n\`\`\`json\n${JSON.stringify(report)}\n\`\`\``), report);
+  assert.deepEqual(parseReport('```json\n{"a":1}```'), { a: 1 }, 'a block closed on its last line');
 });

@@ -135,10 +135,11 @@ export function questionsMarkdown(questions) {
 
 /**
  * The plan with its "Open questions" section written from the list: the planner's own section (if it wrote one) is
- * replaced, and the section goes after the Summary. With no questions, the text is left as the planner wrote it.
+ * replaced, and the section goes after the Summary. With no questions left, the section goes: a revision that copied
+ * the last version's section forward doesn't keep questions you already answered. (An old report that only counted
+ * its questions has no list: its caller leaves its text as written.)
  */
 export function withQuestions(text, questions) {
-  if (!questions.length) return text;
   const lines = text.split('\n'); // already normalized: the caller's plan text
   const isHead = (l) => /^#{1,3}\s/.test(l);
   const kept = [];
@@ -149,6 +150,7 @@ export function withQuestions(text, questions) {
     }
     kept.push(lines[i]);
   }
+  if (!questions.length) return normalizePlan(kept.join('\n').replace(/\n{3,}/g, '\n\n'));
   const summary = kept.findIndex((l) => /^#{1,3}\s+summary\s*$/i.test(l));
   let at = 0;
   if (summary >= 0) {

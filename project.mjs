@@ -255,6 +255,7 @@ export function createProject(initialDef, ctx) {
 
   const LANDED_EVERY = 5 * 60_000;
   const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
+  const answering = new Set(); // job ids whose answers to the plan's questions are being posted right now
   let landedAt = 0;
   let landing = false; // a check still waiting on GitHub after 5 minutes: the next one doesn't start beside it
   const settled = (job) => job.run || ending.has(job.id) || ['merged', 'closed'].includes(job.column);
@@ -585,7 +586,8 @@ export function createProject(initialDef, ctx) {
     const version = (job.plan.version ?? 0) + 1;
     // The questions as a list (the answer panel's), and the plan's Open questions section written from it.
     const ask = planQuestions(report.questions, redact);
-    const text = withQuestions(normalizePlan(redact(String(report.plan))), ask);
+    const written = normalizePlan(redact(String(report.plan)));
+    const text = Array.isArray(report.questions) ? withQuestions(written, ask) : written;
 
     // Images: copied next to the QA evidence (the dashboard and the builder read them there), and uploaded for the comment.
     // One the planner kept from the last version is that version's image again: nothing copied or uploaded twice.
@@ -1262,18 +1264,30 @@ export function createProject(initialDef, ctx) {
       if (job.run || !job.plan?.text || job.prs.length || !['plan-review', 'needs-you'].includes(job.column)) throw new Error('no plan to revise');
       const note = String(b.note ?? '').trim();
       if (!note) throw new Error('say what to change');
-      job.planRequest = { note };
+      // Answers a failed session never delivered stay: their comment is the factory's, so no later session reads it.
+      job.planRequest = { answers: job.planRequest?.answers ?? '', note };
       job.planRetries = 0;
       move(job, 'planning', 'sent back with your note');
     },
     'POST /api/jobs/:n/answer-plan': async (b, job) => {
-      if (job.run || job.column !== 'plan-review' || !job.plan?.ask?.length) throw new Error('no questions wait for your answers');
+      const waiting = () => !job.run && job.column === 'plan-review' && job.plan?.ask?.length > 0;
+      if (!waiting() || answering.has(job.id)) throw new Error('no questions wait for your answers');
+      // The questions' ids are positions (q1, q2…): answers to another version would read as answers to this one.
+      const version = job.plan.version;
+      if (Number(b.version) !== version) throw new Error(`plan v${version} is not the one you answered: reload the plan`);
       const text = redact(answersText(job.plan.ask, b.answers ?? {}, String(b.note ?? '')));
-      // Posted before the move: a comment that failed leaves the plan where it was, and your answers in the form.
-      if (!DRY) await gh.comment(job.repo, job.issue, `${answersComment({ version: job.plan.version, text })}\n\n${footer('Posted')}`);
+      answering.add(job.id);
+      try {
+        // Posted before the move: a comment that failed leaves the plan where it was, and your answers in the form.
+        if (!DRY) await gh.comment(job.repo, job.issue, `${answersComment({ version, text })}\n\n${footer('Posted')}`);
+      } finally {
+        answering.delete(job.id);
+      }
+      // Approved, replied to or revised while the comment was posted: that move stands.
+      if (!waiting() || job.plan.version !== version) throw new Error(`plan v${version} moved on while your answers were posted; they are on the issue`);
       job.planRequest = { answers: text };
       job.planRetries = 0;
-      move(job, 'planning', `your answers to plan v${job.plan.version}`);
+      move(job, 'planning', `your answers to plan v${version}`);
     },
     'POST /api/jobs/:n/discuss-plan': (b, job) => {
       if (job.run || !job.plan?.text || job.column !== 'plan-review') throw new Error('no plan to discuss');

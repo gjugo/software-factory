@@ -1337,7 +1337,9 @@ function render() {
   renderList();
   renderDetail();
   renderSide();
-  if (wizardId) renderWizard();
+  // The wizard isn't drawn again on each update (its questions don't change, and a redraw would take your caret):
+  // it only closes once its request is filed or gone.
+  if (wizardId) { const c = chatMsg(wizardId); if (!c?.intake || c.intake.filed) $('intake').close(); }
 }
 
 function renderTop() {

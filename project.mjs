@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, intakeIssueBody, MAX_REQUEST, normalizePlan, planComment, planFromComment, planImages, planIntake, planQuestions, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, intakeIssueBody, MAX_REQUEST, normalizePlan, planComment, planFromComment, planImages, planIntake, planQuestions, recentChat, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -1117,7 +1117,7 @@ export function createProject(initialDef, ctx) {
     }
     if (Number.isInteger(report.workers)) ctx.setWorkers(report.workers, `${def().name}'s CEO`);
     state.chat.push({ from: 'ceo', at: Date.now(), text: report.message || res.text.replace(/```json[\s\S]*```/, '').trim() });
-    state.chat = state.chat.slice(-80);
+    state.chat = recentChat(state.chat, 80);
   }
 
   // ---------- security audit ----------
@@ -1228,7 +1228,7 @@ export function createProject(initialDef, ctx) {
       repos: d.repos.map((r) => r.github),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
       jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
-      chat: state.chat.slice(-40),
+      chat: recentChat(state.chat, 40),
       audits: state.audits,
       activity: state.activity.slice(0, 60),
     };

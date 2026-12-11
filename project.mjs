@@ -1051,6 +1051,18 @@ export function createProject(initialDef, ctx) {
     return [...jobs.map((j) => `- [${j.id}] ${ref(j)} ${j.title} — ${j.column}${j.agent ? ` (${j.agent})` : ''}${j.why ? `: ${j.why}` : ''}`), `Free agents right now (shared by every project): ${free}.`].join('\n');
   }
 
+  /** Files an issue on GitHub and puts it on the board, in `column`, with `extra` fields; returns the job. */
+  async function fileIssue(R, { title, body, labels, column, ...extra }) {
+    const num = await gh.createIssue(R, { title, body, labels });
+    const id = jobId(def(), R, num);
+    const now = Date.now();
+    state.jobs[id] = { id, repo: R, issue: num, title, body, column, ghLabels: labels, prs: [], runs: [], round: 0, createdAt: now, updatedAt: now, url: `https://github.com/${R}/issues/${num}`, ...extra };
+    if (!openIssues.has(R)) openIssues.set(R, new Set());
+    openIssues.get(R).add(num);
+    changed();
+    return state.jobs[id];
+  }
+
   async function afterCeo(res, report, inbox, chat) {
     state.ceo.lastRun = Date.now();
     if (!report) {
@@ -1090,14 +1102,10 @@ export function createProject(initialDef, ctx) {
           activity(`dry run: would file "${n.title}" in ${R}`);
           continue;
         }
-        const num = await gh.createIssue(R, { title: n.title, body, labels: [label()] });
-        refs[n.ref] = { repo: R, number: num };
-        const id = jobId(def(), R, num);
-        state.jobs[id] = { id, repo: R, issue: num, title: n.title, body, column: 'ready', repos: n.repos ?? [], prs: [], runs: [], round: 0, createdAt: Date.now(), updatedAt: Date.now(), url: `https://github.com/${R}/issues/${num}` };
-        if (!openIssues.has(R)) openIssues.set(R, new Set());
-        openIssues.get(R).add(num);
-        checkBlockers(state.jobs[id]);
-        activity(`${ref(state.jobs[id])} filed by the CEO: ${n.title}`);
+        const j = await fileIssue(R, { title: n.title, body, labels: [label()], column: 'ready', repos: n.repos ?? [] });
+        refs[n.ref] = { repo: R, number: j.issue };
+        checkBlockers(j);
+        activity(`${ref(j)} filed by the CEO: ${n.title}`);
       }
     }
     for (const d of report.setDependencies ?? []) {
@@ -1244,13 +1252,12 @@ export function createProject(initialDef, ctx) {
       if (!text) throw new Error('empty message');
       if (text.length > MAX_REQUEST) throw new Error(`the message is longer than ${MAX_REQUEST} characters`);
       // Plan mode: the CEO drafts questions instead of filing issues, and the answers become an issue with a plan first.
-      const mode = b.mode === 'plan' ? { id: `c${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`, mode: 'plan' } : {};
+      const mode = b.mode === 'plan' ? { id: crypto.randomUUID(), mode: 'plan' } : {};
       state.chat.push({ ...mode, from: 'manager', at: Date.now(), text, handled: false });
     },
     'POST /api/ceo/intake': async (b) => {
       const c = state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan');
-      const open = () => c?.intake && !c.intake.filed;
-      if (!open() || intaking.has(c.id)) throw new Error(c?.intake?.filed ? 'this plan request is filed already' : 'no questions wait for this request');
+      if (!c?.intake || c.intake.filed || intaking.has(c.id)) throw new Error(c?.intake?.filed ? 'this plan request is filed already' : 'no questions wait for this request');
       const { title, summary, questions } = c.intake;
       const answers = redact(answersText(questions, b.answers ?? {}, String(b.note ?? ''), 'the recommendation').trim());
       const body = intakeIssueBody({ request: redact(c.text), summary, answers, asked: questions.length > 0 });
@@ -1262,14 +1269,11 @@ export function createProject(initialDef, ctx) {
       }
       intaking.add(c.id);
       try {
-        const num = await gh.createIssue(R, { title, body, labels: [label(), PLAN_LABEL()] });
-        const id = jobId(def(), R, num);
-        c.intake.filed = { id, issue: num, at: Date.now() };
-        state.jobs[id] = { id, repo: R, issue: num, title, body, column: 'inbox', ghLabels: [label(), PLAN_LABEL()], triageNote: summary, prs: [], runs: [], round: 0, createdAt: Date.now(), updatedAt: Date.now(), url: `https://github.com/${R}/issues/${num}` };
-        if (!openIssues.has(R)) openIssues.set(R, new Set());
-        openIssues.get(R).add(num);
-        move(state.jobs[id], 'planning', 'asked for in plan mode: a planner writes the plan');
-        return { notice: `Filed ${ref(state.jobs[id])}: a planner writes the plan`, issue: id };
+        // Straight to Planning: you asked for the plan, and your answers are its triage.
+        const j = await fileIssue(R, { title, body, labels: [label(), PLAN_LABEL()], column: 'inbox', triageNote: summary });
+        c.intake.filed = { id: j.id, issue: j.issue, at: Date.now() };
+        move(j, 'planning', 'asked for in plan mode: a planner writes the plan');
+        return { notice: `Filed ${ref(j)}: a planner writes the plan`, issue: j.id };
       } finally {
         intaking.delete(c.id);
       }

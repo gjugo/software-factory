@@ -14,9 +14,9 @@ import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS }
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
 import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
-import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
+import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
-import { reviewGate, sendBackWhy } from './reviewgate.mjs';
+import { reviewGate } from './reviewgate.mjs';
 import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
@@ -637,7 +637,7 @@ export function createProject(initialDef, ctx) {
   // ---------- build ----------
 
   function startBuild(job, agent) {
-    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewSentBack: false, reviewMissing: [], fixKind: null });
+    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null });
     move(job, 'building', `${agent} is building it`);
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job),
@@ -688,11 +688,8 @@ export function createProject(initialDef, ctx) {
     if (kind === 'fix' && !pushed && job.fixKind !== 'review') return needsYou(job, 'the fix session pushed nothing');
     // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
     const gate = reviewGate(job, kind);
-    if (gate.gated) job.reviewMissing = gate.missing;
-    if (gate.sendBack) {
-      job.reviewSentBack = true;
-      return sendToFix(job, sendBackWhy(gate.missing), 'review');
-    }
+    if (gate) job.reviewMissing = gate.missing;
+    if (gate?.sendBack) return sendToFix(job, reviewSendBack(gate.missing), 'review');
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you
   }

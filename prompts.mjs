@@ -87,6 +87,14 @@ export function fixTask(job, why, resumed) {
   ]);
 }
 
+/** Why a build goes back before QA (reviewgate.mjs): its adversarial review leaves out `missing`. fixTask wraps it. */
+export const reviewSendBack = (missing) =>
+  joinLines([
+    `Adversarial review incomplete: your report is missing ${missing.join(', ')}.`,
+    '',
+    'Run each missing check now, in the order your instructions give, on the code as it is on the branch (a check that edits code is followed by the checks after it). Push what they change. Update the "### Adversarial review" section of every PR body so it matches, and end with the full JSON report, with every check in "review". This round is part of the build, not a QA fix round.',
+  ]);
+
 /** Back to the developer whose build ended without a pull request but left commits on their machine. */
 export function continueTask(job, why, resumed) {
   return joinLines([

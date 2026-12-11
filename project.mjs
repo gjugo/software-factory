@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, normalizePlan, planComment, planFromComment, planImages, planQuestions, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, intakeIssueBody, MAX_REQUEST, normalizePlan, planComment, planFromComment, planImages, planIntake, planQuestions, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -256,6 +256,7 @@ export function createProject(initialDef, ctx) {
   const LANDED_EVERY = 5 * 60_000;
   const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
   const answering = new Set(); // job ids whose answers to the plan's questions are being posted right now
+  const intaking = new Set(); // plan requests from the chat being filed as issues right now
   let landedAt = 0;
   let landing = false; // a check still waiting on GitHub after 5 minutes: the next one doesn't start beside it
   const settled = (job) => job.run || ending.has(job.id) || ['merged', 'closed'].includes(job.column);
@@ -1058,6 +1059,8 @@ export function createProject(initialDef, ctx) {
       return;
     }
     for (const c of chat) c.handled = true;
+    // Plan requests: the CEO's questions wait in the chat for your answers (none drafted: you can still file it).
+    for (const c of chat.filter((x) => x.mode === 'plan')) c.intake = planIntake((Array.isArray(report.intake) ? report.intake : []).find((i) => String(i?.request) === c.id), c.text, redact);
     for (const t of report.triage ?? []) {
       const j = state.jobs[String(t.issue)];
       if (!j || j.column !== 'inbox') continue;
@@ -1075,7 +1078,7 @@ export function createProject(initialDef, ctx) {
       }
     }
     // New work only when you asked for it in this run (the original factory's rule).
-    if (chat.length && report.newIssues?.length) {
+    if (chat.some((c) => c.mode !== 'plan') && report.newIssues?.length) {
       const refs = {}; // the CEO's ref → { repo, number } of the issue filed for it
       const repos = issueRepos(def());
       for (const n of report.newIssues.slice(0, 8)) {
@@ -1237,8 +1240,39 @@ export function createProject(initialDef, ctx) {
       activity(state.paused ? 'paused: no new sessions start on this project' : 'resumed');
     },
     'POST /api/ceo': (b) => {
-      if (!String(b.text ?? '').trim()) throw new Error('empty message');
-      state.chat.push({ from: 'manager', at: Date.now(), text: String(b.text).trim(), handled: false });
+      const text = String(b.text ?? '').trim();
+      if (!text) throw new Error('empty message');
+      if (text.length > MAX_REQUEST) throw new Error(`the message is longer than ${MAX_REQUEST} characters`);
+      // Plan mode: the CEO drafts questions instead of filing issues, and the answers become an issue with a plan first.
+      const mode = b.mode === 'plan' ? { id: `c${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`, mode: 'plan' } : {};
+      state.chat.push({ ...mode, from: 'manager', at: Date.now(), text, handled: false });
+    },
+    'POST /api/ceo/intake': async (b) => {
+      const c = state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan');
+      const open = () => c?.intake && !c.intake.filed;
+      if (!open() || intaking.has(c.id)) throw new Error(c?.intake?.filed ? 'this plan request is filed already' : 'no questions wait for this request');
+      const { title, summary, questions } = c.intake;
+      const answers = redact(answersText(questions, b.answers ?? {}, String(b.note ?? ''), 'the recommendation').trim());
+      const body = intakeIssueBody({ request: redact(c.text), summary, answers, asked: questions.length > 0 });
+      const R = issueRepos(def())[0];
+      if (DRY) {
+        c.intake.filed = { dry: true, at: Date.now() };
+        activity(`dry run: would file "${title}" in ${R} for a plan`);
+        return;
+      }
+      intaking.add(c.id);
+      try {
+        const num = await gh.createIssue(R, { title, body, labels: [label(), PLAN_LABEL()] });
+        const id = jobId(def(), R, num);
+        c.intake.filed = { id, issue: num, at: Date.now() };
+        state.jobs[id] = { id, repo: R, issue: num, title, body, column: 'inbox', ghLabels: [label(), PLAN_LABEL()], triageNote: summary, prs: [], runs: [], round: 0, createdAt: Date.now(), updatedAt: Date.now(), url: `https://github.com/${R}/issues/${num}` };
+        if (!openIssues.has(R)) openIssues.set(R, new Set());
+        openIssues.get(R).add(num);
+        move(state.jobs[id], 'planning', 'asked for in plan mode: a planner writes the plan');
+        return { notice: `Filed ${ref(state.jobs[id])}: a planner writes the plan`, issue: id };
+      } finally {
+        intaking.delete(c.id);
+      }
     },
     'POST /api/poll': () => void poll(),
     'POST /api/audit': () => {

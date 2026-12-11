@@ -395,6 +395,21 @@ Opened from the overflow menu (`#code/<repo>/<path>[:line]`). The issue list and
 ### Side panel
 CEO, activity, sessions and security tabs, a scrolling body and a chat composer. Chat bubbles are 10px-rounded; the owner's sit right on the teal wash, the CEO's left on the violet wash with a 2px violet edge. Activity and run rows are hairline-divided grids.
 
+### Plan mode (CEO chat)
+The composer's foot holds a **Chat / Plan** segmented control (⇧⇥ in the textarea switches), a one-line 11.5px hint and
+the primary button, which reads **Plan it** in Plan mode, where the textarea keeps an accent border. A plan request's
+bubble carries a small teal **Plan** badge. Under it, an 8px hairline card: while the CEO drafts, a dashed violet card
+with the typing dots ("The CEO is reading the code…"); then the title in 650, the question count and the CEO's one-line
+summary in ink 2, and a small primary **Answer questions** (**Continue, 2 of 5** or **Review and file** once started,
+with a ghost **Discard answers**); once filed, a green check and "Filed as #N · Planning" linking to the issue.
+
+The wizard is a native `dialog` (600px, 10px radius, float shadow; full screen on phones): a head with the title in
+650 / 15px, a ghost close, and *Question 2 of 5* beside a 3px teal progress bar (the owner's progress, so teal); one
+question per step in the Open questions row (question at 15px, options as full-width radio rows, the violet
+Recommended badge, *Let the planner decide*, a box for your own words); a hairline foot with ghost **Back**, a hint
+(⌘↵ next · Esc keeps your answers) and primary **Next** / **Review**. The review step shows the request, a hairline
+list of each question with its answer in ink 2 and a ghost **Change**, an optional note, and primary **File for planning**.
+
 ### Inputs
 Textarea, select and text fields share the button's radius on the surface, with the `line-control` border; focus turns the border accent with a 3px teal-wash halo.
 

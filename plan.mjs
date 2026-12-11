@@ -169,7 +169,7 @@ export const MAX_NOTE = 4000;
  * with choice an option's index, 'planner' (the planner decides: its recommendation, or its call) or null (nothing
  * picked: the same). Throws on an answer that names no question or option, so a stale form isn't read as something else.
  */
-export function answersText(questions, answers = {}, note = '') {
+export function answersText(questions, answers = {}, note = '', rec = 'your recommendation') {
   if (answers === null || typeof answers !== 'object' || Array.isArray(answers)) throw new Error('answers must be an object');
   for (const id of Object.keys(answers)) if (!questions.some((q) => q.id === id)) throw new Error(`no question ${id}: reload the plan`);
   if (String(note).length > MAX_NOTE) throw new Error(`the note is longer than ${MAX_NOTE} characters`);
@@ -179,21 +179,46 @@ export function answersText(questions, answers = {}, note = '') {
     if (text.length > MAX_ANSWER) throw new Error(`answer ${i + 1} is longer than ${MAX_ANSWER} characters`);
     const choice = a.choice == null || a.choice === 'planner' ? null : a.choice;
     if (choice !== null && !(Number.isInteger(choice) && choice >= 0 && choice < q.options.length)) throw new Error(`answer ${i + 1} picks no option: reload the plan`);
-    const picked = choice === null ? '' : `**${LETTERS[choice]}.** ${q.options[choice].label}${choice === q.recommended ? ' (your recommendation)' : ''}`;
-    return `${i + 1}. ${q.question}\n   → ${answerLine(q, picked, text.replace(/\s*\n\s*/g, ' '))}`;
+    const picked = choice === null ? '' : `**${LETTERS[choice]}.** ${q.options[choice].label}${choice === q.recommended ? ` (${rec})` : ''}`;
+    return `${i + 1}. ${q.question}\n   → ${answerLine(q, picked, text.replace(/\s*\n\s*/g, ' '), rec)}`;
   });
   const extra = String(note ?? '').trim();
   return joinLines([...items, extra ? `\nAnything else: ${extra}` : '']);
 }
 
 /** One answer: the option picked and your words, either, or the planner's call. */
-function answerLine(q, picked, said) {
+function answerLine(q, picked, said, rec) {
   if (picked && said) return `${picked}. ${said}`;
   if (picked || said) return picked || said;
-  return q.recommended === null ? 'Planner decides' : `Planner decides: go with your recommendation (**${LETTERS[q.recommended]}.** ${q.options[q.recommended].label})`;
+  return q.recommended === null ? 'Planner decides' : `Planner decides: go with ${rec} (**${LETTERS[q.recommended]}.** ${q.options[q.recommended].label})`;
 }
 
 /** The comment your answers are posted as on the issue. */
 export function answersComment({ version, text, by = 'the manager' }) {
   return joinLines([`## Answers to plan v${version}`, '', `<sub>From ${by}, on the factory dashboard. The planner writes the next version with them.</sub>`, '', text]);
+}
+
+// ---------- plan mode: a feature asked for in the CEO chat ----------
+
+export const MAX_REQUEST = 8000;
+const MAX_TITLE = 120;
+
+/**
+ * What the CEO drafted for a plan request in the chat: a title for the issue, a line on what it understood, and its
+ * discovery questions (as the planner's). Nothing usable from the CEO: the request's first line, and no questions.
+ */
+export function planIntake(raw, request, clean = (s) => s) {
+  const title = clean(oneLine(raw?.title ?? '', MAX_TITLE)) || clean(oneLine(request, MAX_TITLE)) || 'A feature from the CEO chat';
+  return { title, summary: clean(oneLine(raw?.summary ?? '', 600)), questions: planQuestions(raw?.questions, clean) };
+}
+
+/** The issue a finished intake is filed as: your request, then the questions with your answers. */
+export function intakeIssueBody({ request, summary, answers, asked = true }) {
+  return joinLines([
+    String(request).trim(),
+    summary ? `\n**As the CEO understood it:** ${summary}` : '',
+    answers ? `\n### ${asked ? 'Questions and answers' : 'More from the manager'}\n\n${answers}` : '',
+    '',
+    "<sub>Asked for in plan mode on the factory dashboard: the CEO drafted the questions, the manager answered them, and a planner writes the plan before anyone builds it.</sub>",
+  ]);
 }

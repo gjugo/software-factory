@@ -404,6 +404,49 @@
   .placeholder.inline { height: auto; padding-top: 40px; }
   .audit + .audit { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 
+  /* plan mode: the composer's switch, the card under a plan request, the wizard */
+  .composer .row2 .hint { min-width: 0; overflow: hidden; font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+  .composer.plan textarea { border-color: var(--accent); }
+  .msg .who .badge { height: 16px; margin-right: 6px; padding: 0 6px; font-size: var(--fs-2xs); vertical-align: 1px; }
+  .intake { margin: -4px 0 14px auto; max-width: 92%; padding: 11px 13px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
+  .intake h4 { margin: 0; font-size: var(--fs-base); font-weight: 650; text-wrap: pretty; }
+  .intake p { margin: 3px 0 0; color: var(--text-2); font-size: var(--fs-md); text-wrap: pretty; }
+  .intake .actions { margin-top: 10px; }
+  .intake.wait, .intake.done { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-md); }
+  .intake.wait { color: var(--agent); border-style: dashed; }
+  dialog.wizard { width: min(600px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 48px)); padding: 0; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  dialog.wizard::backdrop { background: var(--backdrop); }
+  dialog.wizard[open] { display: flex; flex-direction: column; }
+  .wz { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .wz-head { padding: 16px 16px 14px 20px; border-bottom: 1px solid var(--line); }
+  .wz-title { display: flex; align-items: flex-start; gap: 12px; }
+  .wz-title h2 { flex: 1; margin: 4px 0 0; font-size: var(--fs-xl); font-weight: 650; text-wrap: balance; }
+  .wz-step { display: flex; align-items: center; gap: 12px; margin: 8px 4px 0 0; font-size: var(--fs-sm); color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .wz-bar { flex: 1; height: 3px; overflow: hidden; background: var(--surface-2); border-radius: var(--r-2xs); }
+  .wz-bar i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform var(--dur-4) var(--ease); }
+  .wz-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; }
+  .wz-q { list-style: none; margin: 0; padding: 0; }
+  .wz-q .pq-q { font-size: var(--fs-xl); }
+  .wz-q .pq-body { margin-left: 0; max-width: none; }
+  .wz-q .pq-why { margin-top: 4px; }
+  .wz-q .pq-choices { margin-top: 14px; }
+  .wz-q .pq-body textarea { margin-top: 10px; }
+  .wz-req h3, .wz-note { display: block; margin: 0 0 4px; font-size: var(--fs-sm); font-weight: 550; color: var(--text-2); }
+  .wz-req p { margin: 0 0 16px; color: var(--text); white-space: pre-wrap; word-break: break-word; max-height: 7.5em; overflow-y: auto; }
+  .wz-sum { margin: 0 0 16px; }
+  .wz-sum > li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
+  .wz-sum .grow { min-width: 0; }
+  .wz-sum-q { margin: 0; font-weight: 550; text-wrap: pretty; }
+  .wz-sum-a { margin: 2px 0 0; color: var(--text-2); font-size: var(--fs-md); word-break: break-word; }
+  .wz-sum .btn { flex: none; margin-top: -2px; }
+  .wz-body > textarea { margin-bottom: 8px; }
+  .wz-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
+  .wz-foot .hint { font-size: var(--fs-xs); text-align: right; }
+  @media (prefers-reduced-motion: reduce) { .wz-bar i { transition: none; } }
+  @media (max-width: 767px) {
+    dialog.wizard { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+    .wz-body { padding: 16px; } .wz-head { padding-left: 16px; } .wz-foot { padding: 10px 16px; } .wz-foot .hint { display: none; }
+  }
   /* menu, dialog, toasts */
   .menu { position: fixed; inset: 46px 8px auto auto; margin: 0; padding: 4px; min-width: 200px; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-md); box-shadow: var(--shadow); }
   .menu-info { display: none; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: var(--fs-sm); }
@@ -1045,12 +1088,15 @@
       <div class="side-body" id="sideBody"></div>
       <div class="composer" id="composer">
         <label class="sr" for="ceoText">Message the CEO</label>
-        <textarea id="ceoText" rows="3" placeholder="Ask the CEO for work, or how things stand"></textarea>
-        <div class="row2"><span class="hint">⌘↵ to send</span><button class="btn primary" data-act="ceo-send"><svg class="icon sm"><use href="#i-send"/></svg>Send</button></div>
+        <textarea id="ceoText" rows="3" placeholder="Ask the CEO for work, or how things stand" aria-describedby="ceoKeys"></textarea>
+        <div class="row2"><span class="seg" id="ceoMode" role="group" aria-label="Mode"><button type="button" data-act="ceo-mode" data-mode="chat" aria-pressed="true" title="Ask for work or news: the CEO may file issues">Chat</button><button type="button" data-act="ceo-mode" data-mode="plan" aria-pressed="false" title="Ask for a feature with a plan: questions first, then a planner writes the plan">Plan</button></span>
+          <span class="hint grow" id="ceoKeys">⇧⇥ mode · ⌘↵ sends</span><button class="btn primary" data-act="ceo-send"><svg class="icon sm"><use href="#i-send"/></svg><span id="ceoSendLbl">Send</span></button></div>
       </div>
     </aside>
   </div>
 </div>
+
+<dialog class="wizard" id="intake" aria-labelledby="izTitle"><div class="wz" id="izBody"></div></dialog>
 
 <dialog class="confirm" id="confirm">
   <form method="dialog">
@@ -1289,6 +1335,7 @@ function render() {
   renderList();
   renderDetail();
   renderSide();
+  if (wizard) renderWizard();
 }
 
 function renderTop() {
@@ -1547,17 +1594,25 @@ function questionsPanel(j) {
 }
 
 function questionRow(j, q, i) {
-  const pick = pqPick(j, q), k = pqKey(j), qid = `pq-${domId(j.id)}-${q.id}`;
+  const k = pqKey(j), d = `pa:${k}:${q.id}`;
+  return questionField(q, i, { name: `pq-${domId(j.id)}-${q.id}`, pick: pqPick(j, q), act: 'pq-pick', data: `data-n="${esc(j.id)}" data-q="${esc(q.id)}"`, text: drafts[d] || '', textAttrs: `data-draft="${esc(d)}"` });
+}
+
+/**
+ * One question answered in place, for the Plan tab and the plan-mode wizard: its options as radios (`act` on each, with
+ * `data`), "Let the planner decide", and a box for your own words (`textAttrs` on it).
+ */
+function questionField(q, i, { name, pick, act, data, text, textAttrs }) {
   const choice = (val, label, detail, rec) => `<label class="pq-choice">
-      <input type="radio" name="${qid}" value="${val}" data-act-input="pq-pick" data-n="${esc(j.id)}" data-q="${esc(q.id)}"${pick === val ? ' checked' : ''}>
+      <input type="radio" name="${name}" value="${val}" data-act-input="${act}" ${data}${pick === val ? ' checked' : ''}>
       <span class="grow"><span class="pq-label">${label}</span>${detail ? `<span class="pq-detail">${esc(detail)}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
-  const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, its recommendation` : 'It makes the call and says why in the plan';
-  const choices = q.options.length ? `<div class="pq-choices" role="radiogroup" aria-labelledby="${qid}">
+  const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, the recommendation` : 'It makes the call and says why in the plan';
+  const choices = q.options.length ? `<div class="pq-choices" role="radiogroup" aria-labelledby="${name}">
       ${q.options.map((o, c) => choice(c, `<span class="pq-key">${PQ_KEYS[c]}</span>${esc(o.label)}`, o.detail, c === q.recommended)).join('')}
       ${choice('planner', 'Let the planner decide', planner, false)}</div>` : '';
-  return `<li><p class="pq-q" id="${qid}"><span class="pq-n">${i + 1}</span><span>${esc(q.question)}</span></p>
+  return `<li><p class="pq-q" id="${name}"><span class="pq-n">${i + 1}</span><span>${esc(q.question)}</span></p>
     <div class="pq-body">${q.why ? `<p class="pq-why">${esc(q.why)}</p>` : ''}${choices}
-      <textarea rows="${q.options.length ? 1 : 2}" data-draft="pa:${esc(k)}:${esc(q.id)}" aria-label="Your answer to question ${i + 1}" placeholder="${q.options.length ? 'Add detail, or write your own answer' : 'Your answer; empty lets the planner decide'}">${esc(drafts[`pa:${k}:${q.id}`] || '')}</textarea></div></li>`;
+      <textarea rows="${q.options.length ? 1 : 2}" ${textAttrs} aria-label="Your answer to question ${i + 1}" placeholder="${q.options.length ? 'Add detail, or write your own answer' : 'Your answer; empty lets the planner decide'}">${esc(text)}</textarea></div></li>`;
 }
 
 // ---------- markdown ----------
@@ -2018,7 +2073,8 @@ function renderSide() {
   if (sideTab === 'ceo') {
     const html = S.chat.map((c) => {
       const me = c.from === 'manager';
-      return `<div class="msg ${me ? 'manager' : 'ceo'}"><div class="who">${me ? 'You' : 'CEO'} · ${when(c.at)}${me && c.handled === false ? ' · waiting for the CEO' : ''}</div><div class="text">${esc(c.text)}</div></div>`;
+      const plan = c.mode === 'plan';
+      return `<div class="msg ${me ? 'manager' : 'ceo'}"><div class="who">${plan ? '<span class="badge accent">Plan</span>' : ''}${me ? 'You' : 'CEO'} · ${when(c.at)}${me && c.handled === false && !plan ? ' · waiting for the CEO' : ''}</div><div class="text">${esc(c.text)}</div></div>${plan ? intakeCard(c) : ''}`;
     }).join('') || placeholder('chat', 'Ask the CEO for work', 'For example "add a provider rating to order history": it files well-specified issues, triages new factory issues and sizes the team.');
     if (side._html === html) return;
     const wasBottom = !side._html || side.scrollHeight - side.scrollTop - side.clientHeight < 60;
@@ -2053,6 +2109,128 @@ function setPanel(open, remember = true) {
 }
 const panelPref = () => docked() && store.get('factory.panel') !== '0';
 WIDE.addEventListener('change', () => setPanel(panelPref(), false));
+
+// ---------- plan mode: a feature with a plan, asked for in the CEO chat ----------
+// In Plan mode a message asks the CEO for discovery questions instead of issues. They wait under your message; the
+// wizard takes them one at a time (your answers kept in this browser until you file or discard them), and filing makes
+// an issue that a planner plans before anyone builds it.
+
+let ceoMode = store.get('factory.ceoMode') === 'plan' ? 'plan' : 'chat';
+let wizard = null; // { id } of the plan request whose questions are open in the wizard
+const izName = (id) => `intake.${id}`; // kept as factory.intake.<id>.<project>
+const izDraft = (id) => ({ step: 0, picks: {}, texts: {}, note: '', ...pstore.get(izName(id), {}) });
+const izSave = (id, d) => pstore.set(izName(id), d);
+const izForget = (id) => { try { localStorage.removeItem(`factory.${izName(id)}.${PROJECT}`); } catch {} };
+const izStarted = (id) => { const d = pstore.get(izName(id), null); return !!d && (d.step > 0 || Object.keys(d.picks || {}).length > 0 || Object.values(d.texts || {}).some(Boolean) || !!d.note); };
+const izPick = (d, q) => d.picks[q.id] ?? (q.recommended ?? 'planner');
+const chatMsg = (id) => S?.chat.find((c) => c.id === id);
+
+function setCeoMode(mode) {
+  ceoMode = mode;
+  store.set('factory.ceoMode', mode);
+  const plan = mode === 'plan';
+  $('composer').classList.toggle('plan', plan);
+  for (const b of $('ceoMode').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  $('ceoText').placeholder = plan ? 'Describe the feature: the CEO asks a few questions, then a planner writes the plan' : 'Ask the CEO for work, or how things stand';
+  $('ceoSendLbl').textContent = plan ? 'Plan it' : 'Send';
+}
+
+/** Under a plan request: the CEO drafting its questions, the questions waiting for you, or the issue it became. */
+function intakeCard(c) {
+  if (!c.intake) return c.handled === false ? '<div class="intake wait"><span class="dot typing"></span>The CEO is reading the code to draft its questions</div>' : '';
+  const { title, summary, questions, filed } = c.intake;
+  if (filed) {
+    const j = filed.id && job(filed.id);
+    return `<div class="intake done">${icon('check', 'sm ok')}<span class="grow">${filed.dry ? 'Dry run: no issue was filed' : j ? `Filed as <button class="linkish" data-act="issue" data-n="${esc(j.id)}">${esc(ref(j))}</button> · ${esc(STATES[j.column]?.[0] ?? j.column)}` : `Filed as #${esc(filed.issue)}`}</span></div>`;
+  }
+  const n = questions.length, started = izStarted(c.id), step = Math.min(izDraft(c.id).step, n);
+  const go = !n ? 'Review and file' : !started ? 'Answer questions' : step >= n ? 'Review and file' : `Continue, ${step + 1} of ${n}`;
+  return `<div class="intake"><h4>${esc(title)}</h4>
+    <p>${n ? `${plural(n, 'question')} before a planner starts.` : 'The CEO has no questions: file it and a planner writes the plan.'}${summary ? ` ${esc(summary)}` : ''}</p>
+    <div class="actions"><button class="btn primary sm" data-act="iz-open" data-c="${esc(c.id)}">${go}</button>${started ? `<button class="btn ghost sm" data-act="iz-discard" data-c="${esc(c.id)}">Discard answers</button>` : ''}</div></div>`;
+}
+
+/** What an answer reads as on the review step. */
+function izAnswer(q, d) {
+  const pick = izPick(d, q), said = (d.texts[q.id] || '').trim();
+  const picked = pick === 'planner' ? '' : `${PQ_KEYS[pick]}. ${q.options[pick]?.label ?? ''}`;
+  if (picked || said) return [picked, said].filter(Boolean).join(': ');
+  return q.recommended !== null ? `The planner decides (it goes with ${PQ_KEYS[q.recommended]}, the recommendation)` : 'The planner decides';
+}
+
+function renderWizard() {
+  const dlg = $('intake'), c = wizard && chatMsg(wizard.id);
+  if (!c?.intake || c.intake.filed) { wizard = null; if (dlg.open) dlg.close(); return; }
+  const qs = c.intake.questions, d = izDraft(c.id), n = qs.length;
+  const step = Math.min(d.step, n), review = step === n, cid = esc(c.id);
+  const head = `<header class="wz-head"><div class="wz-title"><h2 id="izTitle">${esc(c.intake.title)}</h2>
+      <button type="button" class="btn ghost icon-only" data-act="iz-close" aria-label="Close; your answers are kept">${icon('x')}</button></div>
+    ${n ? `<div class="wz-step"><span>${review ? 'Review' : `Question ${step + 1} of ${n}`}</span><span class="wz-bar" role="progressbar" aria-label="Questions answered" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${step}"><i style="transform: scaleX(${n ? step / n : 1})"></i></span></div>` : ''}</header>`;
+  let body, foot;
+  if (!review) {
+    const q = qs[step];
+    body = `<ol class="wz-q" start="${step + 1}">${questionField(q, step, { name: `iz-${domId(c.id)}-${q.id}`, pick: izPick(d, q), act: 'iz-pick', data: `data-c="${cid}" data-q="${esc(q.id)}"`, text: d.texts[q.id] || '', textAttrs: `data-act-input="iz-text" data-c="${cid}" data-q="${esc(q.id)}"` })}</ol>`;
+    foot = `${step ? `<button type="button" class="btn ghost" data-act="iz-step" data-c="${cid}" data-step="${step - 1}">${icon('back', 'sm')}Back</button>` : ''}<span class="hint grow">⌘↵ next · Esc keeps your answers</span>
+      <button type="button" class="btn primary" data-act="iz-step" data-c="${cid}" data-step="${step + 1}">${step + 1 === n ? 'Review' : 'Next'}</button>`;
+  } else {
+    body = `<section class="wz-req"><h3>Your request</h3><p>${esc(c.text)}</p></section>
+      ${n ? `<ol class="pq-list wz-sum">${qs.map((q, i) => `<li><span class="pq-n">${i + 1}</span><div class="grow"><p class="wz-sum-q">${esc(q.question)}</p><p class="wz-sum-a">${esc(izAnswer(q, d))}</p></div>
+        <button type="button" class="btn ghost sm" data-act="iz-step" data-c="${cid}" data-step="${i}" aria-label="Change your answer to question ${i + 1}">Change</button></li>`).join('')}</ol>` : ''}
+      <label class="wz-note" for="izNote">Anything else for the planner <span class="muted">optional</span></label>
+      <textarea id="izNote" rows="3" data-act-input="iz-note" data-c="${cid}" placeholder="For example: keep it out of the mobile menu">${esc(d.note)}</textarea>
+      <p class="hint">Filed as an issue with the plan label: a planner writes the plan, and you review it before anyone builds.</p>`;
+    foot = `${n ? `<button type="button" class="btn ghost" data-act="iz-step" data-c="${cid}" data-step="${n - 1}">${icon('back', 'sm')}Back</button>` : ''}<span class="grow"></span>
+      <button type="button" class="btn primary" data-act="iz-file" data-c="${cid}">${icon('send', 'sm')}File for planning</button>`;
+  }
+  patch($('izBody'), `${head}<div class="wz-body">${body}</div><footer class="wz-foot">${foot}</footer>`);
+  if (!dlg.open) dlg.showModal();
+}
+
+/** Opens the wizard at a step and puts focus on its first control. */
+function izGo(id, step) {
+  if (step !== undefined) izSave(id, { ...izDraft(id), step });
+  wizard = { id };
+  renderWizard();
+  renderSide();
+  const b = $('izBody');
+  b.querySelector('.wz-body').scrollTop = 0;
+  (b.querySelector('.wz-body input:checked') || b.querySelector('.wz-body textarea') || b.querySelector('.wz-foot .btn.primary'))?.focus();
+}
+
+$('intake').addEventListener('close', () => { wizard = null; $('izBody')._html = null; renderSide(); });
+$('intake').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+  e.preventDefault();
+  $('izBody').querySelector('.wz-foot .btn.primary')?.click();
+});
+
+const intakeActions = {
+  'ceo-mode': (el) => { setCeoMode(el.dataset.mode); $('ceoText').focus(); },
+  'iz-open': (el) => izGo(el.dataset.c),
+  'iz-step': (el) => izGo(el.dataset.c, Number(el.dataset.step)),
+  'iz-close': () => $('intake').close(),
+  'iz-discard': async (el) => {
+    if (!(await ask('Discard your answers?', '<p>The questions stay; your picks and notes for them are cleared.</p>', 'Discard'))) return;
+    izForget(el.dataset.c);
+    renderSide();
+  },
+  'iz-file': async (el, btn) => {
+    const c = chatMsg(el.dataset.c);
+    if (!c?.intake) return;
+    const d = izDraft(c.id);
+    const answers = Object.fromEntries(c.intake.questions.map((q) => [q.id, { choice: izPick(d, q), text: d.texts[q.id] || '' }]));
+    const out = await post('/api/ceo/intake', { id: c.id, answers, note: d.note }, btn);
+    if (!out) return;
+    izForget(c.id);
+    $('intake').close();
+    if (!out.notice) toast('Dry run: no issue was filed');
+  },
+};
+const intakeInputs = {
+  'iz-pick': (el) => { const d = izDraft(el.dataset.c); d.picks[el.dataset.q] = el.value === 'planner' ? 'planner' : Number(el.value); izSave(el.dataset.c, d); },
+  'iz-text': (el) => { const d = izDraft(el.dataset.c); d.texts[el.dataset.q] = el.value; izSave(el.dataset.c, d); },
+  'iz-note': (el) => { const d = izDraft(el.dataset.c); d.note = el.value; izSave(el.dataset.c, d); },
+};
 
 // ---------- events ----------
 
@@ -2162,7 +2340,7 @@ const actions = {
   accept: (el, btn) => post(`/api/audits/${encodeURIComponent(el.dataset.a)}/${encodeURIComponent(el.dataset.f)}/accept`, {}, btn),
   'ceo-send': async (el, btn) => {
     const t = $('ceoText').value.trim();
-    if (t && await post('/api/ceo', { text: t }, btn)) { $('ceoText').value = ''; store.set('factory.ceoDraft', ''); }
+    if (t && await post('/api/ceo', { text: t, mode: ceoMode }, btn)) { $('ceoText').value = ''; store.set('factory.ceoDraft', ''); }
   },
 };
 
@@ -4465,7 +4643,7 @@ const codeActions = {
   'cv-teach': (el, btn) => askCode(true, btn),
 };
 
-Object.assign(actions, changeActions, vizActions, codeActions, tourActions);
+Object.assign(actions, changeActions, vizActions, codeActions, tourActions, intakeActions);
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
@@ -4604,11 +4782,14 @@ document.addEventListener('pointerdown', (e) => {
   group?.classList.add(cls);
 });
 
-$('ceoText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); actions['ceo-send']($('ceoText'), document.querySelector('[data-act="ceo-send"]')); } });
+$('ceoText').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); actions['ceo-send']($('ceoText'), document.querySelector('[data-act="ceo-send"]')); }
+  if (e.key === 'Tab' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setCeoMode(ceoMode === 'plan' ? 'chat' : 'plan'); }
+});
 
 // j / k move through the issues in reading order; Esc closes an overlaid panel, then goes back on a phone.
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey || $('confirm').open) return;
+  if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey || $('confirm').open || $('intake').open) return;
   if (e.key === 'Escape') {
     if ($('app').classList.contains('panel-open') && !docked()) return setPanel(false);
     if (PHONE.matches && route.kind !== 'home') return actions.back();
@@ -4854,6 +5035,7 @@ const inputHandlers = {
   'np-filter': () => render(),
   'np-local': (el) => { const r = np.picked.find((x) => x.github === el.dataset.gh); if (r) r.local = el.value; },
 };
+Object.assign(inputHandlers, intakeInputs);
 Object.assign(actions, projectActions);
 
 // ---------- start ----------
@@ -4861,6 +5043,7 @@ Object.assign(actions, projectActions);
 sideTab = store.get('factory.sideTab') || 'ceo';
 termView = store.get('factory.termView') === 'activity' ? 'activity' : 'terminal';
 $('ceoText').value = store.get('factory.ceoDraft') || '';
+setCeoMode(ceoMode);
 route = parseHash();
 setPanel(panelPref(), false); // after the route: the Code view opens without the CEO panel
 

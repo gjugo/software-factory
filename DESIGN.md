@@ -15,7 +15,6 @@ colors:
   violet: "#5b3fd4"
   violet-soft: "#efecfd"
   agent: "{colors.violet}"
-  agent-text: "{colors.violet}"
   agent-soft: "{colors.violet-soft}"
   bg: "#f4f5f7"
   surface: "#ffffff"
@@ -136,9 +135,9 @@ components:
   badge-accent:
     backgroundColor: "{colors.accent-soft}"
     textColor: "{colors.accent-text}"
-  badge-violet:
-    backgroundColor: "{colors.violet-soft}"
-    textColor: "{colors.violet}"
+  badge-agent:
+    backgroundColor: "{colors.agent-soft}"
+    textColor: "{colors.agent}"
   queue-row:
     rounded: "{rounded.sm}"
     padding: "7px 8px"
@@ -215,7 +214,7 @@ Cool slate neutrals with a deep teal-green owner accent and a violet agent hue; 
 - **Amber** (`amber` / `amber-soft`): needs you, needs info, paused, dry run, preview starting.
 - **Red** (`red` / `red-soft`): failing QA, blocked, errors, blocking findings, danger buttons.
 - **Green** (`green` / `green-soft`): QA passed, merged, running, nothing needs you.
-- **Agent Violet** (`agent`, `agent-text`, `agent-soft`; aliases of `violet` / `violet-soft`): every agent's voice and live work. The CEO's chat bubbles (violet wash, 2px violet edge), an agent's answer in Learn or Changes (2px violet edge), the busy dot in the agent strip, "Ana working", the doing-now glyph, live session and "N working" badges, the summarising dot on Changes, the typing indicator while a model reads or draws, audits, the setup agent and the walkthrough guide (its marks, progress and step numbers). Each is the voice of an agent guiding the owner, never emphasis.
+- **Agent Violet** (`agent`, `agent-soft`; `violet` / `violet-soft` are only the raw values behind them, and the stylesheet reads the agent names): every agent's voice and live work. The CEO's chat bubbles (violet wash, 2px violet edge), an agent's answer in Learn or Changes (2px violet edge), the busy dot in the agent strip, "Ana working", the doing-now glyph, live session and "N working" badges, the summarising dot on Changes, the typing indicator while a model reads or draws, audits, the setup agent and the walkthrough guide (its marks, progress and step numbers). Each is the voice of an agent guiding the owner, never emphasis.
 
 Dark-mode soft tints are the hue at 13–14% alpha over the surface, not separate hexes.
 
@@ -387,7 +386,7 @@ Textarea, select and text fields share the button's radius on the surface, with 
 The overflow menu is a native popover anchored under the top bar: 8px radius, 4px padding, float shadow, full-width 13px items with icons. The confirm dialog is a native `dialog` (max 440px, 10px radius, 20px padding, 15px title, actions right-aligned with the primary last) over a 40% dark backdrop. Toasts stack bottom-centre (max 480px) as inverted ink-on-page cards that rise 8px in 200ms.
 
 ### Motion
-State only: button colour 150ms (`--dur-1`), chevron 150ms, side sheet 200ms (`--dur-2`), phone detail slide 220ms (`--dur-3`), the walkthrough progress bar 300ms (`--dur-4`), all on `--ease` (`cubic-bezier(.2, .8, .2, 1)`). The live dot pulses on 1.8s. While a model reads, answers or draws, its wait shows the typing indicator: three 6px violet dots fading in turn over 1.2s. Under `prefers-reduced-motion` all transitions, the pulse and the typing dots stop.
+State only: button colour 150ms (`--dur-1`), chevron 150ms, side sheet 200ms (`--dur-2`), phone detail slide 220ms (`--dur-3`), the walkthrough progress bar 300ms (`--dur-4`), all on `--ease` (`cubic-bezier(.2, .8, .2, 1)`). The live dot pulses on 1.8s. While a model reads, answers or draws, its wait shows the typing indicator: three 6px violet dots fading in turn over 1.2s (`.dot.typing`); the factory's own lookups (listing files, finding uses) keep the teal pulse (`.cg-a.wait.own`). Under `prefers-reduced-motion` all transitions, the pulse and the typing dots stop.
 
 ## Do's and Don'ts
 

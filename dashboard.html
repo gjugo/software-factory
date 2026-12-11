@@ -15,7 +15,7 @@
     /* two voices: teal is the owner's (act here, selected, focus); violet is the agents' (what they say and do live) */
     --accent: #0f766e; --on-accent: #ffffff; --accent-text: #0f766e; --accent-soft: #e3f3f0;
     --violet: #5b3fd4; --violet-soft: #efecfd;
-    --agent: var(--violet); --agent-text: var(--violet); --agent-soft: var(--violet-soft);
+    --agent: var(--violet); --agent-soft: var(--violet-soft);
     --amber: #a85507; --amber-soft: #fcf1df; --red: #b42318; --red-soft: #fdecea; --green: #157a3c; --green-soft: #e5f5eb;
     --term-bg: #0d0e10; --term-text: #d6d8dd; --term-dim: #8b9099; --term-tool: #8cc4ff; --term-error: #ff8f86; --term-system: #b9a6ff;
     --term-selection: rgba(140, 196, 255, .3); --term-scrollbar: #3a3b42; --toast-error: #ff9a90;
@@ -90,20 +90,28 @@
   .btn.icon-only { padding: 0; width: var(--tap); }
   .btn.sm { min-height: 26px; padding: 0 8px; font-size: var(--fs-sm); }
   @media (pointer: coarse) { .btn.sm { min-height: 34px; } }
-  textarea { width: 100%; font: var(--fs-base)/1.5 var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-control); border-radius: var(--r); padding: 8px 10px; resize: vertical; }
-  textarea::placeholder { color: var(--text-3); }
-  textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring-input); }
-  select { font: var(--fs-base) var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-control); border-radius: var(--r); min-height: var(--tap); padding: 0 8px; max-width: 100%; }
+  /* text fields: one edge at 3:1 against the page, one focus halo */
+  textarea, select, input.text, .cv-filter { font: var(--fs-base) var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-control); border-radius: var(--r); }
+  textarea::placeholder, input.text::placeholder, .cv-filter::placeholder { color: var(--text-3); }
+  textarea:focus, input.text:focus, .cv-filter:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring-input); }
+  textarea { width: 100%; line-height: 1.5; padding: 8px 10px; resize: vertical; }
+  select { min-height: var(--tap); padding: 0 8px; max-width: 100%; }
 
   .badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: var(--r-pill); font: 500 var(--fs-xs)/1 var(--sans); background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
   .badge.amber { background: var(--amber-soft); color: var(--amber); } .badge.red { background: var(--red-soft); color: var(--red); }
   .badge.green { background: var(--green-soft); color: var(--green); } .badge.accent { background: var(--accent-soft); color: var(--accent-text); }
-  .badge.violet { background: var(--violet-soft); color: var(--violet); }
+  .badge.violet { background: var(--agent-soft); color: var(--agent); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
   .dot.live { animation: pulse 1.8s ease-in-out infinite; }
-  .dot.accent { color: var(--accent); }
+  .dot.accent { color: var(--accent); } .dot.violet { color: var(--agent); }
+  /* an agent thinking: three dots in turn. The host animates its fill, not its opacity, so its two pseudo dots fade on their own */
+  .dot.typing { --d: 6px; position: relative; width: var(--d); height: var(--d); margin-right: calc(var(--d) * 3); animation: typing-fill 1.2s ease-in-out infinite; }
+  .dot.typing::before, .dot.typing::after { content: ""; position: absolute; top: 0; width: var(--d); height: var(--d); border-radius: 50%; background: currentColor; animation: typing 1.2s ease-in-out infinite; }
+  .dot.typing::before { left: calc(var(--d) * 1.5); animation-delay: .16s; } .dot.typing::after { left: calc(var(--d) * 3); animation-delay: .32s; }
+  @keyframes typing { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  @keyframes typing-fill { 0%, 80%, 100% { background-color: color-mix(in srgb, currentColor 25%, transparent); } 40% { background-color: currentColor; } }
   @keyframes pulse { 50% { opacity: .35; } }
-  @media (prefers-reduced-motion: reduce) { .dot.live, .toast { animation: none; } * { transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .dot.live, .dot.typing, .dot.typing::before, .dot.typing::after, .toast { animation: none; } * { transition: none !important; } }
   .sep::before { content: "·"; margin: 0 6px; color: var(--line-strong); }
 
   /* ---------- shell ---------- */
@@ -173,7 +181,7 @@
   .row .t { flex: 1; min-width: 0; font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .row .l2 { display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin: 4px 0 0 34px; color: var(--text-3); font-size: var(--fs-sm); }
   .row .why { margin: 2px 0 0 34px; color: var(--text-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .working { color: var(--agent-text); display: inline-flex; align-items: center; gap: 5px; }
+  .working { color: var(--agent); display: inline-flex; align-items: center; gap: 5px; }
   .empty-group { padding: 4px 10px 8px 10px; color: var(--text-3); font-size: var(--fs-sm); }
   .more { margin: 2px 10px; }
 
@@ -201,9 +209,7 @@
   h3 .muted { font-weight: 500; }
   .prose { max-width: 72ch; color: var(--text-2); margin: 0; white-space: pre-wrap; }
 
-  input.text { width: 100%; height: var(--tap); font: var(--fs-base) var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-control); border-radius: var(--r); padding: 0 10px; }
-  input.text::placeholder { color: var(--text-3); }
-  input.text:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring-input); }
+  input.text { width: 100%; height: var(--tap); padding: 0 10px; }
   .picker { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); max-height: 44vh; overflow-y: auto; }
   .picker li + li { border-top: 1px solid var(--line); }
   .picker label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; min-height: var(--tap); }
@@ -315,7 +321,7 @@
   /* What an agent is doing right now, from its Claude Code hooks: a tool call reads as code. */
   .now { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); font-size: var(--fs-sm); }
   .now .what { font: var(--fs-sm)/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .now .icon { flex: none; color: var(--agent-text); }
+  .now .icon { flex: none; color: var(--agent); }
   .now.waiting, .now.waiting .icon { color: var(--amber); }
   .row .now { margin: 4px 0 0 34px; color: var(--text-3); }
   .detail-head .now { margin-top: 8px; }
@@ -368,7 +374,7 @@
   dialog.confirm ol { margin: 8px 0 0; padding-left: 20px; }
   dialog.confirm .dacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
   .toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 50; width: min(480px, calc(100vw - 32px)); pointer-events: none; }
-  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; background: var(--text); color: var(--bg); border-radius: var(--r-md); box-shadow: var(--shadow); pointer-events: auto; animation: rise .2s cubic-bezier(.2, .8, .2, 1); }
+  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; background: var(--text); color: var(--bg); border-radius: var(--r-md); box-shadow: var(--shadow); pointer-events: auto; animation: rise var(--dur-2) var(--ease); }
   .toast.error .icon { color: var(--toast-error); }
   .toast .grow { white-space: pre-wrap; }
   .toast button { all: unset; cursor: pointer; opacity: .7; }
@@ -437,14 +443,8 @@
   .cg-a { padding: 9px 12px; border-radius: var(--r); background: var(--surface-2); color: var(--text); text-wrap: pretty; }
   .cg-a.plan-doc, .msg.ceo .text { box-shadow: inset 2px 0 var(--agent); } /* an agent's answer: its hue down the edge */
   .cg-a.plan-doc { max-width: none; } .cg-a > :last-child { margin-bottom: 0; } .cg-a code { background: var(--surface); }
-  .cg-a.wait { color: var(--accent-text); display: flex; align-items: center; gap: 8px; }
-  .cg-a.wait:has(.dot.violet) { color: var(--agent-text); }
-  /* an agent thinking: three dots in turn, the AI's typing indicator */
-  .cg-a.wait .dot.violet { position: relative; width: 6px; height: 6px; margin-right: 18px; color: var(--agent); animation: typing 1.2s ease-in-out infinite; }
-  .cg-a.wait .dot.violet::before, .cg-a.wait .dot.violet::after { content: ""; position: absolute; top: 0; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: inherit; }
-  .cg-a.wait .dot.violet::before { left: 9px; animation-delay: .16s; } .cg-a.wait .dot.violet::after { left: 18px; animation-delay: .32s; }
-  @keyframes typing { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .cg-a.wait .dot.violet, .cg-a.wait .dot.violet::before, .cg-a.wait .dot.violet::after { animation: none; } }
+  .cg-a.wait { color: var(--agent); display: flex; align-items: center; gap: 8px; }
+  .cg-a.wait.own { color: var(--accent-text); } /* the factory's own lookup, no model */
   .cg-a.gone { color: var(--text-3); }
   .cg-ask .cg-note { margin: 0; }
   .cg-ask-form textarea { width: 100%; }
@@ -551,9 +551,7 @@
   .cv-tree { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--surface-2); }
   .cv-tree-head { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); }
   .cv-tree-head .row { display: flex; align-items: center; gap: 4px; }
-  .cv-filter { width: 100%; height: var(--tap); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); color: var(--text); font: var(--fs-base) var(--sans); }
-  .cv-filter:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring-input); }
-  .cv-filter::placeholder { color: var(--text-3); }
+  .cv-filter { width: 100%; height: var(--tap); padding: 0 10px; }
   .cv-tree-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 24px; position: relative; }
   .cv-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 5px; width: 100%; min-height: 26px; padding: 0 8px 0 calc(6px + var(--d, 0) * 14px); border-radius: var(--r-xs); font: var(--fs-base)/1.3 var(--sans); color: var(--text-2); cursor: pointer; white-space: nowrap; }
   @media (pointer: coarse) { .cv-row { min-height: 36px; } }
@@ -643,13 +641,12 @@
   .cv-edit .cv-key-bar { background: var(--accent); width: 3px !important; margin-left: 4px; }
   .cv-edit .cv-key-line { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .cv-bar .btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
-  .cv-bar .walk-btn[aria-pressed="true"] { background: var(--violet-soft); color: var(--violet); }
+  .cv-bar .walk-btn[aria-pressed="true"] { background: var(--agent-soft); color: var(--agent); }
   /* Walkthroughs: a mentor's tour of a repo. Violet is the tour's hue (teal stays Key parts'), in the editor and in Learn */
-  .cv-edit .cv-tour-bar { background: var(--violet); width: 3px !important; margin-left: 4px; }
-  .cv-edit .cv-tour-line { background: color-mix(in srgb, var(--violet) 7%, transparent); }
-  .dot.violet { color: var(--violet); }
+  .cv-edit .cv-tour-bar { background: var(--agent); width: 3px !important; margin-left: 4px; }
+  .cv-edit .cv-tour-line { background: color-mix(in srgb, var(--agent) 7%, transparent); }
   .tw-repo { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: var(--fs-sm); color: var(--text-3); }
-  .tw-repo select { font: 600 var(--fs-base) var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line-control); border-radius: var(--r); height: var(--tap); padding: 0 6px; }
+  .tw-repo select { font-weight: 600; height: var(--tap); padding: 0 6px; }
   .tw-lede { margin: 0 0 12px; color: var(--text-2); font-size: var(--fs-md); text-wrap: pretty; }
   .tw-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
   .tw-list > li { border-bottom: 1px solid var(--line); margin: 0 -8px; }
@@ -658,8 +655,8 @@
   button.tw-topic:hover { background: var(--hover); }
   button.tw-topic:focus-visible { box-shadow: var(--focus); }
   .tw-mark { flex: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--line-strong); box-sizing: border-box; }
-  .tw-mark.started { border-color: var(--violet); background: linear-gradient(90deg, var(--violet) 50%, transparent 50%); }
-  .tw-mark.writing { border-color: var(--violet); border-style: dashed; }
+  .tw-mark.started { border-color: var(--agent); background: linear-gradient(90deg, var(--agent) 50%, transparent 50%); }
+  .tw-mark.writing { border-color: var(--agent); border-style: dashed; }
   .tw-mark.done { border: 0; color: var(--green); display: grid; place-items: center; }
   .tw-mark.done .icon { width: 15px; height: 15px; }
   .tw-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -675,7 +672,7 @@
   .tw-progress { display: flex; align-items: center; gap: 10px; font: var(--fs-sm) var(--sans); color: var(--text-3); font-variant-numeric: tabular-nums; }
   .tw-progress span { flex: none; }
   .tw-progress .bar { flex: 1; height: 3px; border-radius: var(--r-2xs); background: var(--surface-2); overflow: hidden; }
-  .tw-progress .bar i { display: block; height: 100%; background: var(--violet); border-radius: var(--r-xs); transform-origin: left; transition: transform var(--dur-4) var(--ease); }
+  .tw-progress .bar i { display: block; height: 100%; background: var(--agent); border-radius: var(--r-xs); transform-origin: left; transition: transform var(--dur-4) var(--ease); }
   .tw-stale { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; padding: 6px 8px; border-radius: var(--r); background: var(--amber-soft); color: var(--amber); font-size: var(--fs-sm); }
   .tw-stale .btn { color: var(--amber); }
   .tw-steps { margin-top: 8px; }
@@ -686,15 +683,15 @@
   @media (pointer: coarse) { .tw-steps button { min-height: 38px; } }
   .tw-steps button:hover { background: var(--hover); }
   .tw-steps button:focus-visible { box-shadow: var(--focus); }
-  .tw-steps button[aria-current] { background: var(--violet-soft); color: var(--text); font-weight: 500; }
+  .tw-steps button[aria-current] { background: var(--agent-soft); color: var(--text); font-weight: 500; }
   .tw-steps .n { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; font: 600 var(--fs-2xs) var(--sans); background: var(--surface-2); color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .tw-steps [aria-current] .n { background: var(--violet); color: var(--on-accent); }
+  .tw-steps [aria-current] .n { background: var(--agent); color: var(--on-accent); }
   .tw-steps .n.done { background: none; color: var(--green); }
   .tw-steps .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tw-intro { margin: 0 0 14px; color: var(--text); text-wrap: pretty; }
   .tw-step h4 { margin: 4px 0 8px; font: 650 var(--fs-lg)/1.35 var(--sans); color: var(--text); text-wrap: balance; display: flex; gap: 8px; align-items: center; }
   .tw-end h4 .icon { color: var(--green); }
-  .tw-where { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font: var(--fs-sm) var(--mono); color: var(--violet); cursor: pointer; border-radius: var(--r-xs); }
+  .tw-where { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font: var(--fs-sm) var(--mono); color: var(--agent); cursor: pointer; border-radius: var(--r-xs); }
   .tw-where bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .tw-where .ln { flex: none; color: var(--text-3); }
   .tw-where:hover bdi { text-decoration: underline; text-underline-offset: 2px; }
@@ -705,7 +702,7 @@
   .tw-step h5 { margin: 0 0 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--text-3); }
   .tw-step section p { margin: 0; text-wrap: pretty; }
   .tw-notice { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text); }
-  .tw-notice li::marker { color: var(--violet); }
+  .tw-notice li::marker { color: var(--agent); }
   .tw-step code { font: .92em var(--mono); background: var(--surface-2); border-radius: var(--r-xs); padding: 1px 4px; overflow-wrap: anywhere; }
   .tw-try { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .tw-try li::marker { color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -729,9 +726,9 @@
   @media (max-width: 767px) { .tw-in-folder { display: block; } }
   .tw-folder { position: absolute; inset: 0; z-index: 1; overflow-y: auto; background: var(--surface); }
   .tw-folder .in { max-width: 680px; padding: 28px 32px 40px; }
-  .tw-folder-step { margin: 0 0 6px; font: 500 var(--fs-sm) var(--sans); color: var(--violet); }
+  .tw-folder-step { margin: 0 0 6px; font: 500 var(--fs-sm) var(--sans); color: var(--agent); }
   .tw-folder h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font: 600 var(--fs-2xl) var(--mono); color: var(--text); min-width: 0; }
-  .tw-folder h2 .icon { flex: none; color: var(--violet); }
+  .tw-folder h2 .icon { flex: none; color: var(--agent); }
   .tw-folder h2 bdi { overflow-wrap: anywhere; }
   .tw-folder .tw-children button { padding: 10px 8px; }
   @media (max-width: 767px) { .tw-folder .in { padding: 20px 16px 32px; } .tw-children button { grid-template-columns: auto minmax(0, 1fr); } .tw-children span { grid-column: 2; } }
@@ -2263,7 +2260,7 @@ function askHtml(d, g, thread, pending, hunks, more = '') {
       : `<p class="cg-q"><span class="who">You</span>${about(x)}<span>${fmt(x.q)}</span></p>${x.sel ? code(x.sel) : ''}`;
     const a = x.a ? `<div class="cg-a plan-doc">${planMarkdown(x.a)}</div>`
       : x.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t answer: ${esc(x.error)}</span></p>`
-      : pending && i === thread.length - 1 ? `<p class="cg-a wait" role="status"><span class="dot live violet"></span>Reading the code…</p>`
+      : pending && i === thread.length - 1 ? `<p class="cg-a wait" role="status"><span class="dot typing violet"></span>Reading the code…</p>`
       : '<p class="cg-a gone">No answer came back: the factory restarted while it was answering. Ask again.</p>';
     return `<div class="cg-x">${q}${a}</div>`;
   }).join('');
@@ -2321,7 +2318,7 @@ function vizHtml(d, g, { visuals, drawing }) {
       <button type="button" class="btn ghost icon-only sm" data-act="cg-viz-close" data-g="${g.id}" aria-label="Close the diagram" title="Close the diagram">${icon('x', 'sm')}</button>
     </div>`;
   let body;
-  if (busy) body = `<p class="cg-a wait cg-viz-msg" role="status"><span class="dot live violet"></span>Reading the code to draw ${LENS_DOING[lens]}… usually under a minute</p>`;
+  if (busy) body = `<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Reading the code to draw ${LENS_DOING[lens]}… usually under a minute</p>`;
   else if (!v) body = `<div class="cg-viz-msg"><button type="button" class="btn sm" data-act="cg-viz-draw" data-g="${g.id}" data-lens="${lens}">${icon('graph', 'sm')}Draw ${LENS_NAMES[lens].toLowerCase()}</button><span class="hint">Reads the code at the pull requests’ heads, like a question</span></div>`;
   else if (v.error) body = `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t draw it: ${esc(v.error)}</span>${btn('cg-viz-draw', 'Try again', 'refresh', ' data-force="1"')}</p>`;
   else {
@@ -2352,7 +2349,7 @@ function vizDrawn(sk, v, { go, click, keys, count, leftOut, btn }) {
   const canvas = r?.svg
     ? `<div class="cg-viz-canvas${vizFull.has(sk) ? ' full' : ''}" data-viz="${esc(sk)}">${r.svg}</div>`
     : r?.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">The diagram didn’t render: ${esc(r.error)}</span></p>`
-    : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot live violet"></span>Drawing…</p>';
+    : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Drawing…</p>';
   const legend = keys.map(([st, l]) => `<span class="cg-viz-key"><i class="${st}"></i>${l}</span>`);
   // a dashed box has no file of its own (a package, a table, a person); a dashed link isn't named in its source's code
   if (v.nodes.some((n) => n.inferred)) legend.push('<span class="cg-viz-key" title="A package, table or person the code uses: it has no file in the repos"><i class="outside"></i>Outside the repos</span>');
@@ -3157,7 +3154,7 @@ function learnItems() {
     const q = x.teach
       ? `<p class="cg-q">${icon('learn', 'sm')}<span class="who">Teach me</span>${about}</p>`
       : `<p class="cg-q"><span class="who">You</span>${about}<span>${fmt(x.q)}</span></p>`;
-    const a = x.wait ? `<p class="cg-a wait" role="status"><span class="dot live violet"></span>${x.teach ? 'Preparing a lesson…' : 'Reading the code…'}</p>`
+    const a = x.wait ? `<p class="cg-a wait" role="status"><span class="dot typing violet"></span>${x.teach ? 'Preparing a lesson…' : 'Reading the code…'}</p>`
       : x.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t answer: ${esc(x.error)}</span></p>`
       : x.lesson ? lessonHtml(x.lesson)
       : `<div class="cg-a plan-doc">${learnMarkdown(x.a)}</div>`;
@@ -3167,7 +3164,7 @@ function learnItems() {
 /** The Key parts tab: the file's summary and its key parts, or the button that finds them (or the wait, or a failure). */
 function keysHtml() {
   if (!cv.file) return `<div class="cv-intro"><p>Open a file to see the parts of it that matter most.</p></div>`;
-  if (cv.guiding) return `<p class="cg-a wait" role="status"><span class="dot live violet"></span>Reading the file to find its key parts…</p>`;
+  if (cv.guiding) return `<p class="cg-a wait" role="status"><span class="dot typing violet"></span>Reading the file to find its key parts…</p>`;
   if (!cv.guide) {
     return `${cv.guideErr ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t find the key parts this time.</span></p>` : ''}
       <div class="cv-intro">
@@ -3204,7 +3201,7 @@ function usesHtml() {
   if (!cv.file) return `<div class="cv-intro"><p>Open a file to see where it is used.</p></div>`;
   if (cv.usesErr) return `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t look: ${esc(cv.usesErr)}</span><button type="button" class="btn ghost sm" data-act="cv-uses-again">${icon('refresh', 'sm')}Try again</button></p>`;
   const u = cv.uses;
-  if (!u) return `<p class="cg-a wait" role="status"><span class="dot live accent"></span>Finding where this file is used…</p>`;
+  if (!u) return `<p class="cg-a wait own" role="status"><span class="dot live accent"></span>Finding where this file is used…</p>`;
   if (!u.supported) return `<div class="cv-intro"><p>Used in finds who imports TypeScript, JavaScript and Java files. A diagram of this file’s dependencies can show what reaches it.</p><button type="button" class="btn sm" data-act="cv-viz-go" data-lens="dependencies">${icon('graph', 'sm')}Draw its dependencies</button></div>`;
   if (!u.users.length) return noUsers(u);
   const ext = (f) => f.slice(f.lastIndexOf('.') + 1);
@@ -3446,7 +3443,7 @@ function markTour(reveal = false) {
   const s = tourStepHere();
   const last = cvModel.getLineCount();
   const range = s?.kind === 'lines' && s.line <= last && new monaco.Range(s.line, 1, Math.min(s.end || s.line, last), 1);
-  const violet = range && hexVar('--violet');
+  const violet = range && hexVar('--agent');
   tourMarks.set(range ? [{ range, options: {
     isWholeLine: true, className: 'cv-tour-line', linesDecorationsClassName: 'cv-tour-bar',
     overviewRuler: { color: `${violet}99`, position: monaco.editor.OverviewRulerLane.Center },
@@ -3488,7 +3485,7 @@ function catalogHtml() {
   const repos = cv.tree?.map((r) => r.name) ?? [repo];
   const head = `<div class="tw-repo"><label for="twRepo">Walkthroughs of</label><select id="twRepo" data-act-change="tour-repo">${repos.map((r) => `<option${r === repo ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
     <p class="tw-lede">Like a senior developer sitting next to you: each one opens the folders and files that matter, in order, and says what they are for and why they are built that way.</p>`;
-  if (!list) return head + (tours.listErr ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t list them: ${esc(tours.listErr)}</span><button type="button" class="btn ghost sm" data-act="tour-reload">${icon('refresh', 'sm')}Try again</button></p>` : `<p class="cg-a wait" role="status"><span class="dot live accent"></span>Listing the walkthroughs…</p>`);
+  if (!list) return head + (tours.listErr ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t list them: ${esc(tours.listErr)}</span><button type="button" class="btn ghost sm" data-act="tour-reload">${icon('refresh', 'sm')}Try again</button></p>` : `<p class="cg-a wait own" role="status"><span class="dot live accent"></span>Listing the walkthroughs…</p>`);
   // the ones there are to read come first, then the ones still to write, each in the catalogue's order
   const rows = [...list.topics].sort((a, b) => !!b.at - !!a.at).map((t) => {
     const p = t.at ? progressOf(repo, t.id, t.at) : null;
@@ -3632,7 +3629,7 @@ function renderCodeViz() {
     </div>`;
   const btn = (act, label, ic, extra = '') => `<button type="button" class="btn ghost sm" data-act="${act === 'size' ? 'cg-viz-size' : `cv-viz-${act}`}"${extra}>${icon(ic, 'sm')}${label}</button>`;
   let body, foot = '';
-  if (busy) body = `<p class="cg-a wait cg-viz-msg" role="status"><span class="dot live violet"></span>Reading the code to draw ${LENS_DOING[lens]}… usually under a minute</p>`;
+  if (busy) body = `<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Reading the code to draw ${LENS_DOING[lens]}… usually under a minute</p>`;
   else if (err) body = `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t draw it: ${esc(err)}</span>${btn('draw', 'Try again', 'refresh', ' data-force="1"')}</p>`;
   else if (!v) body = `<div class="cg-viz-msg"><button type="button" class="btn sm" data-act="cv-viz-draw">${icon('graph', 'sm')}Draw ${LENS_NAMES[lens].toLowerCase()}</button><span class="hint">Claude reads the code around ${cv.vizSel ? 'these lines' : 'the file'}; the diagram is kept until the file changes</span></div>`;
   else {
@@ -3882,7 +3879,7 @@ function loadMonaco() {
       automaticLayout: true, theme: 'factory', fontFamily: cssVar('--mono'), fontSize: parseFloat(cssVar('--fs-md')), lineHeight: 19,
       minimap: { enabled: true, renderCharacters: false, maxColumn: 80 }, stickyScroll: { enabled: true },
       scrollBeyondLastLine: false, renderLineHighlight: 'line', smoothScrolling: true, padding: { top: 8 },
-      contextmenu: true, links: false, overviewRulerBorder: false, codeLensFontFamily: cssVar('--sans'), codeLensFontSize: 11.5, scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
+      contextmenu: true, links: false, overviewRulerBorder: false, codeLensFontFamily: cssVar('--sans'), codeLensFontSize: parseFloat(cssVar('--fs-xs')), scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     });
     setupKeys();
     editor.addAction({ id: 'factory.ask', label: 'Ask about this code', contextMenuGroupId: '0_factory', contextMenuOrder: 1, run: () => selAction(false) });

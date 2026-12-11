@@ -12,17 +12,21 @@ colors:
   red-soft: "#fdecea"
   green: "#157a3c"
   green-soft: "#e5f5eb"
-  violet: "#6b3fc9"
-  violet-soft: "#f0ebfc"
-  bg: "#f6f6f7"
+  violet: "#5b3fd4"
+  violet-soft: "#efecfd"
+  agent: "{colors.violet}"
+  agent-text: "{colors.violet}"
+  agent-soft: "{colors.violet-soft}"
+  bg: "#f4f5f7"
   surface: "#ffffff"
-  surface-2: "#f0f0f2"
-  hover: "#ebebee"
-  line: "#e3e3e7"
-  line-strong: "#cfcfd5"
-  text: "#18181b"
-  text-2: "#4b4b53"
-  text-3: "#6a6a73"
+  surface-2: "#eef0f3"
+  hover: "#e7eaee"
+  line: "#e0e3e8"
+  line-strong: "#cbd0d8"
+  line-control: "#7f8693"
+  text: "#10131a"
+  text-2: "#434955"
+  text-3: "#626977"
   term-bg: "#0d0e10"
   term-text: "#d6d8dd"
   term-dim: "#8b9099"
@@ -71,6 +75,7 @@ typography:
     fontWeight: 400
     lineHeight: 1.55
 rounded:
+  2xs: "2px"
   xs: "4px"
   sm: "6px"
   md: "8px"
@@ -160,6 +165,7 @@ components:
     padding: "12px 16px 24px 24px"
   input:
     backgroundColor: "{colors.surface}"
+    borderColor: "{colors.line-control}"
     textColor: "{colors.text}"
     rounded: "{rounded.sm}"
     padding: "8px 10px"
@@ -183,33 +189,33 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Quiet Pro Tool"**
+**Creative North Star: "The Quiet Pro Tool, agent-native"**
 
-A single-operator console built to the Linear/GitHub bar: cool neutral surfaces, 1px hairlines, a 13px system-sans base, tabular numerals and sentence case everywhere. It is dense without being cramped, and it stays quiet so that the few things that need the owner stand out. Colour carries meaning, not decoration: one teal-green accent for primary action, selection and running work, and four state hues (amber, red, green, violet) used only for state.
+A single-operator console built to the Linear/GitHub bar: cool slate surfaces, 1px hairlines, a 13px system-sans base, tabular numerals and sentence case everywhere. It is dense without being cramped, and it stays quiet so that the few things that need the owner stand out. Colour carries meaning, not decoration, and the page speaks in **two voices**: teal is the owner's (act here, selected, focus), violet is the agents' (what they say, and what they are doing right now). Amber, red and green report state.
 
 Light and dark are both first-class: the tokens on `:root` are swapped wholesale under `prefers-color-scheme: dark`. A laptop in a lit room and a phone on the couch at night get the same hierarchy. Depth comes from two surface layers and hairlines; shadow is reserved for things that float.
 
 **Key Characteristics:**
-- One accent, four state hues, everything else neutral.
+- Two voices (teal owner, violet agents), three state hues, everything else neutral.
 - 13px base (14px on phones), weights 400 / 500 / 550 / 650, tabular numerals.
 - 1px hairlines and 6px radii; pills only for badges.
 - Drawn stroke icons from one inline SVG sprite (24-unit grid, 1.6 stroke, round caps and joins).
-- Motion is state only, 150–220ms, and switches off under reduced motion.
+- Motion is state only, 150–220ms (`--dur-1` to `--dur-3` on `--ease`), and switches off under reduced motion. An agent thinking shows the three-dot typing indicator.
 
 ## Colors
 
-Cool, slightly blue-grey neutrals with a deep teal-green accent; every value has a dark-mode twin defined in the same file.
+Cool slate neutrals with a deep teal-green owner accent and a violet agent hue; every value has a dark-mode twin defined in the same file.
 
 ### Primary
-- **Deep Teal** (`accent`): primary buttons, the selected tab underline, the focus ring, the running dot, the brand mark. In dark mode it lifts to a bright aqua (#3cc4b3) with dark ink on it (#062520).
-- **Teal Ink** (`accent-text`): links and "working" text. Equal to the accent in light; brighter (#5fd3c3) in dark for legibility.
+- **Deep Teal** (`accent`): primary buttons, the selected tab underline, the focus ring, the brand mark. In dark mode it lifts to a bright aqua (#3cc4b3) with dark ink on it (#062520).
+- **Teal Ink** (`accent-text`): links, and waits on the factory itself (listing files, finding uses). Equal to the accent in light; brighter (#5fd3c3) in dark for legibility.
 - **Teal Wash** (`accent-soft`): the selected queue row, the owner's chat bubble, text selection, the input focus halo.
 
 ### Secondary (state hues)
 - **Amber** (`amber` / `amber-soft`): needs you, needs info, paused, dry run, preview starting.
 - **Red** (`red` / `red-soft`): failing QA, blocked, errors, blocking findings, danger buttons.
 - **Green** (`green` / `green-soft`): QA passed, merged, running, nothing needs you.
-- **Violet** (`violet` / `violet-soft`): the CEO and audits, and in the Code view the walkthrough guide (its marks, progress and step numbers). Each is the voice of an agent guiding the owner, never emphasis.
+- **Agent Violet** (`agent`, `agent-text`, `agent-soft`; aliases of `violet` / `violet-soft`): every agent's voice and live work. The CEO's chat bubbles (violet wash, 2px violet edge), an agent's answer in Learn or Changes (2px violet edge), the busy dot in the agent strip, "Ana working", the doing-now glyph, live session and "N working" badges, the summarising dot on Changes, the typing indicator while a model reads or draws, audits, the setup agent and the walkthrough guide (its marks, progress and step numbers). Each is the voice of an agent guiding the owner, never emphasis.
 
 Dark-mode soft tints are the hue at 13–14% alpha over the surface, not separate hexes.
 
@@ -218,14 +224,15 @@ Dark-mode soft tints are the hue at 13–14% alpha over the surface, not separat
 - **Surface** (`surface`): top bar, agent strip, queue, detail pane, side panel, menus, dialogs.
 - **Surface 2** (`surface-2`): the second layer: the pipeline list pane, neutral badges, code blocks, hovered rows.
 - **Hover** (`hover`): hover fill on buttons and list rows.
-- **Hairline** (`line`) / **Strong hairline** (`line-strong`): dividers and containers / control borders, off dots, scrollbar thumb.
+- **Hairline** (`line`) / **Strong hairline** (`line-strong`): dividers and containers / button borders, off dots, scrollbar thumb.
+- **Control edge** (`line-control`): the border of a text field, textarea or select, at 3:1 against the page so the field can be found (WCAG 1.4.11).
 - **Ink** (`text`), **Ink 2** (`text-2`), **Ink 3** (`text-3`): titles, secondary prose, metadata and timestamps.
 - **Terminal** (`term-*`): a dark-only palette for session output in both modes; tool calls blue, results dim, errors salmon, system lines lavender.
 
 ### Named Rules
-**The State Only Rule.** Amber, red, green and violet appear only when they report a state. Nothing is coloured for emphasis or decoration.
+**The State Only Rule.** Amber, red and green appear only when they report a state; violet only when an agent speaks or works. Nothing is coloured for emphasis or decoration.
 
-**The One Accent Rule.** Teal-green means "act here, selected, or running". A screen has at most one primary button per action group.
+**The Two Voices Rule.** Teal-green means "you: act here, or selected". Violet means "an agent: said this, or is doing this now". Never swap them, and never add a third. A screen has at most one primary button per action group.
 
 ## Typography
 
@@ -233,6 +240,8 @@ Dark-mode soft tints are the hue at 13–14% alpha over the surface, not separat
 **Mono Font:** ui-monospace, SF Mono, Menlo, Consolas
 
 **Character:** The platform's own sans at small, firm sizes, so it reads like a native tool. There is no display role; the largest text is the issue title at 18px.
+
+Every size is a token: `--fs-2xs` 10.5, `--fs-xs` 11.5, `--fs-sm` 12, `--fs-md` 12.5, `--fs-base` 13, `--fs-lg` 14, `--fs-xl` 15, `--fs-2xl` 17, `--fs-3xl` 18 (px). xterm, Monaco and Mermaid read them too.
 
 ### Hierarchy
 - **Headline** (650, 18px, 1.35, -0.01em, balanced wrap): the selected issue's title.
@@ -266,15 +275,17 @@ Flat, with tonal layering. Panes sit on two surfaces (`surface`, `surface-2`) se
 
 ### Shadow Vocabulary
 - **Float** (`--shadow`: hairline ring + 2px and 10–12px soft drops; stronger in dark): menus, the confirm dialog, toasts, the overlay side panel.
-- **Selected lift** (`0 1px 2px rgba(0,0,0,.05)`): the selected list row only, with a hairline border on the surface colour.
-- **Focus** (`--focus`: 2px surface gap + 2px accent ring): every keyboard focus. Text inputs use an accent border with a 3px teal-wash halo instead.
+- **Selected lift** (`--shadow-lift`): the selected list row and the pressed segment only, with a hairline border on the surface colour.
+- **Pop** (`--shadow-pop`): the small toolbars that float over code (selection bar, *Ask*).
+- **Over terminal** (`--shadow-over-term`): the jump-to-end pill on the dark terminal.
+- **Focus** (`--focus`: 2px surface gap + 2px accent ring): every keyboard focus. Text inputs use an accent border with a 3px teal-wash halo (`--ring-input`) instead.
 
 ### Named Rules
 **The Float Only Rule.** Surfaces at rest have no shadow. If it does not overlay other content, it gets a hairline, not a shadow.
 
 ## Shapes
 
-Small, consistent corners: 4px on menu items, 6px (`--r`) on controls, rows, code blocks and screenshot frames, 8px on bordered containers (lists, criteria, findings, menus, toasts), 10px on the dialog and chat bubbles. Pills (99px) are only for badges; circles only for the 7px status dots and the 26px queue-row state icon. Containers are drawn with one 1px hairline, and lists inside them divide with hairlines rather than gaps.
+Radii are tokens: `--r-2xs` 2px (bars and swatches), `--r-xs` 4px, `--r` 6px, `--r-md` 8px, `--r-lg` 10px, `--r-pill` 99px. Small, consistent corners: 4px on menu items, 6px (`--r`) on controls, rows, code blocks and screenshot frames, 8px on bordered containers (lists, criteria, findings, menus, toasts), 10px on the dialog and chat bubbles. Pills (99px) are only for badges; circles only for the 7px status dots and the 26px queue-row state icon. Containers are drawn with one 1px hairline, and lists inside them divide with hairlines rather than gaps.
 
 ## Components
 
@@ -313,7 +324,7 @@ Session output on the dark terminal palette in both modes, 12px mono, with a ter
 A 2px-padded group on surface 2 with a hairline; 24px (32px coarse) buttons in 500 / 12px ink 3; the pressed one lifts to surface with a hairline ring and the selected-lift shadow.
 
 ### Doing now
-One line: a small activity glyph in accent (an alert glyph and amber when the agent waits on the owner), the current step in 12px mono with an ellipsis, then its age in ink 3. Under a list row it indents to the title; in the detail header it is prefixed with the agent's name.
+One line: a small activity glyph in agent violet (an alert glyph and amber when the agent waits on the owner), the current step in 12px mono with an ellipsis, then its age in ink 3. Under a list row it indents to the title; in the detail header it is prefixed with the agent's name.
 
 ### Project switcher
 The wordmark slot in the top bar is a ghost button: the brand mark, the current project's name (ellipsised, at most
@@ -367,16 +378,16 @@ Opened from the overflow menu (`#code/<repo>/<path>[:line]`). The issue list and
 - **Below 1280px** Learn becomes a 380px sheet from the right (float shadow, 200ms), opened by *Learn* or by asking. **Below 768px** the view shows the tree until a file opens, then the file with a *Files* crumb back; Learn goes full width.
 
 ### Side panel
-CEO, activity, sessions and security tabs, a scrolling body and a chat composer. Chat bubbles are 10px-rounded; the owner's sit right on the teal wash, the CEO's left on surface 2. Activity and run rows are hairline-divided grids.
+CEO, activity, sessions and security tabs, a scrolling body and a chat composer. Chat bubbles are 10px-rounded; the owner's sit right on the teal wash, the CEO's left on the violet wash with a 2px violet edge. Activity and run rows are hairline-divided grids.
 
 ### Inputs
-Textarea and select share the button's border and radius on the surface; focus turns the border accent with a 3px teal-wash halo.
+Textarea, select and text fields share the button's radius on the surface, with the `line-control` border; focus turns the border accent with a 3px teal-wash halo.
 
 ### Menu, confirm dialog, toasts
 The overflow menu is a native popover anchored under the top bar: 8px radius, 4px padding, float shadow, full-width 13px items with icons. The confirm dialog is a native `dialog` (max 440px, 10px radius, 20px padding, 15px title, actions right-aligned with the primary last) over a 40% dark backdrop. Toasts stack bottom-centre (max 480px) as inverted ink-on-page cards that rise 8px in 200ms.
 
 ### Motion
-State only: button colour 150ms, chevron 150ms, side sheet 200ms, phone detail slide 220ms, all on `cubic-bezier(.2, .8, .2, 1)`. The live dot pulses on 1.8s. Under `prefers-reduced-motion` all transitions and the pulse stop.
+State only: button colour 150ms (`--dur-1`), chevron 150ms, side sheet 200ms (`--dur-2`), phone detail slide 220ms (`--dur-3`), the walkthrough progress bar 300ms (`--dur-4`), all on `--ease` (`cubic-bezier(.2, .8, .2, 1)`). The live dot pulses on 1.8s. While a model reads, answers or draws, its wait shows the typing indicator: three 6px violet dots fading in turn over 1.2s. Under `prefers-reduced-motion` all transitions, the pulse and the typing dots stop.
 
 ## Do's and Don'ts
 
@@ -389,7 +400,7 @@ State only: button colour 150ms, chevron 150ms, side sheet 200ms, phone detail s
 - **Do** show the next action next to the thing that needs it.
 
 ### Don't:
-- **Don't** add a second accent or colour anything for emphasis.
+- **Don't** add a third voice or colour anything for emphasis; don't use violet for the owner's actions or teal for an agent's work.
 - **Don't** use uppercase labels, letter-spaced captions, or kickers over headings.
 - **Don't** use emoji or text glyphs as icons.
 - **Don't** put shadows on resting cards or rows (only the selected row's 1px lift).

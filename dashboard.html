@@ -182,6 +182,7 @@
   .row .l2 { display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin: 4px 0 0 34px; color: var(--text-3); font-size: var(--fs-sm); }
   .row .why { margin: 2px 0 0 34px; color: var(--text-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .working { color: var(--agent); display: inline-flex; align-items: center; gap: 5px; }
+  .working.own { color: var(--accent-text); } /* the factory's own work (a preview, a GitHub read), no model */
   .empty-group { padding: 4px 10px 8px 10px; color: var(--text-3); font-size: var(--fs-sm); }
   .more { margin: 2px 10px; }
 
@@ -1022,8 +1023,8 @@
 // ---------- vocabulary ----------
 const STATES = {
   inbox: ['Inbox', ''], 'needs-info': ['Needs info', 'amber'], ready: ['Ready', ''], blocked: ['Blocked', 'red'],
-  planning: ['Planning', 'accent'], 'plan-review': ['Plan review', 'amber'],
-  building: ['Building', 'accent'], qa: ['In QA', 'accent'], fixing: ['Fixing', 'accent'], 'needs-you': ['Needs you', 'amber'],
+  planning: ['Planning', 'violet'], 'plan-review': ['Plan review', 'amber'],
+  building: ['Building', 'violet'], qa: ['In QA', 'violet'], fixing: ['Fixing', 'violet'], 'needs-you': ['Needs you', 'amber'],
   merged: ['Merged', 'green'], closed: ['Closed', ''],
 };
 const GROUPS = [
@@ -1347,7 +1348,7 @@ function row(j) {
     j.repos?.length && j.repos.map(shortRepo).map(esc).join(', '),
     j.prs.length && plural(j.prs.length, 'PR'),
     j.qa && `<span class="${qaPassed(j) ? 'ok' : 'bad'}">QA ${qaPassed(j) ? 'passed' : esc(j.qa.verdict)}</span>`,
-    preview && `<span class="working">preview ${esc(S.preview.status)}</span>`,
+    preview && `<span class="working own">preview ${esc(S.preview.status)}</span>`,
   ]);
   return `<button class="row" data-act="issue" data-n="${esc(j.id)}" ${route.n === j.id ? 'aria-current="true"' : ''}>
     <div class="l1"><span class="num">${esc(ref(j))}</span><span class="t">${esc(j.title)}</span><span class="badge ${tone}">${esc(label)}</span></div>
@@ -1403,7 +1404,7 @@ function renderDetail() {
     label: 'What should the plan change?', hint: `Goes to ${esc(who(j.plan.agent) || 'the planner')}, who posts plan v${j.plan.version + 1} on the issue. A reply on GitHub does the same.`,
     placeholder: 'e.g. 1: option B. Keep the filter out of the admin for now.',
   }) : '';
-  const tabs = [['overview', 'Overview', ''], ...(j.plan?.text ? [['plan', 'Plan', planBadge(j.plan)]] : []), ...(j.prs.length ? [['changes', 'Changes', changesBadge(j)]] : []), ['qa', 'QA', j.qa ? qaBadge(j.qa) : ''], ['session', 'Session', j.run ? '<span class="dot live accent"></span>' : ''], ['issue', 'Issue', '']];
+  const tabs = [['overview', 'Overview', ''], ...(j.plan?.text ? [['plan', 'Plan', planBadge(j.plan)]] : []), ...(j.prs.length ? [['changes', 'Changes', changesBadge(j)]] : []), ['qa', 'QA', j.qa ? qaBadge(j.qa) : ''], ['session', 'Session', j.run ? '<span class="dot live violet"></span>' : ''], ['issue', 'Issue', '']];
   patch(head, `${back}
     <div class="detail-title"><h2><a href="${esc(j.url)}" target="_blank" rel="noopener" title="Open on GitHub">${esc(ref(j))}</a> ${esc(j.title)}</h2></div>
     <div class="detail-meta"><span class="badge ${tone}">${esc(label)}</span>${sep([
@@ -2749,7 +2750,7 @@ function renderPrList(back) {
   if (!v.at && !v.loading) loadPrList();
   patch($('detailHead'), `${back}
     <div class="detail-title"><h2>Pull requests</h2></div>
-    <div class="detail-meta">${sep([`open in ${S.repos.map(shortRepo).join(', ')}`, v.at ? `read ${ago(v.at)} ago` : '', v.loading && '<span class="working">reading…</span>'])}</div>
+    <div class="detail-meta">${sep([`open in ${S.repos.map(shortRepo).join(', ')}`, v.at ? `read ${ago(v.at)} ago` : '', v.loading && '<span class="working own">reading…</span>'])}</div>
     <div class="pr-open"><input class="text" id="prLink" data-draft="prLink" value="${esc(drafts.prLink || '')}" placeholder="Paste a pull request link" autocomplete="off" spellcheck="false"><button class="btn" data-act="pr-link">Open</button><button class="btn ghost" data-act="pr-refresh" ${v.loading ? 'disabled aria-busy="true"' : ''}>${icon('refresh', 'sm')}Refresh</button></div>`);
   let body;
   if (v.error && !v.data) body = placeholder('alert', 'Couldn’t list the pull requests', esc(v.error), 'inline');

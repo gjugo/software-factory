@@ -584,7 +584,7 @@ export function createProject(initialDef, ctx) {
     delete job.planRequest;
     const version = (job.plan.version ?? 0) + 1;
     // The questions as a list (the answer panel's), and the plan's Open questions section written from it.
-    const ask = planQuestions(report.questions).map((q) => ({ ...q, question: redact(q.question), why: redact(q.why), options: q.options.map((o) => ({ label: redact(o.label), detail: redact(o.detail) })) }));
+    const ask = planQuestions(report.questions, redact);
     const text = withQuestions(normalizePlan(redact(String(report.plan))), ask);
 
     // Images: copied next to the QA evidence (the dashboard and the builder read them there), and uploaded for the comment.
@@ -620,7 +620,7 @@ export function createProject(initialDef, ctx) {
     Object.assign(job.plan, {
       // posted: the plan as the comment carries it (cut when long); original: the whole plan it stands for (currentPlanText).
       version, text, original: text, posted: planFromComment(body), images, commentUrl, at: Date.now(), seenUntil: seen, approved: null,
-      summary: redact(String(report.summary ?? '')), ask, questions: ask.length || Number(report.questions) || 0, mockupsMissing: !!report.mockupsMissing,
+      summary: redact(String(report.summary ?? '')), ask, questions: ask.length, mockupsMissing: !!report.mockupsMissing,
     });
     if (Array.isArray(report.repos)) job.repos = report.repos;
     const q = job.plan.questions;

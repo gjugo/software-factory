@@ -2,7 +2,7 @@
 // edit it on GitHub before approving), and which images a planner's report may attach.
 import fs from 'node:fs';
 import path from 'node:path';
-import { joinLines } from './util.mjs';
+import { joinLines, oneLine } from './util.mjs';
 
 const START = '<!-- factory-plan:start -->';
 const END = '<!-- factory-plan:end -->';
@@ -96,16 +96,17 @@ export function planImages(list, dirs) {
 
 export const MAX_QUESTIONS = 12;
 const MAX_OPTIONS = 6;
-const cut = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const LETTERS = 'ABCDEF';
 
 /**
  * The planner's questions, made safe to keep and show: [{ id, question, why, options: [{ label, detail }], recommended }],
  * `recommended` an option's index or null. Ids are the factory's own (q1, q2…), whatever the report said. Anything
- * that isn't a question with text is dropped; an old report's number of questions gives an empty list.
+ * that isn't a question with text is dropped; an old report's number of questions gives an empty list. Every string
+ * goes through `clean` (the factory's redaction).
  */
-export function planQuestions(list) {
+export function planQuestions(list, clean = (s) => s) {
   if (!Array.isArray(list)) return [];
+  const cut = (s, n) => clean(oneLine(s, n));
   const out = [];
   for (const q of list) {
     if (out.length >= MAX_QUESTIONS) break;
@@ -138,7 +139,7 @@ export function questionsMarkdown(questions) {
  */
 export function withQuestions(text, questions) {
   if (!questions.length) return text;
-  const lines = normalizePlan(text).split('\n');
+  const lines = text.split('\n'); // already normalized: the caller's plan text
   const isHead = (l) => /^#{1,3}\s/.test(l);
   const kept = [];
   for (let i = 0; i < lines.length; i++) {
@@ -174,15 +175,20 @@ export function answersText(questions, answers = {}, note = '') {
     const a = answers[q.id] ?? {};
     const text = String(a.text ?? '').trim();
     if (text.length > MAX_ANSWER) throw new Error(`answer ${i + 1} is longer than ${MAX_ANSWER} characters`);
-    const choice = a.choice === undefined || a.choice === null || a.choice === 'planner' ? null : a.choice;
+    const choice = a.choice == null || a.choice === 'planner' ? null : a.choice;
     if (choice !== null && !(Number.isInteger(choice) && choice >= 0 && choice < q.options.length)) throw new Error(`answer ${i + 1} picks no option: reload the plan`);
-    const picked = choice === null ? null : `**${LETTERS[choice]}.** ${q.options[choice].label}${choice === q.recommended ? ' (your recommendation)' : ''}`;
-    const said = text ? text.replace(/\s*\n\s*/g, ' ') : '';
-    const answer = picked && said ? `${picked}. ${said}` : picked || said || (q.recommended !== null ? `Planner decides: go with your recommendation (**${LETTERS[q.recommended]}.** ${q.options[q.recommended].label})` : 'Planner decides');
-    return `${i + 1}. ${q.question}\n   → ${answer}`;
+    const picked = choice === null ? '' : `**${LETTERS[choice]}.** ${q.options[choice].label}${choice === q.recommended ? ' (your recommendation)' : ''}`;
+    return `${i + 1}. ${q.question}\n   → ${answerLine(q, picked, text.replace(/\s*\n\s*/g, ' '))}`;
   });
   const extra = String(note ?? '').trim();
   return joinLines([...items, extra ? `\nAnything else: ${extra}` : '']);
+}
+
+/** One answer: the option picked and your words, either, or the planner's call. */
+function answerLine(q, picked, said) {
+  if (picked && said) return `${picked}. ${said}`;
+  if (picked || said) return picked || said;
+  return q.recommended === null ? 'Planner decides' : `Planner decides: go with your recommendation (**${LETTERS[q.recommended]}.** ${q.options[q.recommended].label})`;
 }
 
 /** The comment your answers are posted as on the issue. */

@@ -292,7 +292,6 @@
   .plan-doc li + li { margin-top: 3px; }
   .plan-doc code { font: var(--fs-sm) var(--mono); background: var(--surface-2); border-radius: var(--r-xs); padding: 1px 4px; overflow-wrap: anywhere; }
   .plan-doc strong { font-weight: 600; color: var(--text); }
-  .plan-doc .questions { margin: 0 0 8px; padding: 10px 14px 10px 34px; background: var(--amber-soft); border-radius: var(--r-md); color: var(--text); }
   /* the plan's wider parts: tables, code and diagrams take the pane's width; prose keeps its measure */
   .plan-doc.wide { max-width: none; }
   .plan-doc.wide > :is(p, ul, ol, h4) { max-width: 76ch; }
@@ -301,8 +300,6 @@
   .plan-doc .tick { flex: none; width: 13px; height: 13px; margin-top: 3px; border: 1px solid var(--line-control); border-radius: var(--r-2xs); }
   .plan-doc .tick.done { display: grid; place-items: center; color: var(--on-accent); background: var(--green); border-color: var(--green); }
   .plan-doc .tick .icon { width: 11px; height: 11px; stroke-width: 2.4; }
-  .plan-doc pre.code { margin: 0 0 12px; white-space: pre; overflow-x: auto; word-break: normal; }
-  .plan-doc pre.code code { font: inherit; background: none; padding: 0; border-radius: 0; overflow-wrap: normal; }
   .doc-table { overflow-x: auto; margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
   .doc-table table { border-collapse: collapse; width: 100%; font-size: var(--fs-md); }
   .doc-table :is(th, td) { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
@@ -321,16 +318,16 @@
   .pq-body { margin-left: calc(1.4em + 10px); max-width: 640px; }
   .pq-why { margin: 2px 0 0; color: var(--text-3); font-size: var(--fs-md); }
   .pq-choices { display: grid; gap: 6px; margin-top: 10px; }
-  .pq-choice { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 12px; text-align: left; font: inherit; color: var(--text-2); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); cursor: pointer; transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
+  .pq-choice { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); cursor: pointer; transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
   .pq-choice:hover { background: var(--hover); }
-  .pq-choice[aria-checked="true"] { color: var(--text); background: var(--accent-soft); border-color: var(--accent); }
-  .pq-choice:focus-visible { outline: none; box-shadow: var(--focus); }
+  .pq-choice:has(input:checked) { color: var(--text); background: var(--accent-soft); border-color: var(--accent); }
+  .pq-choice:has(input:focus-visible) { box-shadow: var(--focus); }
+  .pq-choice input { flex: none; width: 14px; height: 14px; margin: 3px 0 0; accent-color: var(--accent); cursor: pointer; }
+  .pq-choice input:focus-visible { outline: none; }
   .pq-choice .badge { flex: none; }
-  .pq-dot { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 1px solid var(--line-control); border-radius: 50%; background: var(--surface); transition: border-width var(--dur-1) var(--ease); }
-  .pq-choice[aria-checked="true"] .pq-dot { border: 4px solid var(--accent); }
   .pq-label { display: block; font-weight: 500; }
   .pq-key { margin-right: 6px; font-weight: 650; color: var(--text-3); }
-  .pq-choice[aria-checked="true"] .pq-key { color: var(--accent-text); }
+  .pq-choice:has(input:checked) .pq-key { color: var(--accent-text); }
   .pq-detail { display: block; margin-top: 1px; font-size: var(--fs-md); color: var(--text-3); }
   .pq-body textarea { margin-top: 8px; }
   .pq-foot { margin-top: 14px; max-width: 640px; }
@@ -832,9 +829,9 @@
   .cv-ref { all: unset; font: .92em var(--mono); color: var(--accent-text); background: var(--surface); border-radius: var(--r-xs); padding: 1px 4px; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2px; }
   .cv-ref:hover { text-decoration-color: currentColor; }
   .cv-ref:focus-visible { box-shadow: var(--focus); }
-  .cg-a pre.cv-code, .lesson pre.cv-code { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); font: var(--fs-sm)/1.55 var(--mono); overflow-x: auto; white-space: pre; tab-size: 2; color: var(--text); }
+  .cg-a pre.cv-code, .lesson pre.cv-code, .plan-doc pre.cv-code { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); font: var(--fs-sm)/1.55 var(--mono); overflow-x: auto; white-space: pre; tab-size: 2; color: var(--text); }
   .cg-a a, .lesson a { overflow-wrap: anywhere; }
-  .cv-code code, .lesson .cv-code code, .cg-a .cv-code code { font: inherit; background: none; padding: 0; border-radius: 0; overflow-wrap: normal; }
+  .cv-code code, .lesson .cv-code code, .cg-a .cv-code code, .plan-doc .cv-code code { font: inherit; background: none; padding: 0; border-radius: 0; overflow-wrap: normal; }
   /* a Teach me lesson: the concept, plain words, this file, an example, the official docs */
   .lesson { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
   .lesson > header { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--accent-soft); }
@@ -1508,33 +1505,6 @@ function planBadge(p) {
   return p.questions ? `<span class="badge amber">${plural(p.questions, 'question')}</span>` : '';
 }
 
-/** The planner's markdown, enough of it for a plan: ### headings, lists, paragraphs, **bold**, `code`. Escaped first. */
-function planMarkdown(md, inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')) {
-  const out = [];
-  let list = null, para = [], section = '';
-  const flushPara = () => { if (para.length) out.push(`<p>${para.map(inline).join(' ')}</p>`); para = []; };
-  const flushList = () => {
-    if (!list) return;
-    const cls = /open questions/i.test(section) && list.tag === 'ol' ? ' class="questions"' : '';
-    out.push(`<${list.tag}${cls}>${list.items.map((i) => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`);
-    list = null;
-  };
-  for (const line of String(md).split('\n')) {
-    const h = line.match(/^#{1,6}\s+(.*)$/), li = line.match(/^\s*([-*]|\d+[.)])\s+(.*)$/);
-    if (h) { flushPara(); flushList(); section = h[1]; out.push(`<h4>${inline(h[1])}</h4>`); }
-    else if (li) {
-      flushPara();
-      const tag = /\d/.test(li[1]) ? 'ol' : 'ul';
-      if (list?.tag !== tag) { flushList(); list = { tag, items: [] }; }
-      list.items.push(li[2]);
-    } else if (!line.trim()) { flushPara(); flushList(); }
-    else if (list && /^\s{2,}\S/.test(line)) list.items[list.items.length - 1] += ` ${line.trim()}`;
-    else { flushList(); para.push(line.trim()); }
-  }
-  flushPara(); flushList();
-  return out.join('');
-}
-
 function planTab(j) {
   const p = j.plan;
   if (!p?.text) return placeholder('plan', 'No plan yet', 'The planner posts it on the issue and here.');
@@ -1552,7 +1522,7 @@ function planTab(j) {
       ${status ? `<p class="prose">${status}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
     ${asking ? questionsPanel(j) : ''}
     ${images}
-    <section class="block"><div class="plan-doc wide">${planDoc(p.text, { hideQuestions: asking })}</div></section>`;
+    <section class="block"><div class="plan-doc wide">${planDoc(asking ? withoutQuestions(p.text) : p.text)}</div></section>`;
 }
 
 // The plan's open questions, each answered in place: an option (the recommended one picked to start with), the planner's
@@ -1578,8 +1548,9 @@ function questionsPanel(j) {
 
 function questionRow(j, q, i) {
   const pick = pqPick(j, q), k = pqKey(j), qid = `pq-${domId(j.id)}-${q.id}`;
-  const choice = (val, label, detail, rec) => `<button type="button" class="pq-choice" role="radio" aria-checked="${pick === val}" data-act="pq-pick" data-n="${esc(j.id)}" data-q="${esc(q.id)}" data-c="${val}">
-      <span class="pq-dot" aria-hidden="true"></span><span class="grow"><span class="pq-label">${label}</span>${detail ? `<span class="pq-detail">${esc(detail)}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</button>`;
+  const choice = (val, label, detail, rec) => `<label class="pq-choice">
+      <input type="radio" name="${qid}" value="${val}" data-act-input="pq-pick" data-n="${esc(j.id)}" data-q="${esc(q.id)}"${pick === val ? ' checked' : ''}>
+      <span class="grow"><span class="pq-label">${label}</span>${detail ? `<span class="pq-detail">${esc(detail)}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
   const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, its recommendation` : 'It makes the call and says why in the plan';
   const choices = q.options.length ? `<div class="pq-choices" role="radiogroup" aria-labelledby="${qid}">
       ${q.options.map((o, c) => choice(c, `<span class="pq-key">${PQ_KEYS[c]}</span>${esc(o.label)}`, o.detail, c === q.recommended)).join('')}
@@ -1589,65 +1560,68 @@ function questionRow(j, q, i) {
       <textarea rows="${q.options.length ? 1 : 2}" data-draft="pa:${esc(k)}:${esc(q.id)}" aria-label="Your answer to question ${i + 1}" placeholder="${q.options.length ? 'Add detail, or write your own answer' : 'Your answer; empty lets the planner decide'}">${esc(drafts[`pa:${k}:${q.id}`] || '')}</textarea></div></li>`;
 }
 
-// ---------- the plan document ----------
-// The planner's markdown: headings, paragraphs, lists (one level of nesting, task checkboxes), tables, code, and
-// Mermaid diagrams drawn in the dashboard's colours. Everything is escaped; links go to https pages only.
+// ---------- markdown ----------
+// The agents' markdown, as plans, answers and walkthroughs show it: headings, paragraphs, lists (one level of nesting,
+// task checkboxes), tables, fenced code. Everything is escaped; links go to https pages only.
 
-function planDoc(md, { hideQuestions = false } = {}) {
+/** Markdown with its fenced code: `fence(code, lang)` draws a fence (a Mermaid diagram in a plan), `inline` the text. */
+function mdHtml(md, { inline = mdInline, fence = (code, lang) => `<pre class="cv-code"><code>${codeHtml(code, lang)}</code></pre>` } = {}) {
   const parts = String(md ?? '').split(/^(`{3,})(\w*)[^\n]*\n([\s\S]*?)^\1\s*$/m);
   let html = '';
-  let skipping = false; // inside the Open questions section, while the answer panel shows it
   for (let i = 0; i < parts.length; i += 4) {
-    const r = docBlocks(parts[i], hideQuestions, skipping);
-    html += r.html;
-    skipping = r.skipping;
-    if (i + 3 >= parts.length || skipping) continue;
-    const lang = parts[i + 2].toLowerCase(), src = parts[i + 3].replace(/\n$/, '');
-    html += lang === 'mermaid' ? planDiagram(src) : `<pre class="code"><code>${codeHtml(src, lang)}</code></pre>`;
+    html += mdBlocks(parts[i], inline);
+    if (i + 3 < parts.length) html += fence(parts[i + 3].replace(/\n$/, ''), parts[i + 2].toLowerCase());
   }
   return html;
 }
 
-function docInline(t) {
+/** A plan: its diagrams drawn, the rest as any markdown. */
+const planDoc = (md) => mdHtml(md, { fence: (code, lang) => (lang === 'mermaid' ? planDiagram(code) : `<pre class="cv-code"><code>${codeHtml(code, lang)}</code></pre>`) });
+
+/** The plan without its Open questions section, while the answer panel shows them (the server's heading rule: #–###). */
+const withoutQuestions = (md) => String(md).replace(/^#{1,3}\s+open questions\s*$[\s\S]*?(?=^#{1,3}\s|(?![\s\S]))/im, '');
+
+/** Inline markdown: **bold**, *em* or _em_, `code` (drawn by `code`, given escaped text), links to https pages. */
+function mdInline(t, code = (c) => `<code>${c}</code>`) {
+  // links and code spans are found together, so markup made for one never lands inside the other: [`useEffect`](https://…)
+  const LINK = /^\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)$/; // the split's own link pattern, anchored: https only
   return esc(t).split(/(\[[^\]\n]+\]\(https:\/\/[^\s)]+\)|`[^`]+`)/).map((part, i) => {
     if (!(i % 2)) return part.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])([*_])([^*_\s][^*_\n]*?)\2(?=[\s.,;:!?)]|$)/g, '$1<em>$3</em>');
-    if (part[0] === '`') return `<code>${part.slice(1, -1)}</code>`;
-    const m = part.match(/^\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)$/);
-    return m ? `<a href="${m[2]}" target="_blank" rel="noopener noreferrer">${m[1]}</a>` : part;
+    if (part[0] === '`') return code(part.slice(1, -1));
+    const m = part.match(LINK);
+    if (!m) return part;
+    const [, text, url] = m;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${text.replace(/`([^`]+)`/g, (x, c) => `<code>${c}</code>`)}</a>`;
   }).join('');
 }
 
 const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const tableCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
 
-function docBlocks(md, hideQuestions, skipping) {
+/** Markdown without fences, as HTML. */
+function mdBlocks(md, inline = mdInline) {
   const out = [];
   let para = [], list = null;
-  const flushPara = () => { if (para.length) out.push(`<p>${para.map(docInline).join(' ')}</p>`); para = []; };
+  const flushPara = () => { if (para.length) out.push(`<p>${para.map((x) => inline(x)).join(' ')}</p>`); para = []; };
   const item = (it) => {
     const sub = it.sub ? `<${it.sub.tag}>${it.sub.items.map(item).join('')}</${it.sub.tag}>` : '';
-    return it.task ? `<li class="task"><span class="tick${it.task === 'done' ? ' done' : ''}" role="img" aria-label="${it.task === 'done' ? 'Done' : 'To do'}">${it.task === 'done' ? icon('check') : ''}</span><span>${docInline(it.text)}${sub}</span></li>`
-      : `<li>${docInline(it.text)}${sub}</li>`;
+    if (!it.task) return `<li>${inline(it.text)}${sub}</li>`;
+    const done = it.task === 'done';
+    return `<li class="task"><span class="tick${done ? ' done' : ''}" role="img" aria-label="${done ? 'Done' : 'To do'}">${done ? icon('check') : ''}</span><span>${inline(it.text)}${sub}</span></li>`;
   };
   const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map(item).join('')}</${list.tag}>`); list = null; };
   const lines = String(md).split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const h = line.match(/^#{1,6}\s+(.*)$/);
-    if (h) {
-      flushPara(); flushList();
-      skipping = hideQuestions && /^open questions$/i.test(h[1].trim());
-      if (!skipping) out.push(`<h4>${docInline(h[1])}</h4>`);
-      continue;
-    }
-    if (skipping) continue;
+    if (h) { flushPara(); flushList(); out.push(`<h4>${inline(h[1])}</h4>`); continue; }
     if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1] ?? '')) {
       flushPara(); flushList();
       const head = tableCells(line), rows = [];
       for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(tableCells(lines[i]));
       i--;
-      out.push(`<div class="doc-table"><table><thead><tr>${head.map((c) => `<th>${docInline(c)}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map((r) => `<tr>${head.map((_, k) => `<td>${docInline(r[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      out.push(`<div class="doc-table"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r) => `<tr>${head.map((_, k) => `<td>${inline(r[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
       continue;
     }
     const li = line.match(LIST_ITEM);
@@ -1656,10 +1630,8 @@ function docBlocks(md, hideQuestions, skipping) {
       const tag = /\d/.test(li[2]) ? 'ol' : 'ul';
       const t = li[3].match(/^\[([ xX])\]\s+(.*)$/);
       const it = { text: t ? t[2] : li[3], task: t ? (t[1] === ' ' ? 'todo' : 'done') : null, sub: null };
-      if (li[1].length >= 2 && list) {
-        const last = list.items[list.items.length - 1];
-        (last.sub ??= { tag, items: [] }).items.push(it);
-      } else {
+      if (li[1].length >= 2 && list) (list.items[list.items.length - 1].sub ??= { tag, items: [] }).items.push(it);
+      else {
         if (list?.tag !== tag) { flushList(); list = { tag, items: [] }; }
         list.items.push(it);
       }
@@ -1679,41 +1651,23 @@ function docBlocks(md, hideQuestions, skipping) {
     para.push(line.trim());
   }
   flushPara(); flushList();
-  return { html: out.join(''), skipping };
+  return out.join('');
 }
 
 // A plan's diagram: drawn by Mermaid (strict) on first sight, kept per source and colour scheme.
 const planSvg = new Map();
-const planDrawing = new Set();
-const textHash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 
 function planDiagram(src) {
   // no directives or click handlers: the planner's diagram is drawn as the dashboard configures Mermaid, and does nothing
   const clean = src.split('\n').filter((l) => !/^\s*(%%\{|click\s)/.test(l)).join('\n');
-  const k = `${textHash(clean)}.${clean.length}:${DARK.matches ? 'dark' : 'light'}`;
+  const k = `${DARK.matches ? 'dark' : 'light'}:${clean}`;
   const r = planSvg.get(k);
-  if (!r) drawPlanDiagram(k, clean);
+  // a drawn diagram changes only this pane: the Changes view's memo stays (bump would throw it away)
+  if (!r) drawMermaid(planSvg, k, clean, { cap: 40, done: renderDetail });
   const body = r?.svg ? `<div class="cg-viz-canvas">${r.svg}</div>`
     : r?.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">This diagram didn’t draw: ${esc(r.error)}</span></p><pre class="code"><code>${esc(clean)}</code></pre>`
     : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Drawing…</p>';
   return `<figure class="plan-diagram">${body}</figure>`;
-}
-
-async function drawPlanDiagram(k, src) {
-  if (planDrawing.has(k)) return;
-  planDrawing.add(k);
-  try {
-    await loadMermaid();
-    mermaid.initialize(mermaidConfig());
-    const { svg } = await mermaid.render(`pd${++vizSeq}`, src);
-    planSvg.set(k, { svg });
-  } catch (e) {
-    planSvg.set(k, { error: String(e?.message || e).split('\n')[0].slice(0, 200) });
-  } finally {
-    planDrawing.delete(k);
-    if (planSvg.size > 40) planSvg.delete(planSvg.keys().next().value);
-    bump();
-  }
 }
 
 function previewSection(j) {
@@ -2167,12 +2121,6 @@ const actions = {
     if (!(drafts[`p${n}`] || '').trim()) return toast('Say what the plan should change', 'error');
     if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; toast(`#${n}: the plan goes back to the planner`); render(); }
   },
-  'pq-pick': (el) => {
-    const j = job(el.dataset.n);
-    if (!j?.plan?.ask) return;
-    (planPicks[pqKey(j)] ??= {})[el.dataset.q] = el.dataset.c === 'planner' ? 'planner' : Number(el.dataset.c);
-    renderDetail();
-  },
   'pq-send': async (el, btn) => {
     const n = el.dataset.n, j = job(n);
     if (!j?.plan?.ask) return;
@@ -2486,7 +2434,7 @@ function askHtml(d, g, thread, pending, hunks, more = '') {
     const q = x.simple
       ? `<p class="cg-q">${icon('simplify', 'sm')}<span class="who">Explain more simply</span></p>`
       : `<p class="cg-q"><span class="who">You</span>${about(x)}<span>${fmt(x.q)}</span></p>${x.sel ? code(x.sel) : ''}`;
-    const a = x.a ? `<div class="cg-a plan-doc">${planMarkdown(x.a)}</div>`
+    const a = x.a ? `<div class="cg-a plan-doc">${mdBlocks(x.a)}</div>`
       : x.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">Couldn’t answer: ${esc(x.error)}</span></p>`
       : pending && i === thread.length - 1 ? `<p class="cg-a wait" role="status"><span class="dot typing violet"></span>Reading the code…</p>`
       : '<p class="cg-a gone">No answer came back: the factory restarted while it was answering. Ask again.</p>';
@@ -2518,7 +2466,7 @@ const LENS_DOING = { structure: 'what contains, extends and renders what', depen
 const vizOpen = {};         // askKey → the view that group's diagram panel shows, while it is open
 const vizSvg = new Map();   // svg key → { svg } once Mermaid drew it, or { error }
 const vizNodes = new Map(); // svg key → { nodes, go(node) → what a click does or '', click(node) }: set by the view that shows it
-const vizRendering = new Set();
+const mermaidBusy = new Set(); // diagram keys Mermaid is drawing now
 const vizFull = new Set();  // svg keys shown at full size instead of fitted to the width
 const myDraws = new Set();  // `${target key}:${group}:${view}` this browser waits on: its reply brings the diagram
 const DARK = matchMedia('(prefers-color-scheme: dark)');
@@ -2625,20 +2573,23 @@ function mermaidConfig() {
   };
 }
 
-async function renderViz(sk, v, go) {
-  if (vizRendering.has(sk)) return;
-  vizRendering.add(sk);
+const renderViz = (sk, v, go) => drawMermaid(vizSvg, sk, v.mermaid, { post: (svg) => decorateSvg(svg, v, go), cap: 24, evict: (old) => vizNodes.delete(old) });
+
+/** Draws `src` with Mermaid into `cache` under `key` ({ svg } or { error }), once at a time, then `done` re-renders. */
+async function drawMermaid(cache, key, src, { post = (svg) => svg, cap, evict = () => {}, done = bump }) {
+  if (mermaidBusy.has(key)) return;
+  mermaidBusy.add(key);
   try {
     await loadMermaid();
     mermaid.initialize(mermaidConfig());
-    const { svg } = await mermaid.render(`viz${++vizSeq}`, v.mermaid);
-    vizSvg.set(sk, { svg: decorateSvg(svg, v, go) });
+    const { svg } = await mermaid.render(`viz${++vizSeq}`, src);
+    cache.set(key, { svg: post(svg) });
   } catch (e) {
-    vizSvg.set(sk, { error: String(e?.message || e).split('\n')[0].slice(0, 200) });
+    cache.set(key, { error: String(e?.message || e).split('\n')[0].slice(0, 200) });
   } finally {
-    vizRendering.delete(sk);
-    if (vizSvg.size > 24) { const old = vizSvg.keys().next().value; vizSvg.delete(old); vizNodes.delete(old); }
-    bump();
+    mermaidBusy.delete(key);
+    if (cache.size > cap) { const old = cache.keys().next().value; cache.delete(old); evict(old); }
+    done();
   }
 }
 
@@ -3318,29 +3269,9 @@ function renderCodeEmpty() {
   el.hidden = !msg;
 }
 
-/** Markdown in answers: paragraphs, lists, **bold**, `code` (a `file:line` in the open file is a link to it), links to https pages, and fenced code. */
-function learnMarkdown(md) {
-  const parts = String(md ?? '').split(/^(`{3,})(\w*)[^\n]*\n([\s\S]*?)^\1\s*$/m);
-  let html = '';
-  for (let i = 0; i < parts.length; i += 4) {
-    html += planMarkdown(parts[i], learnInline);
-    if (i + 3 < parts.length) html += `<pre class="cv-code"><code>${codeHtml(parts[i + 3].replace(/\n$/, ''), parts[i + 2])}</code></pre>`;
-  }
-  return html;
-}
-function learnInline(t) {
-  // links and code spans are found together, so markup made for one never lands inside the other: [`useEffect`](https://…)
-  const code = (c) => `<code>${c}</code>`;
-  const LINK = /^\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)$/; // the split's own link pattern, anchored: https only
-  return esc(t).split(/(\[[^\]\n]+\]\(https:\/\/[^\s)]+\)|`[^`]+`)/).map((part, i) => {
-    if (!(i % 2)) return part.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\s][^*\n]*?)\*(?=[\s.,;:!?)]|$)/g, '$1<em>$2</em>');
-    if (part[0] === '`') return lineRef(part.slice(1, -1)) ?? code(part.slice(1, -1));
-    const m = part.match(LINK);
-    if (!m) return part;
-    const [, text, url] = m;
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${text.replace(/`([^`]+)`/g, (m, c) => code(c))}</a>`;
-  }).join('');
-}
+/** Markdown in Learn's answers: as everywhere, plus a `file:line` in the open file as a link to it. */
+const learnMarkdown = (md) => mdHtml(md, { inline: learnInline });
+const learnInline = (t) => mdInline(t, (c) => lineRef(c) ?? `<code>${c}</code>`);
 /**
  * A `path:line` (or `path:3–9`) as a link: in the open file, a button that selects those lines; in a child repo's file
  * (`web/src/…:12`, a path from the tree's root), a link that opens it there. Else null. Gets escaped text.
@@ -4888,6 +4819,8 @@ const changeHandlers = {
   'ps-root': (el) => { drafts.psRoot = el.value; },
 };
 const inputHandlers = {
+  // a plan question's pick: the radio already shows it; kept so the next render draws it the same
+  'pq-pick': (el) => { const j = job(el.dataset.n); if (j?.plan?.ask) (planPicks[pqKey(j)] ??= {})[el.dataset.q] = el.value === 'planner' ? 'planner' : Number(el.value); },
   'np-filter': () => render(),
   'np-local': (el) => { const r = np.picked.find((x) => x.github === el.dataset.gh); if (r) r.local = el.value; },
 };

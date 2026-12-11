@@ -298,7 +298,7 @@ export function tourPath(p) {
 
 /**
  * A walkthrough as the model wrote it, each step checked against the code: `look(repo, path)` says what is there,
- * `{ file: text }` for a tracked text file, `{ folder: Set of entry names }` for a folder with tracked files, or null.
+ * `{ file: text }` for a tracked text file, `{ folder: Map of entry name → kind }` for a folder with tracked files, or null.
  * - A step in no known repo, on a path that isn't there, or whose kind doesn't match what is there, is dropped.
  * - A lines step's range is found again by its anchor (`place(text, anchor, line, end)` → { line, end } or null);
  *   one whose anchor isn't in the file shows the whole file instead.

@@ -792,10 +792,10 @@ export function createExplorer(deps) {
 
   /**
    * What is at a repo's path, for checking a walkthrough's steps: { file: text } for a tracked text file, { folder:
-   * Set of entry names } for a folder with tracked files ('' is the root), else null. Only what git tracks, as
-   * readTracked: a step can't lead into a secret or out of the repo.
+   * Map of entry name → 'file' | 'folder' } for a folder with tracked files ('' is the root), else null. Only what git
+   * tracks, as readTracked: a step can't lead into a secret or out of the repo.
    */
-  const folderIndex = new WeakMap(); // a repo's listing → its folders, each with the names in it ('' is the root)
+  const folderIndex = new WeakMap(); // a repo's listing → its folders, each with its entries' kinds ('' is the root)
   const foldersOf = (tr) => {
     if (!folderIndex.has(tr)) {
       const dirs = new Map();
@@ -803,8 +803,8 @@ export function createExplorer(deps) {
         const parts = f.split('/');
         for (let i = 0; i < parts.length; i++) {
           const d = parts.slice(0, i).join('/');
-          if (!dirs.has(d)) dirs.set(d, new Set());
-          dirs.get(d).add(parts[i]);
+          if (!dirs.has(d)) dirs.set(d, new Map());
+          dirs.get(d).set(parts[i], i === parts.length - 1 ? 'file' : 'folder');
         }
       }
       folderIndex.set(tr, dirs);
@@ -838,8 +838,9 @@ export function createExplorer(deps) {
         continue;
       }
       if (at.folder) {
-        // a named entry that left the folder is left out, as placeTour does when it is written
-        const children = s.children?.filter((c) => at.folder.has(c.name));
+        // a named entry that left the folder is left out, as placeTour does when it is written; each one kept says
+        // whether it is a file or a folder, so the player needn't wait for the Code view's file list to tell
+        const children = s.children?.filter((c) => at.folder.has(c.name)).map((c) => ({ ...c, kind: at.folder.get(c.name) }));
         if (children && children.length !== s.children.length) stale = true;
         steps.push(children ? { ...s, children } : s);
         continue;

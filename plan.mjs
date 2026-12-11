@@ -89,3 +89,103 @@ export function planImages(list, dirs) {
   }
   return out;
 }
+
+// ---------- open questions ----------
+// The planner reports its open questions as a list (plan.md → "questions"); the factory writes the plan's "Open
+// questions" section from that list, so GitHub, the builder and the dashboard's answer panel read the same questions.
+
+export const MAX_QUESTIONS = 12;
+const MAX_OPTIONS = 6;
+const cut = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const LETTERS = 'ABCDEF';
+
+/**
+ * The planner's questions, made safe to keep and show: [{ id, question, why, options: [{ label, detail }], recommended }],
+ * `recommended` an option's index or null. Ids are the factory's own (q1, q2…), whatever the report said. Anything
+ * that isn't a question with text is dropped; an old report's number of questions gives an empty list.
+ */
+export function planQuestions(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const q of list) {
+    if (out.length >= MAX_QUESTIONS) break;
+    const question = cut(typeof q === 'string' ? q : q?.question, 500);
+    if (!question) continue;
+    const options = (Array.isArray(q?.options) ? q.options : [])
+      .map((o) => (typeof o === 'string' ? { label: cut(o, 160), detail: '' } : { label: cut(o?.label, 160), detail: cut(o?.detail, 400) }))
+      .filter((o) => o.label)
+      .slice(0, MAX_OPTIONS);
+    const r = Number.isInteger(q?.recommended) && q.recommended >= 0 && q.recommended < options.length ? q.recommended : null;
+    out.push({ id: `q${out.length + 1}`, question, why: cut(q?.why, 400), options, recommended: r });
+  }
+  return out;
+}
+
+/** The plan's "Open questions" section, written from the list. */
+export function questionsMarkdown(questions) {
+  return joinLines([
+    '### Open questions',
+    ...questions.map((q, i) => joinLines([
+      `${i + 1}. **${q.question}**${q.why ? ` ${q.why}` : ''}`,
+      ...q.options.map((o, k) => `   - **${LETTERS[k]}.** ${o.label}${o.detail ? `: ${o.detail}` : ''}${k === q.recommended ? ' _(recommended)_' : ''}`),
+    ])),
+  ]);
+}
+
+/**
+ * The plan with its "Open questions" section written from the list: the planner's own section (if it wrote one) is
+ * replaced, and the section goes after the Summary. With no questions, the text is left as the planner wrote it.
+ */
+export function withQuestions(text, questions) {
+  if (!questions.length) return text;
+  const lines = normalizePlan(text).split('\n');
+  const isHead = (l) => /^#{1,3}\s/.test(l);
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^#{1,3}\s+open questions\s*$/i.test(lines[i])) {
+      while (i + 1 < lines.length && !isHead(lines[i + 1])) i++;
+      continue;
+    }
+    kept.push(lines[i]);
+  }
+  const summary = kept.findIndex((l) => /^#{1,3}\s+summary\s*$/i.test(l));
+  let at = 0;
+  if (summary >= 0) {
+    at = summary + 1;
+    while (at < kept.length && !isHead(kept[at])) at++;
+  }
+  const section = questionsMarkdown(questions).split('\n');
+  return normalizePlan([...kept.slice(0, at), ...(at ? [''] : []), ...section, '', ...kept.slice(at)].join('\n').replace(/\n{3,}/g, '\n\n'));
+}
+
+export const MAX_ANSWER = 2000;
+export const MAX_NOTE = 4000;
+
+/**
+ * Your answers as one markdown list, for the planner and for the comment on the issue. answers: { [id]: { choice, text } }
+ * with choice an option's index, 'planner' (the planner decides: its recommendation, or its call) or null (nothing
+ * picked: the same). Throws on an answer that names no question or option, so a stale form isn't read as something else.
+ */
+export function answersText(questions, answers = {}, note = '') {
+  if (answers === null || typeof answers !== 'object' || Array.isArray(answers)) throw new Error('answers must be an object');
+  for (const id of Object.keys(answers)) if (!questions.some((q) => q.id === id)) throw new Error(`no question ${id}: reload the plan`);
+  if (String(note).length > MAX_NOTE) throw new Error(`the note is longer than ${MAX_NOTE} characters`);
+  const items = questions.map((q, i) => {
+    const a = answers[q.id] ?? {};
+    const text = String(a.text ?? '').trim();
+    if (text.length > MAX_ANSWER) throw new Error(`answer ${i + 1} is longer than ${MAX_ANSWER} characters`);
+    const choice = a.choice === undefined || a.choice === null || a.choice === 'planner' ? null : a.choice;
+    if (choice !== null && !(Number.isInteger(choice) && choice >= 0 && choice < q.options.length)) throw new Error(`answer ${i + 1} picks no option: reload the plan`);
+    const picked = choice === null ? null : `**${LETTERS[choice]}.** ${q.options[choice].label}${choice === q.recommended ? ' (your recommendation)' : ''}`;
+    const said = text ? text.replace(/\s*\n\s*/g, ' ') : '';
+    const answer = picked && said ? `${picked}. ${said}` : picked || said || (q.recommended !== null ? `Planner decides: go with your recommendation (**${LETTERS[q.recommended]}.** ${q.options[q.recommended].label})` : 'Planner decides');
+    return `${i + 1}. ${q.question}\n   → ${answer}`;
+  });
+  const extra = String(note ?? '').trim();
+  return joinLines([...items, extra ? `\nAnything else: ${extra}` : '']);
+}
+
+/** The comment your answers are posted as on the issue. */
+export function answersComment({ version, text, by = 'the manager' }) {
+  return joinLines([`## Answers to plan v${version}`, '', `<sub>From ${by}, on the factory dashboard. The planner writes the next version with them.</sub>`, '', text]);
+}

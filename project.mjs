@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { normalizePlan, planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
+import { answersComment, answersText, normalizePlan, planComment, planFromComment, planImages, planQuestions, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -555,13 +555,13 @@ export function createProject(initialDef, ctx) {
 
   function startPlan(job, agent) {
     // What you asked for from the dashboard, if anything: kept until a session answers it, so a retry still has your note.
-    const { discuss = false, note = '' } = job.planRequest ?? {};
+    const { discuss = false, note = '', answers = '' } = job.planRequest ?? {};
     const resumed = agent === job.plan?.agent && !!job.plan?.session;
     const seen = newestCommentAt(job); // a later comment is a reply to this version
     move(job, 'planning', discuss ? `${agent} waits for you in the terminal` : `${agent} is ${job.plan?.text ? 'revising' : 'writing'} the plan${resumed ? ' (same session)' : ''}`);
     launch({
       kind: 'plan', role: 'plan', template: 'planner', agent, job, plan: allRepos(), resume: resumed ? job.plan.session : undefined,
-      prompt: planTask(job, { resumed, discuss, note }), talkingMs: discuss ? TALK_MS : undefined, minutes: discuss ? TALK_MINUTES : undefined,
+      prompt: planTask(job, { resumed, discuss, note, answers }), talkingMs: discuss ? TALK_MS : undefined, minutes: discuss ? TALK_MINUTES : undefined,
       after: (res, report, shots, r) => afterPlan(job, agent, res, report, r, { seen, discuss, resumed }),
     });
   }
@@ -583,7 +583,9 @@ export function createProject(initialDef, ctx) {
     job.planRetries = 0;
     delete job.planRequest;
     const version = (job.plan.version ?? 0) + 1;
-    const text = normalizePlan(redact(String(report.plan)));
+    // The questions as a list (the answer panel's), and the plan's Open questions section written from it.
+    const ask = planQuestions(report.questions).map((q) => ({ ...q, question: redact(q.question), why: redact(q.why), options: q.options.map((o) => ({ label: redact(o.label), detail: redact(o.detail) })) }));
+    const text = withQuestions(normalizePlan(redact(String(report.plan))), ask);
 
     // Images: copied next to the QA evidence (the dashboard and the builder read them there), and uploaded for the comment.
     // One the planner kept from the last version is that version's image again: nothing copied or uploaded twice.
@@ -618,7 +620,7 @@ export function createProject(initialDef, ctx) {
     Object.assign(job.plan, {
       // posted: the plan as the comment carries it (cut when long); original: the whole plan it stands for (currentPlanText).
       version, text, original: text, posted: planFromComment(body), images, commentUrl, at: Date.now(), seenUntil: seen, approved: null,
-      summary: redact(String(report.summary ?? '')), questions: Number(report.questions) || 0, mockupsMissing: !!report.mockupsMissing,
+      summary: redact(String(report.summary ?? '')), ask, questions: ask.length || Number(report.questions) || 0, mockupsMissing: !!report.mockupsMissing,
     });
     if (Array.isArray(report.repos)) job.repos = report.repos;
     const q = job.plan.questions;
@@ -1263,6 +1265,15 @@ export function createProject(initialDef, ctx) {
       job.planRequest = { note };
       job.planRetries = 0;
       move(job, 'planning', 'sent back with your note');
+    },
+    'POST /api/jobs/:n/answer-plan': async (b, job) => {
+      if (job.run || job.column !== 'plan-review' || !job.plan?.ask?.length) throw new Error('no questions wait for your answers');
+      const text = redact(answersText(job.plan.ask, b.answers ?? {}, String(b.note ?? '')));
+      // Posted before the move: a comment that failed leaves the plan where it was, and your answers in the form.
+      if (!DRY) await gh.comment(job.repo, job.issue, `${answersComment({ version: job.plan.version, text })}\n\n${footer('Posted')}`);
+      job.planRequest = { answers: text };
+      job.planRetries = 0;
+      move(job, 'planning', `your answers to plan v${job.plan.version}`);
     },
     'POST /api/jobs/:n/discuss-plan': (b, job) => {
       if (job.run || !job.plan?.text || job.column !== 'plan-review') throw new Error('no plan to discuss');

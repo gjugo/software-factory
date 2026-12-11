@@ -293,6 +293,51 @@
   .plan-doc code { font: var(--fs-sm) var(--mono); background: var(--surface-2); border-radius: var(--r-xs); padding: 1px 4px; overflow-wrap: anywhere; }
   .plan-doc strong { font-weight: 600; color: var(--text); }
   .plan-doc .questions { margin: 0 0 8px; padding: 10px 14px 10px 34px; background: var(--amber-soft); border-radius: var(--r-md); color: var(--text); }
+  /* the plan's wider parts: tables, code and diagrams take the pane's width; prose keeps its measure */
+  .plan-doc.wide { max-width: none; }
+  .plan-doc.wide > :is(p, ul, ol, h4) { max-width: 76ch; }
+  .plan-doc li > :is(ul, ol) { margin: 3px 0 0; }
+  .plan-doc li.task { list-style: none; display: flex; gap: 8px; margin-left: -20px; }
+  .plan-doc .tick { flex: none; width: 13px; height: 13px; margin-top: 3px; border: 1px solid var(--line-control); border-radius: var(--r-2xs); }
+  .plan-doc .tick.done { display: grid; place-items: center; color: var(--on-accent); background: var(--green); border-color: var(--green); }
+  .plan-doc .tick .icon { width: 11px; height: 11px; stroke-width: 2.4; }
+  .plan-doc pre.code { margin: 0 0 12px; white-space: pre; overflow-x: auto; word-break: normal; }
+  .plan-doc pre.code code { font: inherit; background: none; padding: 0; border-radius: 0; overflow-wrap: normal; }
+  .doc-table { overflow-x: auto; margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .doc-table table { border-collapse: collapse; width: 100%; font-size: var(--fs-md); }
+  .doc-table :is(th, td) { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  .doc-table th { font-weight: 600; color: var(--text); background: var(--surface-2); white-space: nowrap; }
+  .doc-table tr:last-child td { border-bottom: 0; }
+  .plan-diagram { margin: 4px 0 14px; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .plan-diagram .cg-viz-canvas { max-height: 80vh; }
+  .plan-diagram .cg-viz-canvas svg { min-width: 0; } /* a small diagram stays its size: Mermaid caps it at its own width */
+  .plan-diagram > .cg-note, .plan-diagram > pre.code { margin: 10px 12px; }
+  /* open questions: one row each, its choices as radios, a box for your own words */
+  .pq-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .pq-list > li { padding: 14px 16px; }
+  .pq-list > li + li { border-top: 1px solid var(--line); }
+  .pq-q { display: flex; gap: 10px; margin: 0; max-width: 76ch; font-weight: 550; color: var(--text); text-wrap: pretty; }
+  .pq-n { flex: none; min-width: 1.4em; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .pq-body { margin-left: calc(1.4em + 10px); max-width: 640px; }
+  .pq-why { margin: 2px 0 0; color: var(--text-3); font-size: var(--fs-md); }
+  .pq-choices { display: grid; gap: 6px; margin-top: 10px; }
+  .pq-choice { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 12px; text-align: left; font: inherit; color: var(--text-2); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); cursor: pointer; transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
+  .pq-choice:hover { background: var(--hover); }
+  .pq-choice[aria-checked="true"] { color: var(--text); background: var(--accent-soft); border-color: var(--accent); }
+  .pq-choice:focus-visible { outline: none; box-shadow: var(--focus); }
+  .pq-choice .badge { flex: none; }
+  .pq-dot { flex: none; width: 14px; height: 14px; margin-top: 2px; border: 1px solid var(--line-control); border-radius: 50%; background: var(--surface); transition: border-width var(--dur-1) var(--ease); }
+  .pq-choice[aria-checked="true"] .pq-dot { border: 4px solid var(--accent); }
+  .pq-label { display: block; font-weight: 500; }
+  .pq-key { margin-right: 6px; font-weight: 650; color: var(--text-3); }
+  .pq-choice[aria-checked="true"] .pq-key { color: var(--accent-text); }
+  .pq-detail { display: block; margin-top: 1px; font-size: var(--fs-md); color: var(--text-3); }
+  .pq-body textarea { margin-top: 8px; }
+  .pq-foot { margin-top: 14px; max-width: 640px; }
+  .pq-foot label { font-weight: 550; color: var(--text-2); font-size: var(--fs-sm); }
+  .pq-foot textarea { margin-top: 4px; }
+  @media (pointer: coarse) { .pq-choice { min-height: 40px; } }
+  @media (max-width: 767px) { .pq-list > li { padding: 12px; } .pq-body { margin-left: 0; } }
   .issue-body { margin: 0; font: var(--fs-base)/1.6 var(--sans); white-space: pre-wrap; word-break: break-word; color: var(--text-2); max-width: 80ch; }
   .preview-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 
@@ -1494,8 +1539,10 @@ function planTab(j) {
   const p = j.plan;
   if (!p?.text) return placeholder('plan', 'No plan yet', 'The planner posts it on the issue and here.');
   const onGithub = p.commentUrl ? `<a href="${esc(p.commentUrl)}" target="_blank" rel="noopener">On GitHub ${icon('external', 'sm')}</a>` : '<span class="muted">dry run: not posted</span>';
+  const asking = j.column === 'plan-review' && !j.run && p.ask?.length > 0;
   const status = p.approved
     ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
+    : asking ? 'Waiting for you. Answer the open questions below and the planner writes the next version; or Approve to build it as it stands, with the recommended answers.'
     : j.column === 'plan-review' ? 'Waiting for you. Reply on the issue, Revise or Discuss to change it; Approve to build it as it stands.' : '';
   const images = p.images?.length ? `<section class="block"><h3>Before and proposed <span class="muted">${p.images.length}</span></h3>
     ${shotsHtml(j.id, p.images, 'plan-shots')}<p class="hint gap">Mockups show layout and direction, not exact pixels or copy.</p></section>`
@@ -1503,8 +1550,170 @@ function planTab(j) {
   return `
     <section class="block"><h3>Plan v${p.version} ${planBadge(p)}<span class="muted">by ${esc(who(p.agent))}${p.at ? ` · ${when(p.at)}` : ''}</span></h3>
       ${status ? `<p class="prose">${status}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
+    ${asking ? questionsPanel(j) : ''}
     ${images}
-    <section class="block"><div class="plan-doc">${planMarkdown(p.text)}</div></section>`;
+    <section class="block"><div class="plan-doc wide">${planDoc(p.text, { hideQuestions: asking })}</div></section>`;
+}
+
+// The plan's open questions, each answered in place: an option (the recommended one picked to start with), the planner's
+// call, and your own words. Picks live here, keyed by the plan's version, so a new version starts clean.
+const planPicks = {};
+const PQ_KEYS = 'ABCDEF';
+const pqKey = (j) => `${j.id}:v${j.plan.version}`;
+const pqPick = (j, q) => planPicks[pqKey(j)]?.[q.id] ?? (q.recommended ?? 'planner');
+
+function questionsPanel(j) {
+  const qs = j.plan.ask, k = pqKey(j), hid = `pq-${domId(j.id)}`;
+  return `<section class="block" aria-labelledby="${hid}">
+    <h3 id="${hid}">Open questions <span class="muted">${qs.length}</span></h3>
+    <p class="hint">The planner needs your call on these. Its recommendation is picked to start with: change any, or add your own words.</p>
+    <ol class="pq-list">${qs.map((q, i) => questionRow(j, q, i)).join('')}</ol>
+    <div class="pq-foot">
+      <label for="${hid}-note">Anything else for the planner <span class="muted">optional</span></label>
+      <textarea id="${hid}-note" rows="2" data-draft="pa:${esc(k)}:note" placeholder="For example: keep it out of the mobile menu">${esc(drafts[`pa:${k}:note`] || '')}</textarea>
+      <div class="actions gap"><button class="btn primary" data-act="pq-send" data-n="${esc(j.id)}">${icon('send', 'sm')}Send answers</button>
+        <span class="hint">Posted on the issue; the planner then writes plan v${j.plan.version + 1}.</span></div>
+    </div></section>`;
+}
+
+function questionRow(j, q, i) {
+  const pick = pqPick(j, q), k = pqKey(j), qid = `pq-${domId(j.id)}-${q.id}`;
+  const choice = (val, label, detail, rec) => `<button type="button" class="pq-choice" role="radio" aria-checked="${pick === val}" data-act="pq-pick" data-n="${esc(j.id)}" data-q="${esc(q.id)}" data-c="${val}">
+      <span class="pq-dot" aria-hidden="true"></span><span class="grow"><span class="pq-label">${label}</span>${detail ? `<span class="pq-detail">${esc(detail)}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</button>`;
+  const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, its recommendation` : 'It makes the call and says why in the plan';
+  const choices = q.options.length ? `<div class="pq-choices" role="radiogroup" aria-labelledby="${qid}">
+      ${q.options.map((o, c) => choice(c, `<span class="pq-key">${PQ_KEYS[c]}</span>${esc(o.label)}`, o.detail, c === q.recommended)).join('')}
+      ${choice('planner', 'Let the planner decide', planner, false)}</div>` : '';
+  return `<li><p class="pq-q" id="${qid}"><span class="pq-n">${i + 1}</span><span>${esc(q.question)}</span></p>
+    <div class="pq-body">${q.why ? `<p class="pq-why">${esc(q.why)}</p>` : ''}${choices}
+      <textarea rows="${q.options.length ? 1 : 2}" data-draft="pa:${esc(k)}:${esc(q.id)}" aria-label="Your answer to question ${i + 1}" placeholder="${q.options.length ? 'Add detail, or write your own answer' : 'Your answer; empty lets the planner decide'}">${esc(drafts[`pa:${k}:${q.id}`] || '')}</textarea></div></li>`;
+}
+
+// ---------- the plan document ----------
+// The planner's markdown: headings, paragraphs, lists (one level of nesting, task checkboxes), tables, code, and
+// Mermaid diagrams drawn in the dashboard's colours. Everything is escaped; links go to https pages only.
+
+function planDoc(md, { hideQuestions = false } = {}) {
+  const parts = String(md ?? '').split(/^(`{3,})(\w*)[^\n]*\n([\s\S]*?)^\1\s*$/m);
+  let html = '';
+  let skipping = false; // inside the Open questions section, while the answer panel shows it
+  for (let i = 0; i < parts.length; i += 4) {
+    const r = docBlocks(parts[i], hideQuestions, skipping);
+    html += r.html;
+    skipping = r.skipping;
+    if (i + 3 >= parts.length || skipping) continue;
+    const lang = parts[i + 2].toLowerCase(), src = parts[i + 3].replace(/\n$/, '');
+    html += lang === 'mermaid' ? planDiagram(src) : `<pre class="code"><code>${codeHtml(src, lang)}</code></pre>`;
+  }
+  return html;
+}
+
+function docInline(t) {
+  return esc(t).split(/(\[[^\]\n]+\]\(https:\/\/[^\s)]+\)|`[^`]+`)/).map((part, i) => {
+    if (!(i % 2)) return part.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])([*_])([^*_\s][^*_\n]*?)\2(?=[\s.,;:!?)]|$)/g, '$1<em>$3</em>');
+    if (part[0] === '`') return `<code>${part.slice(1, -1)}</code>`;
+    const m = part.match(/^\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)$/);
+    return m ? `<a href="${m[2]}" target="_blank" rel="noopener noreferrer">${m[1]}</a>` : part;
+  }).join('');
+}
+
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const tableCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+
+function docBlocks(md, hideQuestions, skipping) {
+  const out = [];
+  let para = [], list = null;
+  const flushPara = () => { if (para.length) out.push(`<p>${para.map(docInline).join(' ')}</p>`); para = []; };
+  const item = (it) => {
+    const sub = it.sub ? `<${it.sub.tag}>${it.sub.items.map(item).join('')}</${it.sub.tag}>` : '';
+    return it.task ? `<li class="task"><span class="tick${it.task === 'done' ? ' done' : ''}" role="img" aria-label="${it.task === 'done' ? 'Done' : 'To do'}">${it.task === 'done' ? icon('check') : ''}</span><span>${docInline(it.text)}${sub}</span></li>`
+      : `<li>${docInline(it.text)}${sub}</li>`;
+  };
+  const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map(item).join('')}</${list.tag}>`); list = null; };
+  const lines = String(md).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const h = line.match(/^#{1,6}\s+(.*)$/);
+    if (h) {
+      flushPara(); flushList();
+      skipping = hideQuestions && /^open questions$/i.test(h[1].trim());
+      if (!skipping) out.push(`<h4>${docInline(h[1])}</h4>`);
+      continue;
+    }
+    if (skipping) continue;
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1] ?? '')) {
+      flushPara(); flushList();
+      const head = tableCells(line), rows = [];
+      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(tableCells(lines[i]));
+      i--;
+      out.push(`<div class="doc-table"><table><thead><tr>${head.map((c) => `<th>${docInline(c)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r) => `<tr>${head.map((_, k) => `<td>${docInline(r[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    const li = line.match(LIST_ITEM);
+    if (li) {
+      flushPara();
+      const tag = /\d/.test(li[2]) ? 'ol' : 'ul';
+      const t = li[3].match(/^\[([ xX])\]\s+(.*)$/);
+      const it = { text: t ? t[2] : li[3], task: t ? (t[1] === ' ' ? 'todo' : 'done') : null, sub: null };
+      if (li[1].length >= 2 && list) {
+        const last = list.items[list.items.length - 1];
+        (last.sub ??= { tag, items: [] }).items.push(it);
+      } else {
+        if (list?.tag !== tag) { flushList(); list = { tag, items: [] }; }
+        list.items.push(it);
+      }
+      continue;
+    }
+    if (!line.trim()) {
+      flushPara();
+      if (!LIST_ITEM.test(lines[i + 1] ?? '')) flushList(); // a blank line between items doesn't end the list
+      continue;
+    }
+    if (list && /^\s{2,}\S/.test(line)) {
+      const last = list.items[list.items.length - 1];
+      (last.sub ? last.sub.items[last.sub.items.length - 1] : last).text += ` ${line.trim()}`;
+      continue;
+    }
+    flushList();
+    para.push(line.trim());
+  }
+  flushPara(); flushList();
+  return { html: out.join(''), skipping };
+}
+
+// A plan's diagram: drawn by Mermaid (strict) on first sight, kept per source and colour scheme.
+const planSvg = new Map();
+const planDrawing = new Set();
+const textHash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+
+function planDiagram(src) {
+  // no directives or click handlers: the planner's diagram is drawn as the dashboard configures Mermaid, and does nothing
+  const clean = src.split('\n').filter((l) => !/^\s*(%%\{|click\s)/.test(l)).join('\n');
+  const k = `${textHash(clean)}.${clean.length}:${DARK.matches ? 'dark' : 'light'}`;
+  const r = planSvg.get(k);
+  if (!r) drawPlanDiagram(k, clean);
+  const body = r?.svg ? `<div class="cg-viz-canvas">${r.svg}</div>`
+    : r?.error ? `<p class="cg-note bad">${icon('alert', 'sm')}<span class="grow">This diagram didn’t draw: ${esc(r.error)}</span></p><pre class="code"><code>${esc(clean)}</code></pre>`
+    : '<p class="cg-a wait cg-viz-msg" role="status"><span class="dot typing violet"></span>Drawing…</p>';
+  return `<figure class="plan-diagram">${body}</figure>`;
+}
+
+async function drawPlanDiagram(k, src) {
+  if (planDrawing.has(k)) return;
+  planDrawing.add(k);
+  try {
+    await loadMermaid();
+    mermaid.initialize(mermaidConfig());
+    const { svg } = await mermaid.render(`pd${++vizSeq}`, src);
+    planSvg.set(k, { svg });
+  } catch (e) {
+    planSvg.set(k, { error: String(e?.message || e).split('\n')[0].slice(0, 200) });
+  } finally {
+    planDrawing.delete(k);
+    if (planSvg.size > 40) planSvg.delete(planSvg.keys().next().value);
+    bump();
+  }
 }
 
 function previewSection(j) {
@@ -1957,6 +2166,24 @@ const actions = {
     const n = el.dataset.n;
     if (!(drafts[`p${n}`] || '').trim()) return toast('Say what the plan should change', 'error');
     if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; toast(`#${n}: the plan goes back to the planner`); render(); }
+  },
+  'pq-pick': (el) => {
+    const j = job(el.dataset.n);
+    if (!j?.plan?.ask) return;
+    (planPicks[pqKey(j)] ??= {})[el.dataset.q] = el.dataset.c === 'planner' ? 'planner' : Number(el.dataset.c);
+    renderDetail();
+  },
+  'pq-send': async (el, btn) => {
+    const n = el.dataset.n, j = job(n);
+    if (!j?.plan?.ask) return;
+    const k = pqKey(j);
+    const answers = Object.fromEntries(j.plan.ask.map((q) => [q.id, { choice: pqPick(j, q), text: drafts[`pa:${k}:${q.id}`] || '' }]));
+    if (await post(`/api/jobs/${n}/answer-plan`, { answers, note: drafts[`pa:${k}:note`] || '' }, btn)) {
+      for (const d of Object.keys(drafts)) if (d.startsWith(`pa:${k}:`)) delete drafts[d];
+      delete planPicks[k];
+      toast(`#${n}: your answers go to the planner`);
+      render();
+    }
   },
   'discuss-plan': async (el, btn) => {
     const n = el.dataset.n;

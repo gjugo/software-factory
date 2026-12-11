@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { planComment, planFromComment, planImages, supersededComment } from './plan.mjs';
+import { answersText, MAX_QUESTIONS, planComment, planFromComment, planImages, planQuestions, supersededComment, withQuestions } from './plan.mjs';
 import { planTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
@@ -95,4 +95,53 @@ test("a revision shows the planner only the manager's replies since its last ver
   const t = planTask(job, { resumed: true, discuss: false, note: '' });
   assert.match(t, /1: B please/);
   assert.doesNotMatch(t, /old question answered/);
+});
+
+const ASK = [
+  { question: 'Which default?', why: 'It decides the first view.', options: ['Newest first', { label: 'Oldest first', detail: 'as today' }], recommended: 1 },
+  { question: 'Anything to rename?', options: [] },
+];
+
+test('the planner\'s questions get the factory\'s ids, and a recommendation that names no option is dropped', () => {
+  const q = planQuestions([...ASK, { question: '  ' }, 'Plain text?', { question: 'Bad pick', options: ['a'], recommended: 4 }]);
+  assert.deepEqual(q.map((x) => x.id), ['q1', 'q2', 'q3', 'q4']);
+  assert.deepEqual(q[0].options, [{ label: 'Newest first', detail: '' }, { label: 'Oldest first', detail: 'as today' }]);
+  assert.equal(q[0].recommended, 1);
+  assert.equal(q[3].recommended, null);
+  assert.deepEqual(planQuestions(3), [], 'an old report counted its questions');
+  assert.equal(planQuestions(Array.from({ length: 20 }, (_, i) => `Q${i}?`)).length, MAX_QUESTIONS);
+});
+
+test('the Open questions section is written from the list, after the Summary, in place of the planner\'s own', () => {
+  const text = withQuestions('### Summary\nAdd a filter.\n\n### Approach\nA query param.\n\n### Open questions\n1. stale', planQuestions(ASK));
+  assert.match(text, /^### Summary\nAdd a filter\.\n\n### Open questions\n1\. \*\*Which default\?\*\* It decides the first view\.\n {3}- \*\*A\.\*\* Newest first\n {3}- \*\*B\.\*\* Oldest first: as today _\(recommended\)_\n2\. \*\*Anything to rename\?\*\*\n\n### Approach/);
+  assert.doesNotMatch(text, /stale/);
+  assert.equal(withQuestions(PLAN, []), PLAN, 'no list: the text as written');
+});
+
+test('answers read as the option picked, your words, or the planner\'s recommendation', () => {
+  const q = planQuestions(ASK);
+  const text = answersText(q, { q1: { choice: 0, text: 'and say so' } }, 'Ship it soon.');
+  assert.match(text, /1\. Which default\?\n {3}→ \*\*A\.\*\* Newest first\. and say so/);
+  assert.match(text, /2\. Anything to rename\?\n {3}→ Planner decides$/m);
+  assert.match(text, /Anything else: Ship it soon\./);
+  assert.match(answersText(q, { q1: { choice: 'planner' } }), /→ Planner decides: go with your recommendation \(\*\*B\.\*\* Oldest first\)/);
+  assert.match(answersText(q, { q1: { choice: 1 } }), /Oldest first \(your recommendation\)/);
+});
+
+test('an answer to no question, or an option that isn\'t there, is refused rather than misread', () => {
+  const q = planQuestions(ASK);
+  assert.throws(() => answersText(q, { q9: { choice: 0 } }), /no question q9/);
+  assert.throws(() => answersText(q, { q1: { choice: 2 } }), /picks no option/);
+  assert.throws(() => answersText(q, { q2: { choice: 0 } }), /picks no option/);
+  assert.throws(() => answersText(q, { q1: { text: 'x'.repeat(2001) } }), /longer than/);
+  assert.throws(() => answersText(q, []), /must be an object/);
+});
+
+test('a revision from the answer panel hands the planner your answers', () => {
+  const job = { issue: 7, title: 'Filters', body: 'b', url: 'u', plan: { version: 1, text: PLAN, seenUntil: 0, images: [] }, comments: [] };
+  const answers = answersText(planQuestions(ASK), { q1: { choice: 0 } });
+  const t = planTask(job, { resumed: true, discuss: false, note: '', answers });
+  assert.match(t, /answers to your open questions[\s\S]*→ \*\*A\.\*\* Newest first/);
+  assert.match(t, /a question left to you: decide it/);
 });

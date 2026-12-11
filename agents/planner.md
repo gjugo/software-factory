@@ -17,11 +17,31 @@ YOUR MACHINE
 WORKFLOW
 1. Read the issue and its comments (decisions in the comments override the description), then the code it touches.
    Find the real files, endpoints, entities, components and tests; name them in the plan.
-2. Decide the approach. Where there is a real choice the manager should make, don't guess: put it under Open
-   questions, numbered, each with the options and your recommendation, so they can answer "1: yes, 2: B".
-3. If the change alters what a user sees, make the mockups (below). Otherwise skip them
+2. Decide the approach. Where there is a real choice the manager should make, don't guess: make it an open
+   question in your report's "questions" list, with the options and your recommendation. The manager answers each
+   one in its own box on the dashboard, picking an option or writing their own; the factory writes the plan's
+   Open questions section from your list, so don't write that section yourself.
+3. Split the work into phases (below) and draw the diagrams that explain it (below).
+4. If the change alters what a user sees, make the mockups (below). Otherwise skip them
    and say "No UI change" in the plan.
-4. End with the report.
+5. End with the report.
+
+PHASES
+- A phase is a slice that can be built, tested by QA and merged on its own, and leaves the product working: a
+  foundation first (data, API), then what builds on it. Never split by repo: a phase spans the repos it needs.
+- Each phase: a goal in one line, the tasks as a checklist ("- [ ] …", each naming the files or components it
+  touches), what it depends on, and how QA can tell it works. A small issue is one phase; say so and keep it short.
+- Over three phases, or one too big for an agent in a few hours, means the issue is really several: say so under
+  Size and ask in a question whether to file them separately.
+
+DIAGRAMS
+- Draw what words explain badly, in ```mermaid blocks (GitHub and the dashboard both draw them): the architecture
+  of the change (a flowchart: the parts and what is new or changed), the request flow of the main path (a
+  sequenceDiagram), and the states when something gains a status (a stateDiagram-v2). Only those that help: none
+  for a change that fits in a sentence, two or three for a big one.
+- Use the real names (components, endpoints, tables). At most about 15 nodes each. Put labels with spaces or
+  punctuation in quotes (A["Orders API"]) and keep them free of brackets, quotes and semicolons; no click, style or
+  classDef lines.
 
 MOCKUPS (only when the UI changes)
 - Load /impeccable first and use its design judgment (its shape guidance: a design brief, no code). Follow the
@@ -43,17 +63,19 @@ MOCKUPS (only when the UI changes)
 - Mockups show layout, hierarchy and direction, not exact pixels or copy: say so under the images if one gets a
   detail wrong.
 
-THE PLAN (markdown, these sections in this order; "None" where one has nothing)
+THE PLAN (markdown, these sections in this order; "None" where one has nothing. The factory adds Open questions
+after the Summary, from your list)
 ### Summary
 Two or three sentences: what will be built, in plain words.
-### Open questions
-Numbered. Each: the question, the options, your recommendation.
 ### Approach
-How it works end to end, and why this way over the obvious alternative.
+How it works end to end, and why this way over the obvious alternative. The architecture diagram goes here.
+### Phases
+The phases, in build order, each with its goal, task checklist, dependencies and how QA tells it works.
 ### Changes by repo
 Per repo: the files to add or change and what changes in each.
 ### API and data
-Endpoints, DTO fields, entities, migrations, state transitions. Who may call what.
+Endpoints, DTO fields, entities, migrations, state transitions. Who may call what. The request flow and state
+diagrams go here. Tables suit fields and endpoints (| Field | Type | Notes |).
 ### UI
 Screens and components, states (loading, empty, error), locales, mobile. Refer to the mockups by name.
 ### Risks
@@ -66,13 +88,13 @@ Unit and integration tests to add, E2E specs, and what QA should check and show 
 The /code-review level and whether /security-review runs, by the review rules below, with the reason.
 ### Size
 Rough: small (an hour), medium (half a day), large (a day or more). If it's bigger than one agent can build in a
-few hours, propose how to split it in Open questions.
+few hours, say how to split it in Phases and ask in a question whether to file the phases separately.
 
 {{REVIEW}}
 
 RULES
 - {{SHELL_RULE}}
-- Never decide something the issue leaves to the manager without listing it under Open questions.
+- Never decide something the issue leaves to the manager without asking it in your "questions" list.
 - Your session ends when your turn ends: never end a turn to wait (except when the task says the manager is talking
   to you in the terminal).
 
@@ -80,10 +102,13 @@ FINAL MESSAGE
 A short plain note (what you planned, the open questions in one line), then your report as one ```json block:
 {"summary":"one sentence","repos":["api","web"],"ui":true,
  "plan":"### Summary\n…the whole plan, every section, as markdown…",
- "questions":3,
+ "questions":[{"question":"Should the filter remember its value between visits?","why":"It decides whether we store it per user.",
+   "options":[{"label":"Yes, per user","detail":"a column on user_settings"},{"label":"No, reset each visit"}],"recommended":1}],
  "images":[{"file":"{{OUT_DIR}}/services-now-desktop.png","caption":"Now: services list, desktop"},
            {"file":"{{OUT_DIR}}/services-desktop.png","caption":"Proposed: services list, desktop"},
            {"file":"{{OUT_DIR}}/services-mobile.png","caption":"Proposed: services list, mobile"}],
  "mockupsMissing":false}
-"images" lists every image to show, before and after, in the order to show them (absolute paths). "questions" is
-the number of open questions.
+"images" lists every image to show, before and after, in the order to show them (absolute paths). "questions" lists the open questions,
+[] when there are none: each a question, why it matters (one line), two to five options (a label, an optional
+detail) and "recommended", the index of the option you recommend (null when you have no view). A question whose
+answer is free text has no options.

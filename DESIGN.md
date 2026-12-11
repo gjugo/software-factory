@@ -313,6 +313,22 @@ Issue number (ink 3, 12px), a two-line-clamped title (550) and a state badge, th
 ### Bordered lists: link list, criteria list
 An 8px hairline container with hairline-divided rows. Link list rows are 9px 12px with a hover tint when clickable. Criteria rows are an 18px icon column (green check / red cross) and the criterion in 550, with a 12.5px ink-3 explanation beneath.
 
+### Open questions (Plan tab)
+A hairline list (8px container, rows divided by hairlines) of the planner's questions, above the plan while it waits
+for the owner. Each row: the number in ink 3 and the question in 550, why it is asked in 12.5px ink 3, then its
+options as full-width radio rows (6px radius, strong hairline; a 14px ring that fills to a 4px accent ring, the letter
+in 650 ink 3). The picked row takes the owner's teal: accent border and teal wash. The planner's recommendation carries
+a violet "Recommended" badge (the agent's voice) and starts picked; "Let the planner decide" is the last row. A
+one-row textarea under the options takes the owner's own words. Below the list: an optional note and one primary
+**Send answers**. Rows stretch to 640px; on phones the body drops its indent.
+
+### Plan document
+The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section
+headings are 13px / 650. Task lists show a 13px square in the control edge colour (green with a white check when
+done). Tables sit in an 8px hairline container with a surface-2 header row and hairline-divided rows. Mermaid
+diagrams render in the same tokens as the Changes view's diagrams, in an 8px hairline frame, at their own size up to
+the pane's width; one that fails to draw shows its error and its source.
+
 ### Finding disclosure
 A hairline `details` box per finding: the summary shows a chevron (rotates 90 degrees open, 150ms), badges for severity and scope, and the title; the body indents to align under the title and holds prose and mono code blocks on surface 2.
 

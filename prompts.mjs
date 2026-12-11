@@ -47,7 +47,7 @@ const planBlock = (job) => {
   if (!p?.approved) return '';
   const images = p.images ?? [];
   return joinLines([
-    `The approved plan (v${p.version}): the manager approved it on the issue, so it is the agreed design. Follow it; where you have to depart from it, say so and why under "### Deviations from the approved plan" in each PR body.`,
+    `The approved plan (v${p.version}): the manager approved it on the issue, so it is the agreed design. Follow it, every phase of it; where you have to depart from it, say so and why under "### Deviations from the approved plan" in each PR body. An open question it still lists was left to you by the approval: take its recommended option.`,
     '',
     p.text,
     ...(images.length ? ['', 'Its images (look at each with the Read tool; a mockup shows layout and direction, not exact pixels or copy):', ...images.map((m) => `- ${m.caption || m.name}: ${m.file}`)] : []),
@@ -135,7 +135,7 @@ export function qaTask(job) {
  * The planner's task. A first plan; a revision after the manager replied on the issue or sent it back with a note; or a
  * talk in the terminal (discuss), where the manager types and the agent answers.
  */
-export function planTask(job, { resumed, discuss, note }) {
+export function planTask(job, { resumed, discuss, note, answers }) {
   const current = job.plan?.text ? `Your current plan (v${job.plan.version}), as posted on the issue:\n\n${job.plan.text.trim()}` : '';
   const replies = repliesSince(job, job.plan?.seenUntil);
   const since = replies.length ? `What the manager wrote on the issue since your last plan:\n\n${replies.map(commentText).join('\n\n')}` : '';
@@ -154,10 +154,11 @@ export function planTask(job, { resumed, discuss, note }) {
       resumed ? '' : `\n${issueBlock(job)}`,
       '',
       resumed ? '' : current,
+      answers ? `\nThe manager's answers to your open questions (also posted on the issue):\n\n${answers}` : '',
       note ? `\nThe manager's note: ${note}` : '',
       since ? `\n${since}` : '',
       '',
-      `Revise the plan: settle what they answered, move answered questions into the plan, keep what they didn't question. Regenerate a mockup only for a screen whose design changed; otherwise list the current images again in your report (their files: ${(job.plan.images ?? []).map((m) => m.file).join(', ') || 'none'}). End with the full JSON report.`,
+      `Revise the plan: settle what they answered, move answered questions into the plan (a question left to you: decide it, as you recommended unless the code says otherwise, and say so in the plan), keep what they didn't question. Regenerate a mockup only for a screen whose design changed; otherwise list the current images again in your report (their files: ${(job.plan.images ?? []).map((m) => m.file).join(', ') || 'none'}). End with the full JSON report.`,
     ]);
   }
   return joinLines(['Write the plan for this issue, as your instructions describe. Change nothing.', '', issueBlock(job), job.repos?.length ? `\nThe CEO expects it to touch: ${job.repos.join(', ')}.` : '', job.triageNote ? `CEO's note: ${job.triageNote}` : '']);

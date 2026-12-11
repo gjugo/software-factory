@@ -1,12 +1,39 @@
 # The software factory
 
-A small local server that works through GitHub issues labelled `factory`, with Claude Code agents doing the work and
-you approving every merge, for as many **projects** as you like. A project is one or more GitHub repositories worked
-together: an agent builds an issue across all of them and opens one pull request per changed repository. It started
-as the collie factory (still in the collie workspace's `factory/`, unchanged) and keeps its workflow, at a size you can
-read in one sitting: Node 22, no build step, and a few npm dependencies that give each agent a real terminal
-(`@lydell/node-pty`, `@xterm/headless` with its serialize addon; xterm.js and its fit addon, and highlight.js for the
-Changes view, are served to the browser from `node_modules` too). There is no deployment part.
+**Label a GitHub issue, and Claude Code agents plan it, build it, test it and open the pull requests. You read what
+changed and approve the merge.** A local Node server and one dashboard, for as many projects as you like, each one or
+more GitHub repositories.
+
+![The dashboard: what needs you at the top, agents at work on the left, an issue ready to approve](docs/screenshots/board.png)
+
+## Why it exists
+
+Claude Code can build a feature on its own. Doing that for every issue across several projects is a different job:
+someone has to start each session, keep an eye on it, check the result, review the pull request and merge it, one
+terminal at a time. The factory does the running and leaves the decisions to you.
+
+- **Agents shouldn't need a babysitter.** Issues are picked up as they arrive, one agent per issue, each on its own
+  copy of the repos with its own ports and databases, several at once. You check in when something needs you.
+- **Nothing merges without you.** A different agent tests every change before you see it: tests, the app in a
+  browser, a security review. Then it waits for your **Approve and merge**. A guard hook stops agents from pushing to
+  the default branch, reaching production or cloud CLIs, and reading secrets.
+- **A diff is the slow part of reviewing.** An agent's pull request can run to hundreds of lines. The Changes view
+  explains it: what changed, why and how, the hunks worth a close look, and a question box for everything else.
+- **Code you didn't write is code you don't know.** When agents write a good part of the code, you still need to
+  understand it. The Code view and its walkthroughs teach you the codebase as a senior developer would.
+
+It runs on your machine and your Claude subscription. Node 22, no build step, no deployment: you can read all of it
+in one sitting. It grew out of the factory in the collie workspace and keeps its workflow, made to work for any project.
+
+## What it does
+
+### Agents work your GitHub issues
+
+Every 60 seconds each project's issues labelled `factory` are read. A **CEO** agent triages them (or asks on the
+issue for what's missing), a bigger issue gets a **plan** you approve first, a **developer** builds it across the
+project's repos and opens one pull request per repo, and a fresh **QA** agent tests it. A failed round goes back to
+the developer; a pass waits in **Needs you**. You can watch any agent's real terminal, type into it to steer it, and
+try a change on your own machine with **Try it locally** before approving.
 
 ```
  every 60 s, per project: gh issue list --label factory
@@ -20,6 +47,38 @@ Changes view, are served to the browser from `node_modules` too). There is no de
                 ▲              │
                 └──reply/revise/discuss──┘
 ```
+
+### Review a pull request before you approve
+
+The **Changes** tab is the diff grouped and explained: what, why and how in three lines, the few places to look
+closely at, each group with its key hunks, and the noise (lockfiles, generated files, moved code) set aside. Ask
+about a group, a hunk or a few selected lines, have it explained more simply, or draw a diagram of it. The answers
+come from a read-only checkout of the PRs, so they can follow callers and tests outside the diff.
+
+![The Changes view: what to look at closely, and the change in groups with why and how](docs/screenshots/changes.png)
+
+### Explore the code
+
+**Code** opens every repo of the project at its default branch, read-only, in Monaco (VS Code's editor). **Key
+parts** marks the handful of functions that matter in a file and says what each does and why. Select lines to
+**Ask** about them or **Teach me** the concept behind them, with links to the official docs. **Diagram** draws the
+file's structure, dependencies, calls or a request's flow, and **Used in** lists who imports it.
+
+![The Code view: a file with its key parts explained](docs/screenshots/code.png)
+
+### Walkthroughs
+
+A **walkthrough** is the tour a senior developer gives a newcomer: the map of the project, the life of a request,
+the data model, sign-in and permissions, tests, deploy, and more, each offered only when the repo has that kind of
+code. It plays step by step through folders, files and highlighted lines, with what to look for, the official docs
+and tasks to try at the end. A project can add its own topics.
+
+![A walkthrough step: the lines it is about highlighted, the mentor's notes beside them](docs/screenshots/tour.png)
+
+<sub>Screenshots: the factory on its own repository. The board is sample data; the change summary, key parts and
+walkthrough were written by Claude for this repo.</sub>
+
+The rest of this README is the reference: how to run it, set up a project, and what each part does.
 
 ## Run it
 

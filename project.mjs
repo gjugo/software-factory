@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, intakeIssueBody, MAX_REQUEST, normalizePlan, planComment, planFromComment, planImages, planIntake, planQuestions, recentChat, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, commentsText, intakeIssueBody, MAX_NOTE, MAX_REQUEST, normalizePlan, planComment, planFromComment, planComments, planImages, planIntake, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -557,18 +557,18 @@ export function createProject(initialDef, ctx) {
 
   function startPlan(job, agent) {
     // What you asked for from the dashboard, if anything: kept until a session answers it, so a retry still has your note.
-    const { discuss = false, note = '', answers = '' } = job.planRequest ?? {};
+    const { discuss = false, note = '', answers = '', comments = '', asked = [] } = job.planRequest ?? {};
     const resumed = agent === job.plan?.agent && !!job.plan?.session;
     const seen = newestCommentAt(job); // a later comment is a reply to this version
     move(job, 'planning', discuss ? `${agent} waits for you in the terminal` : `${agent} is ${job.plan?.text ? 'revising' : 'writing'} the plan${resumed ? ' (same session)' : ''}`);
     launch({
       kind: 'plan', role: 'plan', template: 'planner', agent, job, plan: allRepos(), resume: resumed ? job.plan.session : undefined,
-      prompt: planTask(job, { resumed, discuss, note, answers }), talkingMs: discuss ? TALK_MS : undefined, minutes: discuss ? TALK_MINUTES : undefined,
-      after: (res, report, shots, r) => afterPlan(job, agent, res, report, r, { seen, discuss, resumed }),
+      prompt: planTask(job, { resumed, discuss, note, answers, comments }), talkingMs: discuss ? TALK_MS : undefined, minutes: discuss ? TALK_MINUTES : undefined,
+      after: (res, report, shots, r) => afterPlan(job, agent, res, report, r, { seen, discuss, resumed, asked }),
     });
   }
 
-  async function afterPlan(job, agent, res, report, r, { seen, discuss, resumed }) {
+  async function afterPlan(job, agent, res, report, r, { seen, discuss, resumed, asked = [] }) {
     job.plan ??= {};
     if (res.sessionId) job.plan.session = res.sessionId;
     job.plan.agent = agent;
@@ -613,7 +613,9 @@ export function createProject(initialDef, ctx) {
     }
 
     const previous = job.plan.commentUrl ? { version: job.plan.version, text: job.plan.text, url: job.plan.commentUrl } : null;
-    const body = redact(planComment({ version, text, images, agent, approveLabel: APPROVE_LABEL(), mockupsMissing: !!report.mockupsMissing }));
+    // Its answers to your questions on passages of the last version (none asked: none kept from an older round).
+    const replies = planReplies(report.replies, asked, redact);
+    const body = redact(planComment({ version, text, images, agent, approveLabel: APPROVE_LABEL(), mockupsMissing: !!report.mockupsMissing, replies }));
     fs.writeFileSync(path.join(local, 'plan.md'), body);
     let commentUrl = null;
     if (!DRY) {
@@ -623,7 +625,7 @@ export function createProject(initialDef, ctx) {
     Object.assign(job.plan, {
       // posted: the plan as the comment carries it (cut when long); original: the whole plan it stands for (currentPlanText).
       version, text, original: text, posted: planFromComment(body), images, commentUrl, at: Date.now(), seenUntil: seen, approved: null,
-      summary: redact(String(report.summary ?? '')), ask, questions: ask.length, mockupsMissing: !!report.mockupsMissing,
+      summary: redact(String(report.summary ?? '')), ask, questions: ask.length, mockupsMissing: !!report.mockupsMissing, replies,
     });
     if (Array.isArray(report.repos)) job.repos = report.repos;
     const q = job.plan.questions;
@@ -1303,29 +1305,41 @@ export function createProject(initialDef, ctx) {
       const note = String(b.note ?? '').trim();
       if (!note) throw new Error('say what to change');
       // Answers a failed session never delivered stay: their comment is the factory's, so no later session reads it.
-      job.planRequest = { answers: job.planRequest?.answers ?? '', note };
+      const { answers = '', comments = '', asked = [] } = job.planRequest ?? {};
+      job.planRequest = { answers, comments, asked, note };
       job.planRetries = 0;
       move(job, 'planning', 'sent back with your note');
     },
-    'POST /api/jobs/:n/answer-plan': async (b, job) => {
-      const waiting = () => !job.run && job.column === 'plan-review' && job.plan?.ask?.length > 0;
-      if (!waiting() || answering.has(job.id)) throw new Error('no questions wait for your answers');
+    // One round of your review: your answers to the plan's open questions (if it has any) and your comments on passages
+    // you selected (a question to answer, a change to make), posted as one comment; the planner writes the next version.
+    'POST /api/jobs/:n/review-plan': async (b, job) => {
+      const waiting = () => !job.run && job.column === 'plan-review' && !!job.plan?.text;
+      if (!waiting() || answering.has(job.id)) throw new Error('no plan waits for your review');
       // The questions' ids are positions (q1, q2…): answers to another version would read as answers to this one.
       const version = job.plan.version;
-      if (Number(b.version) !== version) throw new Error(`plan v${version} is not the one you answered: reload the plan`);
-      const text = redact(answersText(job.plan.ask, b.answers ?? {}, String(b.note ?? '')));
+      if (Number(b.version) !== version) throw new Error(`plan v${version} is not the one you reviewed: reload the plan`);
+      const asked = planComments(b.comments).map((c) => ({ ...c, quote: redact(c.quote), text: redact(c.text) }));
+      const hasQuestions = job.plan.ask?.length > 0;
+      const note = String(b.note ?? '');
+      if (!hasQuestions && !asked.length) throw new Error('nothing to send: select a passage to comment on it');
+      const answers = hasQuestions ? redact(answersText(job.plan.ask, b.answers ?? {}, note)) : '';
+      if (note.length > MAX_NOTE) throw new Error(`the note is longer than ${MAX_NOTE} characters`);
+      // with questions, the note ends your answers (answersText); without, your comments
+      const extra = !hasQuestions && note.trim() ? `\n\nAnything else: ${note.trim()}` : '';
+      const comments = asked.length ? commentsText(asked) + redact(extra) : '';
+      const text = reviewText({ answers, comments });
       answering.add(job.id);
       try {
-        // Posted before the move: a comment that failed leaves the plan where it was, and your answers in the form.
-        if (!DRY) await gh.comment(job.repo, job.issue, `${answersComment({ version, text })}\n\n${footer('Posted')}`);
+        // Posted before the move: a comment that failed leaves the plan where it was, and your review in the form.
+        if (!DRY) await gh.comment(job.repo, job.issue, `${answersComment({ version, text, review: asked.length > 0 })}\n\n${footer('Posted')}`);
       } finally {
         answering.delete(job.id);
       }
       // Approved, replied to or revised while the comment was posted: that move stands.
-      if (!waiting() || job.plan.version !== version) throw new Error(`plan v${version} moved on while your answers were posted; they are on the issue`);
-      job.planRequest = { answers: text };
+      if (!waiting() || job.plan.version !== version) throw new Error(`plan v${version} moved on while your review was posted; it is on the issue`);
+      job.planRequest = { answers, comments, asked };
       job.planRetries = 0;
-      move(job, 'planning', `your answers to plan v${version}`);
+      move(job, 'planning', `your ${asked.length ? 'review' : 'answers'} of plan v${version}`);
     },
     'POST /api/jobs/:n/discuss-plan': (b, job) => {
       if (job.run || !job.plan?.text || job.column !== 'plan-review') throw new Error('no plan to discuss');

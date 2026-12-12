@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -267,10 +267,14 @@ export function createProject(initialDef, ctx) {
           if ((fresh && statusLabels().some((l) => labels.includes(l) !== (l === statusLabel(j.column)))) || (j.labelEdits && !labelQueue.has(j.id))) syncLabels(j);
         }
       }
+      // An issue filed while the lists were on their way (a plan's phases) is open, though they don't have it yet.
+      const filedSince = (j) => j.createdAt > listedAt;
+      for (const j of Object.values(state.jobs)) if (filedSince(j)) next.get(j.repo)?.add(j.issue);
       openIssues = next;
       for (const j of Object.values(state.jobs)) followPhases(j);
       for (const j of Object.values(state.jobs)) {
-        if (seen.has(j.id) || ['merged', 'closed'].includes(j.column)) continue;
+        // being merged or closed (whileEnding): its merge may close the issue first, and finish moves it
+        if (seen.has(j.id) || filedSince(j) || ending.has(j.id) || ['merged', 'closed'].includes(j.column)) continue;
         runs.get(j.run)?.handle?.kill('the issue was closed or lost its label');
         move(j, 'closed', 'closed on GitHub, or the factory label was removed');
       }
@@ -712,9 +716,20 @@ export function createProject(initialDef, ctx) {
     try {
       const phases = planPhases(job.plan.text);
       const total = job.phases.length;
+      // what the plan's issue itself waits for ("Depends on #N" on it) holds its first phases back too
+      const outside = blockers(job.body, openIssues.get(job.repo) ?? new Set()).filter((n) => n !== job.issue);
       for (const p of job.phases) {
         if (p.issue) continue;
-        const deps = p.dependsOn.map((d) => job.phases.find((x) => x.n === d)?.issue).filter(Boolean);
+        // filed before, its number never saved (GitHub made it, then the call failed; or a restart): the poll has it
+        const before = Object.values(state.jobs).find((o) => o.repo === job.repo && !o.part && !['merged', 'closed'].includes(o.column) && String(o.body ?? '').startsWith(phaseMark(job.issue, p.n)));
+        if (before) {
+          Object.assign(before, { part: { of: job.issue, n: p.n, total, title: p.title }, repos: job.repos ?? [] });
+          p.issue = before.issue;
+          if (before.column === 'inbox') move(before, 'ready', `phase ${p.n} of ${total} of ${ref(job)}`);
+          checkBlockers(before);
+          continue;
+        }
+        const deps = p.dependsOn.length ? p.dependsOn.map((d) => job.phases.find((x) => x.n === d)?.issue).filter(Boolean) : outside;
         const { title, body } = phaseIssue({ parent: job, phase: phases[p.n - 1], total, deps }); // the plan is frozen once filed
         const column = deps.length ? 'blocked' : 'ready';
         const child = await fileIssue(job.repo, { title, body, labels: [label(), statusLabel(column)], column, repos: job.repos ?? [], part: { of: job.issue, n: p.n, total, title: p.title } });
@@ -747,7 +762,11 @@ export function createProject(initialDef, ctx) {
       return void whileEnding(j, () => finish(j, 'merged', `Closed by the software factory: every phase of the plan is merged (${list}).`, `every phase is merged: ${list}`)).catch((err) => activity(`${ref(j)}: could not close it: ${oneLine(err.message, 160)}`));
     }
     const lost = kids.find(([p, k]) => !p.merged && (!k || k.column === 'closed'));
-    if (lost && j.column === 'phases') needsYou(j, `phase ${lost[0].n} (#${lost[0].issue}) was closed without being merged, so the plan can't finish: close this issue to end it here`);
+    if (!lost) return;
+    const [{ n, issue }] = lost;
+    // a phase built on it would build on code that never landed: it waits for you too ("Depends on" holds only while open)
+    for (const [p, k] of kids) if (k && !k.run && ['ready', 'blocked'].includes(k.column) && p.dependsOn.includes(n)) needsYou(k, `phase ${n} (#${issue}), which it builds on, was closed without being merged`);
+    if (j.column === 'phases') needsYou(j, `phase ${n} (#${issue}) was closed without being merged, so the plan can't finish: close this issue and its open phases to end it here`);
   }
 
   // ---------- build ----------

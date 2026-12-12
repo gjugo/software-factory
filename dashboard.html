@@ -2604,7 +2604,7 @@ const actions = {
   close: async (el, btn) => {
     const n = el.dataset.n, j = job(n);
     const open = (j?.phases ?? []).map((p) => p.issue && issueOf(j.repo, p.issue)).filter((k) => k && !DONE.includes(k.column));
-    const body = `<p>The issue is closed on GitHub and leaves the board. The factory merges nothing: use this when the work landed another way, or is no longer wanted. The agents’ local copies of its branch are deleted, including commits never pushed.</p>${open.length ? `<p>Its open ${open.length > 1 ? `phases ${open.map((k) => esc(ref(k))).join(', ')} close` : `phase ${esc(ref(open[0]))} closes`} with it, any session on them stopped. Their pull requests stay open.</p>` : ''}`;
+    const body = `<p>The issue is closed on GitHub and leaves the board. The factory merges nothing: use this when the work landed another way, or is no longer wanted. The agents’ local copies of its branch are deleted, including commits never pushed.</p>${open.length ? `<p>Its open ${open.length > 1 ? `phases ${open.map((k) => esc(ref(k))).join(', ')} close` : `phase ${esc(ref(open[0]))} closes`} with it, any session on them stopped and the local copies of their branches deleted the same way. Their pull requests stay open.</p>` : ''}`;
     if (await ask(`Close #${n} without merging?`, body, 'Close issue') && await post(`/api/jobs/${encodeURIComponent(n)}/close`, {}, btn)) toast(`#${n} closed`);
   },
   stop: async (el, btn) => {

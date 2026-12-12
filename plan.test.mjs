@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, planCall, planComment, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, planCall, planComment, planWhy, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { ceoTask, planTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
@@ -238,4 +238,14 @@ test('planCall: the no-plan label wins, the plan label asks, neither leaves it t
   assert.equal(planCall(['factory:plan', 'factory:no-plan'], L), false);
   assert.equal(planCall(['factory', 'factory:plan-approved', 'factory:ready'], L), null);
   assert.equal(planCall([], L), null);
+});
+
+test('planWhy: the CEO gives its reason, or true with the note as the reason; nothing wants no plan', () => {
+  assert.equal(planWhy('a new data model\nacross api and web'), 'a new data model across api and web');
+  assert.equal(planWhy(true, 'touches three screens'), 'touches three screens');
+  assert.equal(planWhy(true), 'a bigger change');
+  assert.equal(planWhy('  ', ''), 'a bigger change');
+  assert.equal(planWhy(false, 'note'), '');
+  assert.equal(planWhy(undefined), '');
+  assert.ok(planWhy('x'.repeat(500)).length <= 201);
 });

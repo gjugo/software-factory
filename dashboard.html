@@ -1381,7 +1381,7 @@ function render() {
   renderSide();
   // The wizard isn't drawn again on each update (its questions don't change, and a redraw would take your caret):
   // it only closes once its request is filed or gone.
-  if (wizardId) { const c = chatMsg(wizardId); if (!c?.intake || c.intake.filed || c.dropped) $('intake').close(); }
+  if (wizardId && !izOpen(chatMsg(wizardId))) $('intake').close();
 }
 
 function renderTop() {
@@ -2341,6 +2341,7 @@ const izPick = (d, q) => d.picks[q.id] ?? (q.recommended ?? 'planner');
 /** The answers as the server takes them, for the Plan tab and the wizard: { [id]: { choice, text } }. */
 const answersBody = (qs, pick, text) => Object.fromEntries(qs.map((q) => [q.id, { choice: pick(q), text: text(q) || '' }]));
 const chatMsg = (id) => S?.chat.find((c) => c.id === id);
+const izOpen = (c) => !!c?.intake && !c.intake.filed && !c.dropped; // its questions wait for you
 
 function setCeoMode(mode) {
   ceoMode = mode;
@@ -2379,7 +2380,7 @@ function izAnswer(q, d) {
 
 function renderWizard() {
   const dlg = $('intake'), c = wizardId && chatMsg(wizardId);
-  if (!c?.intake || c.intake.filed || c.dropped) { wizardId = null; if (dlg.open) dlg.close(); return; }
+  if (!izOpen(c)) { wizardId = null; if (dlg.open) dlg.close(); return; }
   const qs = c.intake.questions, d = izDraft(c.id), n = qs.length;
   const step = Math.min(d.step, n), review = step === n, cid = esc(c.id);
   const head = `<header class="wz-head"><div class="wz-title"><h2 id="izTitle">${esc(c.intake.title)}</h2>
@@ -2602,7 +2603,7 @@ const actions = {
   retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },
   close: async (el, btn) => {
     const n = el.dataset.n, j = job(n);
-    const open = (j?.phases ?? []).map((p) => p.issue && issueOf(j.repo, p.issue)).filter((k) => k && !['merged', 'closed'].includes(k.column));
+    const open = (j?.phases ?? []).map((p) => p.issue && issueOf(j.repo, p.issue)).filter((k) => k && !DONE.includes(k.column));
     const body = `<p>The issue is closed on GitHub and leaves the board. The factory merges nothing: use this when the work landed another way, or is no longer wanted. The agents’ local copies of its branch are deleted, including commits never pushed.</p>${open.length ? `<p>Its open ${open.length > 1 ? `phases ${open.map((k) => esc(ref(k))).join(', ')} close` : `phase ${esc(ref(open[0]))} closes`} with it, any session on them stopped. Their pull requests stay open.</p>` : ''}`;
     if (await ask(`Close #${n} without merging?`, body, 'Close issue') && await post(`/api/jobs/${encodeURIComponent(n)}/close`, {}, btn)) toast(`#${n} closed`);
   },

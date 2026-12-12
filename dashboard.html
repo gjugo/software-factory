@@ -1681,6 +1681,25 @@ function addPlanNote(j) {
   return true;
 }
 
+/** A comment still being written is kept (added, or saved over the one edited) before the composer moves on. */
+function keepComposed(j) {
+  if (composing(j) && (drafts['pn:text'] || '').trim()) addPlanNote(j);
+}
+
+/**
+ * Your comments on this version that Approve, Revise or Discuss would leave unsent: a line for the confirm dialog, or ''.
+ * dropPlanNotes forgets them once that action went through.
+ */
+function unsentNotes(j) {
+  const n = planNotes(j).length;
+  return n ? `<p>Your ${plural(n, 'comment')} on plan v${j.plan.version} ${n === 1 ? 'is' : 'are'} not sent with this: only Send review posts ${n === 1 ? 'it' : 'them'}.</p>` : '';
+}
+function dropPlanNotes(j) {
+  if (!j?.plan) return;
+  pstore.del(notesName(j));
+  if (composing(j)) { planCompose = null; delete drafts['pn:text']; }
+}
+
 /** The planner's answers to the questions you asked on passages of the last version. */
 function repliesSection(p) {
   if (!p.replies?.length) return '';
@@ -2446,8 +2465,8 @@ const actions = {
     const j = job(el.dataset.n);
     if (!j?.plan) return;
     const q = j.plan.questions ? `<p>The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
-    if (await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}`, 'Approve plan')
-      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, {}, btn)) toast(`${ref(j)}: plan approved, waiting for a free agent`);
+    if (await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}${unsentNotes(j)}`, 'Approve plan')
+      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, {}, btn)) { dropPlanNotes(j); toast(`${ref(j)}: plan approved, waiting for a free agent`); }
   },
   'revise-open': (el) => {
     const n = el.dataset.n;
@@ -2460,13 +2479,15 @@ const actions = {
   'revise-plan': async (el, btn) => {
     const n = el.dataset.n;
     if (!(drafts[`p${n}`] || '').trim()) return toast('Say what the plan should change', 'error');
-    if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; toast(`#${n}: the plan goes back to the planner`); render(); }
+    const j = job(n), unsent = unsentNotes(j);
+    if (unsent && !(await ask('Revise without your comments?', unsent, 'Revise without them'))) return;
+    if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; if (j) dropPlanNotes(j); toast(`#${n}: the plan goes back to the planner`); render(); }
   },
   // Your review in one go: the answers to the open questions (if any) and your comments on passages.
   'pq-send': async (el, btn) => {
     const n = el.dataset.n, j = job(n);
     if (!j?.plan) return;
-    if (composing(j) && (drafts['pn:text'] || '').trim()) addPlanNote(j); // a comment still being written goes too
+    keepComposed(j); // a comment still being written goes too
     const k = pqKey(j), notes = planNotes(j), asking = j.plan.ask?.length > 0;
     if (!asking && !notes.length) return;
     const answers = asking ? answersBody(j.plan.ask, (q) => pqPick(j, q), (q) => drafts[`pa:${k}:${q.id}`]) : {};
@@ -2486,25 +2507,32 @@ const actions = {
     const j = job(p?.n);
     if (p?.el !== planSel || j?.plan?.version !== p.v) return;
     getSelection()?.removeAllRanges();
+    keepComposed(j);
     openCompose(j, { kind: el.dataset.kind, quote: p.quote, edit: null }, '');
   },
   'pn-add': (el) => { const j = job(el.dataset.n); if (j && addPlanNote(j)) renderDetail(); },
   'pn-cancel': () => { planCompose = null; delete drafts['pn:text']; renderDetail(); },
   'pn-edit': (el) => {
-    const j = job(el.dataset.n), x = planNotes(j)[+el.dataset.i];
+    const j = job(el.dataset.n);
+    if (!j) return;
+    keepComposed(j);
+    const x = planNotes(j)[+el.dataset.i];
     if (x) openCompose(j, { kind: x.kind, quote: x.quote, edit: +el.dataset.i }, x.text);
   },
   'pn-remove': (el) => {
-    const j = job(el.dataset.n), notes = planNotes(j);
-    notes.splice(+el.dataset.i, 1);
+    const j = job(el.dataset.n), notes = planNotes(j), i = +el.dataset.i;
+    notes.splice(i, 1);
     pstore.set(notesName(j), notes);
-    planCompose = null; // an edit open on a later comment would now point at the wrong one
+    // an edit of the removed comment closes; one of a later comment follows it down; a new comment stays as it is
+    const c = composing(j);
+    if (c?.edit === i) { planCompose = null; delete drafts['pn:text']; } else if (c?.edit > i) c.edit--;
     renderDetail();
   },
   'pn-toggle': () => { reviewListOpen = !reviewListOpen; renderDetail(); },
   'discuss-plan': async (el, btn) => {
-    const n = el.dataset.n;
-    if (await post(`/api/jobs/${n}/discuss-plan`, {}, btn)) { toast('The planner opens a session for you: type in the terminal once it says it is ready'); openIssue(n, 'session'); }
+    const n = el.dataset.n, j = job(n), unsent = unsentNotes(j);
+    if (unsent && !(await ask('Discuss without your comments?', unsent, 'Discuss without them'))) return;
+    if (await post(`/api/jobs/${n}/discuss-plan`, {}, btn)) { if (j) dropPlanNotes(j); toast('The planner opens a session for you: type in the terminal once it says it is ready'); openIssue(n, 'session'); }
   },
   'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
   retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },

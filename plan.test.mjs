@@ -214,6 +214,9 @@ test('a review round: answers alone stay as they were; comments add their own se
   assert.match(both, /^### Answers\n\n1\. Q/);
   assert.match(both, /### Comments on the plan\n\n1\. \*\*Change\*\*/);
   assert.doesNotMatch(reviewText({ comments: 'c' }), /### Answers/);
+  // 30 comments at their longest don't fit in one GitHub comment: refused before anything is posted
+  const long = commentsText(planComments(Array(30).fill({ kind: 'change', quote: 'q'.repeat(1000), text: 't'.repeat(2000) })));
+  assert.throws(() => reviewText({ comments: long }), /longer than one GitHub comment/);
 });
 
 test("the planner's replies: matched to your questions by number, shown under the plan outside its markers", () => {

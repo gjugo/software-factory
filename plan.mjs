@@ -267,10 +267,14 @@ export function commentsText(comments, note = '') {
   return joinLines([...comments.map((c) => `${c.n}. **${KINDS[c.kind]}** on “${c.quote}”\n   ${oneLine(c.text, Infinity)}`), extra ? `\nAnything else: ${extra}` : '']);
 }
 
-/** One round of your review as markdown: your answers to the open questions, your comments on passages, or both. */
+/**
+ * One round of your review as markdown: your answers to the open questions, your comments on passages, or both. Throws
+ * when it is longer than one GitHub comment takes (30 comments at their longest are), before anything is posted.
+ */
 export function reviewText({ answers = '', comments = '' }) {
-  if (!comments) return answers;
-  return joinLines([answers ? `### Answers\n\n${answers}\n` : '', `### Comments on the plan\n\n${comments}`]);
+  const text = comments ? joinLines([answers ? `### Answers\n\n${answers}\n` : '', `### Comments on the plan\n\n${comments}`]) : answers;
+  if (text.length > MAX_BODY) throw new Error(`your review is longer than one GitHub comment (${MAX_BODY} characters): shorten or remove some comments`);
+  return text;
 }
 
 /**

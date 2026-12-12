@@ -293,3 +293,15 @@ export function planReplies(replies, asked, clean = (s) => s) {
 function repliesMarkdown(replies) {
   return joinLines(['### Your questions, answered', '', ...replies.map((r, i) => `${i + 1}. On “${oneLine(r.quote, 200)}”: ${oneLine(r.text, 300)}\n   → ${r.answer ? oneLine(r.answer, Infinity) : '_No answer in this version._'}`)]);
 }
+
+// ---------- planned first? the labels, else the CEO's call at triage ----------
+
+/**
+ * Whether an issue gets a plan before it is built, by its labels: the no-plan label skips it (it wins over both), the
+ * plan label asks for it. null: neither label, so the CEO decides at triage.
+ */
+export function planCall(labels, { plan, noPlan }) {
+  if (labels.includes(noPlan)) return false;
+  if (labels.includes(plan)) return true;
+  return null;
+}

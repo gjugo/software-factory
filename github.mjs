@@ -60,6 +60,7 @@ export function createGithub({ label: labelOf }) {
         [label, '0e8a16', 'Work for the software factory'],
         ...Object.entries(STATUS_COLUMNS).map(([column, [color, description]]) => [`${label}:${column}`, color, description]),
         [`${label}:plan`, '0052cc', 'Plan first: the factory posts a plan to approve before anyone builds it'],
+        [`${label}:no-plan`, 'c5def5', 'Build it without a plan, whatever the CEO thinks'],
         [`${label}:plan-approved`, '0e8a16', 'Approves the factory plan on this issue (the factory takes the label off again)'],
         ['security', 'b60205', 'Security finding'],
       ];

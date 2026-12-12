@@ -43,7 +43,7 @@ try a change on your own machine with **Try it locally** before approving.
         │            │ ▲               │
         │   Blocked ◄┘ │               └─fail──► Fixing ──► QA …   (back to the agent who built it, ≤ 3 rounds)
         ├──► Needs info (the CEO's comment asks for what's missing)
-        └──► Planning ──► Plan review ──approve──► Ready     (only issues labelled factory:plan)
+        └──► Planning ──► Plan review ──approve──► Ready     (bigger issues: the CEO's call, or factory:plan)
                 ▲              │
                 └──reply/revise/discuss──┘
 ```
@@ -158,7 +158,11 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   few questions, each with options and its recommendation; a wizard under your message takes them one at a time
   (your answers are kept in the browser until you file or discard them), and **File for planning** files an issue
   labelled `factory:plan` with your request and answers, which goes straight to a planner.
-- **Plan** (`agents/planner.md`), for bigger issues you label `factory:plan` as well: after triage, an agent writes a
+- **Plan** (`agents/planner.md`), for bigger issues: at triage the CEO decides whether an issue needs a plan first
+  (several parts or screens, a new data model or API, real design choices) and puts `factory:plan` on it, with its
+  reason on the dashboard; a fix or a well-specified change goes straight to an agent. Your labels come first:
+  `factory:plan` always gets a plan and `factory:no-plan` never does (it wins over both). On the dashboard, **Build
+  without plan** (Planning or Plan review) and **Plan first** (Ready) set the labels for you. After triage, an agent writes a
   plan before anyone builds it, in a read-only session: summary, open questions, approach, the work in phases (each
   a checklist of tasks that can be built, tested and merged on its own), changes by repo, API and data, UI, risks,
   out of scope, testing, review level, size. Mermaid diagrams show the architecture, the main request flow and any

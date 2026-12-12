@@ -335,6 +335,13 @@ reads **Send answers and 2 comments**, the same as the questions panel's button.
 questions on v2" lists each passage, your question, and the planner's answer on the violet wash with its 2px violet
 edge (the agent's voice); none given: "No answer in this version." on surface 2.
 
+### Plan routing
+Who asked for the plan sits as a hint under the plan's heading in Overview and the Plan tab, until it is approved:
+"The CEO asked for a plan first: <its reason>.", "You asked for a plan first." or "The plan label on the issue asks for
+a plan first." The detail pane's actions add a default **Build without plan** (Planning, Plan review; it asks first,
+saying a written plan is set aside) and **Plan first** with the plan icon (Ready, Blocked; no pull requests yet).
+Neither shows in queue rows.
+
 ### Plan document
 The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section
 headings are 13px / 650. Task lists show a 13px square in the control edge colour (green with a white check when

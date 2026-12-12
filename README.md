@@ -44,7 +44,7 @@ try a change on your own machine with **Try it locally** before approving.
         │   Blocked ◄┘ │               └─fail──► Fixing ──► QA …   (back to the agent who built it, ≤ 3 rounds)
         ├──► Needs info (the CEO's comment asks for what's missing)
         └──► Planning ──► Plan review ──approve──► Ready     (bigger issues: the CEO's call, or factory:plan)
-                ▲              │
+                ▲              │   └──approve, 2+ phases──► In phases (one issue per phase; closes when all merged)
                 └──reply/revise/discuss──┘
 ```
 
@@ -182,7 +182,7 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   sends it back to Plan review. A plan with two or more phases (each a `#### Phase N: title` with a `Depends on:`
   line) is filed on approval as one issue per phase ("Part of #N", "Depends on" the phases before it). Each is built,
   tested and merged on its own, in parallel where nothing waits; its builder gets the whole plan and builds only its
-  phase. The plan's issue shows as *In phases* and closes when every phase is merged; a phase closed without a merge
+  phase. The plan's issue waits in *In phases* (label `factory:phases`) and closes when every phase is merged; a phase closed without a merge
   puts it in Needs you. A dry run builds a phased plan as one issue. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning
   sessions only (from the server's environment or `~/.software-factory/env.json`, chmod 600).
 - **Build** (`agents/dev.md`): one agent builds the whole issue across the project's repos in its own machine, runs

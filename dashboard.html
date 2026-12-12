@@ -1154,7 +1154,7 @@ const STATES = {
   planning: ['Planning', 'violet'], 'plan-review': ['Plan review', 'amber'],
   building: ['Building', 'violet'], qa: ['In QA', 'violet'], fixing: ['Fixing', 'violet'], 'needs-you': ['Needs you', 'amber'],
   merged: ['Merged', 'green'], closed: ['Closed', ''],
-  phases: ['In phases', 'violet'], // shown, not a column: an approved plan's issue while its phases are built
+  phases: ['In phases', 'violet'], // an approved plan's issue while its phases are built, one issue each
 };
 const GROUPS = [
   { key: 'progress', label: 'In progress', cols: ['planning', 'building', 'qa', 'fixing', 'phases'], empty: 'No agent is planning, building or testing.' },
@@ -1164,8 +1164,7 @@ const GROUPS = [
 const IN_PROGRESS = GROUPS[0].cols, DONE = GROUPS[2].cols;
 const ATTENTION = ['needs-you', 'plan-review', 'needs-info'];
 const PLANNED = ['planning', 'plan-review']; // an issue on its way to a plan
-/** The state an issue shows: a plan built in phases waits in Blocked for them, shown as In phases. */
-const shownCol = (j) => (j.phases && j.column === 'blocked' ? 'phases' : j.column);
+const stateOf = (j) => STATES[j.column] || [j.column, ''];
 const DONE_SHOWN = 5;
 const TERM_LINES = 4000;
 const PREVIEW_BUSY = ['preparing', 'installing', 'starting', 'stopping'];
@@ -1431,7 +1430,7 @@ function renderTop() {
 function actionButtons(j, { small = false, inSession = false } = {}) {
   const sz = small ? ' sm' : '';
   const idle = !j.run, prs = j.prs.length > 0;
-  const reroute = idle && !small && !prs && !j.plan?.approved && !j.part && !j.phases, planned = PLANNED.includes(j.column); // project.mjs canReroute
+  const reroute = idle && !small && !prs && !j.plan?.approved && !j.part, planned = PLANNED.includes(j.column); // project.mjs canReroute
   return [
     j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button>` : '',
     j.column === 'needs-you' && qaPassed(j) && small && prs ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="changes">${icon('diff', 'sm')}Changes</button>` : '',
@@ -1464,7 +1463,7 @@ function renderQueue() {
   const q = $('queue');
   q.classList.toggle('calm', !items.length);
   if (!items.length) {
-    const busy = S.jobs.filter((j) => IN_PROGRESS.includes(shownCol(j))).length;
+    const busy = S.jobs.filter((j) => IN_PROGRESS.includes(j.column)).length;
     return patch(q, `<div class="queue-head">${icon('check-circle')}Nothing needs you${busy ? `<span class="sep"></span><span class="muted">${busy} in progress</span>` : ''}</div>`);
   }
   patch(q, `<div class="queue-head"><span>Needs you</span><span class="count">${items.length}</span></div>
@@ -1481,7 +1480,7 @@ function renderQueue() {
 }
 
 function row(j) {
-  const [label, tone] = STATES[shownCol(j)] || [j.column, ''];
+  const [label, tone] = stateOf(j);
   const preview = S.preview.project === S.current && S.preview.job === j.id && S.preview.status !== 'off';
   const meta = sep([
     j.run ? `<span class="working"><span class="dot live"></span>${esc(who(j.agent))} working</span>` : j.agent && esc(who(j.agent)),
@@ -1498,7 +1497,7 @@ function row(j) {
 
 function renderList() {
   patch($('list'), GROUPS.map((g) => {
-    let jobs = S.jobs.filter((j) => g.cols.includes(shownCol(j))).sort((a, b) => b.updatedAt - a.updatedAt);
+    let jobs = S.jobs.filter((j) => g.cols.includes(j.column)).sort((a, b) => b.updatedAt - a.updatedAt);
     const total = jobs.length;
     const capped = g.key === 'done' && total > DONE_SHOWN;
     if (capped && !showAllDone) jobs = jobs.slice(0, DONE_SHOWN);
@@ -1532,7 +1531,7 @@ function renderDetail() {
       ? placeholder('inbox', `#${route.n} is not on the board`, 'It may have been closed or removed from the factory.')
       : placeholder('inbox', 'Pick an issue', 'Its QA report, pull requests, preview and live session open here.'));
   }
-  const [label, tone] = STATES[shownCol(j)] || [j.column, ''];
+  const [label, tone] = stateOf(j);
   const acts = actionButtons(j, { inSession: issueTab === 'session' });
   const sendBack = sendBackOpen === j.id && !j.run && j.prs.length ? noteForm(j.id, {
     id: `note-${j.id}`, draft: j.id, open: 'send-back-open', submit: 'send-back', submitLabel: 'Send back',
@@ -1608,8 +1607,8 @@ function phasesSection(j) {
   const done = j.phases.filter((p) => p.merged).length;
   const items = j.phases.map((p) => {
     const k = p.issue ? issueOf(j.repo, p.issue) : null;
-    const [label, tone] = p.merged ? STATES.merged : k ? STATES[shownCol(k)] || [k.column, ''] : ['Not filed yet', ''];
-    const line = `<span class="muted">${p.n}</span><span class="grow">${esc(p.title)}</span>${p.issue ? `<span class="muted">#${p.issue}</span>` : ''}<span class="badge ${tone}">${esc(label)}</span>`;
+    const [label, tone] = p.merged ? STATES.merged : k ? stateOf(k) : ['Not filed yet', ''];
+    const line = `<span class="muted">${p.n}</span><span class="grow">${esc(p.title)}</span>${p.issue ? `<span class="muted">${esc(k ? ref(k) : `#${p.issue}`)}</span>` : ''}<span class="badge ${tone}">${esc(label)}</span>`;
     return `<li>${k ? issueLink(k, line) : line}</li>`;
   }).join('');
   return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} merged</span></h3>
@@ -1621,7 +1620,7 @@ function partSection(j) {
   const a = j.part;
   if (!a) return '';
   const parent = issueOf(j.repo, a.of);
-  const name = `#${a.of}${parent ? ` ${esc(parent.title)}` : ''}`;
+  const name = parent ? `${esc(ref(parent))} ${esc(parent.title)}` : `#${a.of}`;
   return `<section class="block"><h3>Phase ${a.n} of ${a.total}</h3>
     <p class="prose">Part of ${parent ? issueLink(parent, name) : name}. Its approved plan is the design; this issue builds phase ${a.n} only.</p></section>`;
 }

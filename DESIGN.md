@@ -343,8 +343,8 @@ saying a written plan is set aside) and **Plan first** with the plan icon (Ready
 Neither shows in queue rows, on a phase issue or on a plan built in phases.
 
 ### Phases
-A plan built in phases waits in Blocked but shows as **In phases** (violet: agents are building it) in its row and
-header, and is listed under In progress. Its Overview opens with a **Phases** block: "1 of 3 merged" in ink 3 beside
+A plan built in phases sits in its own column, **In phases** (violet: agents are building it), listed under In
+progress. Its Overview opens with a **Phases** block: "1 of 3 merged" in ink 3 beside
 the heading, a hint that each phase is its own issue and that this one closes when all are merged, then a linklist
 row per phase (its number in ink 3, the title, `#N` in ink 3, the phase issue's state badge; the row opens that
 issue). Its Plan tab's status says "Built in 3 phases, one issue each: see Overview." A phase issue's Overview opens

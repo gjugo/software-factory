@@ -30,6 +30,7 @@ export const STATUS_COLUMNS = {
   'plan-review': ['fbca04', 'The plan waits for the manager: reply to discuss it, or approve it'],
   ready: ['c2e0c6', 'Triaged; waiting for a free factory agent'],
   blocked: ['d4c5f9', 'Waits for another issue to close first'],
+  phases: ['d4c5f9', 'Its approved plan is built as one issue per phase; closes when all are merged'],
   building: ['1d76db', 'A factory agent is building it'],
   qa: ['5319e7', 'A factory agent is testing the PRs'],
   fixing: ['e99695', 'QA failed; a factory agent is fixing it'],

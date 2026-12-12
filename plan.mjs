@@ -305,3 +305,6 @@ export function planCall(labels, { plan, noPlan }) {
   if (labels.includes(plan)) return true;
   return null;
 }
+
+/** The CEO's reason for a plan first ("plan" in its report: why, or just true), one line; '' when it wants none. */
+export const planWhy = (plan, fallback) => (plan ? oneLine(typeof plan === 'string' && plan.trim() ? plan : fallback || 'a bigger change', 200) : '');

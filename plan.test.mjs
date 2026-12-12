@@ -194,6 +194,12 @@ test('a plan request waiting for answers is kept when the chat is cut, and goes 
   assert.ok(!kept.some((c) => c.id === 'p2'));
 });
 
+test('a dropped plan request scrolls away like any message', () => {
+  const chat = [{ id: 'p1', mode: 'plan', text: 'ratings', intake: { questions: [] }, dropped: { at: 1 } }, { id: 'p3', mode: 'plan', text: 'y', dropped: { at: 2 } }];
+  for (let i = 0; i < 50; i++) chat.push({ from: 'ceo', text: `note ${i}` });
+  assert.deepEqual(recentChat(chat, 40).filter((c) => c.mode === 'plan'), []);
+});
+
 test('comments on passages: checked, numbered, and written as one list', () => {
   const c = planComments([{ kind: 'change', quote: '  Add a\n filter  ', text: 'Only on the list page' }, { kind: 'ask', quote: 'per user', text: 'Why per user?\nNot per team?' }]);
   assert.deepEqual(c.map((x) => [x.n, x.kind, x.quote]), [[1, 'change', 'Add a filter'], [2, 'ask', 'per user']]);

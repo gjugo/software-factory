@@ -345,9 +345,11 @@ Neither shows in queue rows, on a phase issue or on a plan built in phases.
 ### Phases
 A plan built in phases sits in its own column, **In phases** (violet: agents are building it), listed under In
 progress. Its Overview opens with a **Phases** block: "1 of 3 merged" in ink 3 beside
-the heading, a hint that each phase is its own issue and that this one closes when all are merged, then a linklist
-row per phase (its number in ink 3, the title, `#N` in ink 3, the phase issue's state badge; the row opens that
-issue). Its Plan tab's status says "Built in 3 phases, one issue each: see Overview." A phase issue's Overview opens
+the heading, a hint that each phase is its own issue and that this one closes when all are merged (closed before
+that, its open phases close with it), then a linklist row per phase (its number in ink 3, the title, `#N` in ink 3,
+the phase issue's state badge; the row opens that issue). Its **Close issue** confirm adds a paragraph naming the open
+phases that close with it. Its Plan tab's status says "Built in 3 phases, one issue each: see Overview." A phase
+issue's Overview opens
 with **Phase 2 of 3** and "Part of **#41 Title**" (an accent link to the plan's issue) and that it builds that phase
 only.
 
@@ -430,7 +432,9 @@ the primary button, which reads **Plan it** in Plan mode, where the textarea kee
 bubble carries a small teal **Plan** badge. Under it, an 8px hairline card: while the CEO drafts, a dashed violet card
 with the typing dots ("The CEO is reading the code…"); then the title in 650, the question count and the CEO's one-line
 summary in ink 2, and a small primary **Answer questions** (**Continue, 2 of 5** or **Review and file** once started,
-with a ghost **Discard answers**); once filed, a green check and "Filed as #N · Planning" linking to the issue.
+with a ghost **Discard answers**); once filed, a green check and "Filed as #N · Planning" linking to the issue. A
+ghost **Drop request** sits at the right of the card's actions (and of the drafting card), asks first, and leaves an
+ink-2 line with an x: "Dropped: no issue was filed".
 
 The wizard is a native `dialog` (600px, 10px radius, float shadow; full screen on phones): a head with the title in
 650 / 15px, a ghost close, and *Question 2 of 5* beside a 3px teal progress bar (the owner's progress, so teal); one

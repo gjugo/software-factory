@@ -1615,7 +1615,7 @@ function planTab(j) {
     : p.mockupsMissing ? `<section class="block"><p class="hint">No mockups: image generation wasn't available, so the plan describes the layout in words.</p></section>` : '';
   return `
     <section class="block"><h3>Plan v${p.version} ${planBadge(p)}<span class="muted">by ${esc(who(p.agent))}${p.at ? ` · ${when(p.at)}` : ''}</span></h3>
-      ${status ? `<p class="prose">${status}</p>` : ''}${PLANNED.includes(j.column) && !p.approved ? `<p class="hint">${planReason(j)}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
+      ${status ? `<p class="prose">${status}</p>` : ''}${PLANNED.includes(j.column) && !p.approved ? `<p class="hint gap">${planReason(j)}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
     ${repliesSection(p)}
     ${asking ? questionsPanel(j) : ''}
     ${images}

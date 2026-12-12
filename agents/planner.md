@@ -107,8 +107,10 @@ A short plain note (what you planned, the open questions in one line), then your
  "images":[{"file":"{{OUT_DIR}}/services-now-desktop.png","caption":"Now: services list, desktop"},
            {"file":"{{OUT_DIR}}/services-desktop.png","caption":"Proposed: services list, desktop"},
            {"file":"{{OUT_DIR}}/services-mobile.png","caption":"Proposed: services list, mobile"}],
+ "replies":[{"comment":2,"answer":"Per user: the filter is part of their saved view."}],
  "mockupsMissing":false}
 "images" lists every image to show, before and after, in the order to show them (absolute paths). "questions" lists the open questions,
 [] when there are none: each a question, why it matters (one line), two to five options (a label, an optional
 detail) and "recommended", the index of the option you recommend (null when you have no view). A question whose
-answer is free text has no options.
+answer is free text has no options. "replies" answers the manager's questions on passages of your last version, each by
+its comment number ([] when they asked none).

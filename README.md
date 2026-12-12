@@ -165,7 +165,10 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   new states; the dashboard and GitHub both draw them. Each open question comes with options and a recommendation,
   and the Plan tab gives each its own answer: an option (the recommendation is picked to start with), the planner's
   call, or your own words. **Send answers** posts them on the issue in one comment, and the planner writes the next
-  version with them; Approve instead builds it with the recommended answers.
+  version with them; Approve instead builds it with the recommended answers. Select any passage of the plan to
+  **Ask** about it or **Request change**: your comments wait in the browser (marked in the plan, listed in a bar at
+  the foot of the tab) until **Send review**, which posts them, with your answers if questions are open, as one
+  comment. The planner makes the changes and answers your questions; its answers show above the next version.
   When the UI changes it loads `/impeccable` and makes one desktop and one mobile mockup per changed screen with
   `impeccable generate-image`, next to screenshots of the screen as it is now. The factory posts the plan on the issue
   and it waits in *Plan review*. To change it: reply on the issue, use **Revise** with a note, or **Discuss** to talk

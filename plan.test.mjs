@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, intakeIssueBody, MAX_QUESTIONS, planComment, planIntake, planFromComment, planImages, planQuestions, recentChat, supersededComment, withQuestions } from './plan.mjs';
+import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, planComment, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { ceoTask, planTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
@@ -192,4 +192,41 @@ test('a plan request waiting for answers is kept when the chat is cut, and goes 
   assert.equal(kept.length, 41);
   assert.equal(kept[0].id, 'p1');
   assert.ok(!kept.some((c) => c.id === 'p2'));
+});
+
+test('comments on passages: checked, numbered, and written as one list', () => {
+  const c = planComments([{ kind: 'change', quote: '  Add a\n filter  ', text: 'Only on the list page' }, { kind: 'ask', quote: 'per user', text: 'Why per user?\nNot per team?' }]);
+  assert.deepEqual(c.map((x) => [x.n, x.kind, x.quote]), [[1, 'change', 'Add a filter'], [2, 'ask', 'per user']]);
+  const md = commentsText(c);
+  assert.match(md, /^1\. \*\*Change\*\* on “Add a filter”\n {3}Only on the list page$/m);
+  assert.match(md, /^2\. \*\*Question\*\* on “per user”\n {3}Why per user\? Not per team\?$/m);
+  assert.deepEqual(planComments(undefined), []);
+  assert.throws(() => planComments([{ kind: 'shout', quote: 'x', text: 'y' }]), /neither a question nor a change/);
+  assert.throws(() => planComments([{ kind: 'ask', quote: ' ', text: 'y' }]), /needs the passage/);
+  assert.throws(() => planComments([{ kind: 'ask', quote: 'x'.repeat(1001), text: 'y' }]), /more than 1000/);
+  assert.throws(() => planComments({}), /must be a list/);
+  assert.throws(() => planComments(Array(31).fill({ kind: 'ask', quote: 'x', text: 'y' })), /at most 30/);
+});
+
+test('a review round: answers alone stay as they were; comments add their own section', () => {
+  assert.equal(reviewText({ answers: '1. Q\n   → A' }), '1. Q\n   → A');
+  const both = reviewText({ answers: '1. Q\n   → A', comments: '1. **Change** on “x”\n   y' });
+  assert.match(both, /^### Answers\n\n1\. Q/);
+  assert.match(both, /### Comments on the plan\n\n1\. \*\*Change\*\*/);
+  assert.doesNotMatch(reviewText({ comments: 'c' }), /### Answers/);
+  // 30 comments at their longest don't fit in one GitHub comment: refused before anything is posted
+  const long = commentsText(planComments(Array(30).fill({ kind: 'change', quote: 'q'.repeat(1000), text: 't'.repeat(2000) })));
+  assert.throws(() => reviewText({ comments: long }), /longer than one GitHub comment/);
+});
+
+test("the planner's replies: matched to your questions by number, shown under the plan outside its markers", () => {
+  const asked = planComments([{ kind: 'change', quote: 'a', text: 'b' }, { kind: 'ask', quote: 'per user', text: 'Why?' }, { kind: 'ask', quote: 'cache', text: 'How long?' }]);
+  const r = planReplies([{ comment: 2, answer: 'Saved views are per user.' }, { comment: 1, answer: 'not a question' }], asked);
+  assert.deepEqual(r, [{ quote: 'per user', text: 'Why?', answer: 'Saved views are per user.' }, { quote: 'cache', text: 'How long?', answer: '' }]);
+  assert.deepEqual(planReplies(undefined, []), []);
+  const body = planComment({ version: 3, text: PLAN, agent: 'ana', approveLabel: 'x', replies: r });
+  assert.equal(planFromComment(body), PLAN);
+  assert.match(body, /### Your questions, answered\n\n1\. On “per user”: Why\?\n {3}→ Saved views are per user\./);
+  assert.match(body, /→ _No answer in this version\._/);
+  assert.doesNotMatch(planComment({ version: 3, text: PLAN, agent: 'ana', approveLabel: 'x' }), /answered/);
 });

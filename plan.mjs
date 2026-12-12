@@ -2,11 +2,12 @@
 // edit it on GitHub before approving), and which images a planner's report may attach.
 import fs from 'node:fs';
 import path from 'node:path';
-import { joinLines, oneLine } from './util.mjs';
+import { joinLines, oneLine, str } from './util.mjs';
 
 const START = '<!-- factory-plan:start -->';
 const END = '<!-- factory-plan:end -->';
 const MAX_BODY = 60_000; // GitHub refuses a comment over 65,536 characters
+const MAX_REPLIES = 8_000; // of MAX_BODY: the planner's answers to your questions on passages
 const IMAGE = /\.(png|jpe?g|webp)$/i;
 export const MAX_PLAN_IMAGES = 12;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -33,9 +34,12 @@ export function planFromComment(body) {
  * The comment a plan version is posted as. images: [{ caption, url }] (null url: not uploaded, left out);
  * approveLabel: the label that approves it.
  */
-export function planComment({ version, text, images = [], agent, approveLabel, mockupsMissing }) {
+export function planComment({ version, text, images = [], agent, approveLabel, mockupsMissing, replies = [] }) {
+  // the planner's answers to your questions go under the plan, outside its markers: not part of what gets built
+  const answered = replies.length ? repliesMarkdown(replies) : '';
+  const said = answered.length > MAX_REPLIES ? `${answered.slice(0, MAX_REPLIES)}…\n\n_(cut: every answer is on the factory dashboard)_` : answered;
   let plan = normalizePlan(text);
-  if (plan.length > MAX_BODY) plan = `${plan.slice(0, MAX_BODY)}\n\n…(cut: the whole plan is on the factory dashboard)`;
+  if (plan.length > MAX_BODY - said.length) plan = `${plan.slice(0, MAX_BODY - said.length)}\n\n…(cut: the whole plan is on the factory dashboard)`;
   const shown = images.filter((m) => m.url);
   return joinLines([
     `## Factory plan v${version}`,
@@ -45,6 +49,7 @@ export function planComment({ version, text, images = [], agent, approveLabel, m
     START,
     plan,
     END,
+    ...(said ? ['', said] : []),
     ...(shown.length ? ['', '### Images', '', ...shown.map((m) => `**${m.caption || m.name}**\n\n![${m.caption || m.name}](${m.url})\n`)] : []),
     mockupsMissing ? '\n_No mockups this time: image generation was not available, so the UI section describes the layout in words._' : '',
   ]);
@@ -193,9 +198,9 @@ function answerLine(q, picked, said, rec) {
   return q.recommended === null ? 'Planner decides' : `Planner decides: go with ${rec} (**${LETTERS[q.recommended]}.** ${q.options[q.recommended].label})`;
 }
 
-/** The comment your answers are posted as on the issue. */
-export function answersComment({ version, text, by = 'the manager' }) {
-  return joinLines([`## Answers to plan v${version}`, '', `<sub>From ${by}, on the factory dashboard. The planner writes the next version with them.</sub>`, '', text]);
+/** The comment your answers (and comments on passages, if any: `review`) are posted as on the issue. */
+export function answersComment({ version, text, by = 'the manager', review = false }) {
+  return joinLines([`## ${review ? 'Review of' : 'Answers to'} plan v${version}`, '', `<sub>From ${by}, on the factory dashboard. The planner writes the next version with ${review ? 'it' : 'them'}.</sub>`, '', text]);
 }
 
 // ---------- plan mode: a feature asked for in the CEO chat ----------
@@ -226,4 +231,65 @@ export function intakeIssueBody({ request, summary, answers, asked = true }) {
 /** The last `n` chat messages, and every older plan request not filed yet: its questions don't scroll away unanswered. */
 export function recentChat(chat, n) {
   return chat.filter((c, i) => i >= chat.length - n || (c.mode === 'plan' && !c.intake?.filed));
+}
+
+// ---------- comments on passages: select text in the plan, Ask about it or Request a change ----------
+// They're kept in the browser until you send them, with your answers if questions are open: one round, one comment.
+
+const MAX_COMMENTS = 30;
+const MAX_QUOTE = 1000; // the dashboard's MAX_QUOTE
+const KINDS = { ask: 'Question', change: 'Change' };
+
+/**
+ * Your comments, checked: [{ n, kind, quote, text }], n their number in the round. Throws on one that isn't a question
+ * or a change with a passage and your words, so a broken form isn't read as something else.
+ */
+export function planComments(list) {
+  if (list == null) return [];
+  if (!Array.isArray(list)) throw new Error('comments must be a list');
+  if (list.length > MAX_COMMENTS) throw new Error(`at most ${MAX_COMMENTS} comments in one round`);
+  return list.map((c, i) => {
+    const kind = c?.kind;
+    if (!Object.hasOwn(KINDS, kind)) throw new Error(`comment ${i + 1} is neither a question nor a change`);
+    const quote = oneLine(c.quote, Infinity);
+    const text = String(c.text ?? '').trim();
+    if (!quote || !text) throw new Error(`comment ${i + 1} needs the passage and your words`);
+    if (quote.length > MAX_QUOTE) throw new Error(`comment ${i + 1} quotes more than ${MAX_QUOTE} characters`);
+    if (text.length > MAX_ANSWER) throw new Error(`comment ${i + 1} is longer than ${MAX_ANSWER} characters`);
+    return { n: i + 1, kind, quote, text };
+  });
+}
+
+/** Your comments as one numbered markdown list, for the planner and for the comment on the issue; `note` ends it. */
+export function commentsText(comments, note = '') {
+  if (String(note).length > MAX_NOTE) throw new Error(`the note is longer than ${MAX_NOTE} characters`);
+  const extra = String(note).trim();
+  return joinLines([...comments.map((c) => `${c.n}. **${KINDS[c.kind]}** on “${c.quote}”\n   ${oneLine(c.text, Infinity)}`), extra ? `\nAnything else: ${extra}` : '']);
+}
+
+/**
+ * One round of your review as markdown: your answers to the open questions, your comments on passages, or both. Throws
+ * when it is longer than one GitHub comment takes (30 comments at their longest are), before anything is posted.
+ */
+export function reviewText({ answers = '', comments = '' }) {
+  const text = comments ? joinLines([answers ? `### Answers\n\n${answers}\n` : '', `### Comments on the plan\n\n${comments}`]) : answers;
+  if (text.length > MAX_BODY) throw new Error(`your review is longer than one GitHub comment (${MAX_BODY} characters): shorten or remove some comments`);
+  return text;
+}
+
+/**
+ * The planner's answers to your questions on passages: [{ quote, text, answer }] in your order, answer '' when its
+ * report had none for one. replies: the report's [{ comment: n, answer }].
+ */
+export function planReplies(replies, asked, clean = (s) => s) {
+  const list = Array.isArray(replies) ? replies : [];
+  return asked.filter((c) => c.kind === 'ask').map((c) => {
+    const r = list.find((x) => Number(x?.comment) === c.n);
+    return { quote: c.quote, text: c.text, answer: clean(str(r?.answer, MAX_NOTE)) };
+  });
+}
+
+/** The planner's answers, as the plan comment shows them under the plan. */
+function repliesMarkdown(replies) {
+  return joinLines(['### Your questions, answered', '', ...replies.map((r, i) => `${i + 1}. On “${oneLine(r.quote, 200)}”: ${oneLine(r.text, 300)}\n   → ${r.answer ? oneLine(r.answer, Infinity) : '_No answer in this version._'}`)]);
 }

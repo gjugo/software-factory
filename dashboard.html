@@ -335,6 +335,33 @@
   .pq-foot textarea { margin-top: 4px; }
   @media (pointer: coarse) { .pq-choice { min-height: 40px; } }
   @media (max-width: 767px) { .pq-list > li { padding: 12px; } .pq-body { margin-left: 0; } }
+  /* your comments on passages of the plan: marked in the text (teal, your voice), gathered in a bar at the tab's foot */
+  ::highlight(plan-note) { background-color: var(--accent-soft); color: var(--text); text-decoration: underline 1px var(--accent); text-underline-offset: 3px; }
+  .plan-doc.reviewable { cursor: text; }
+  .pr-bar { position: sticky; bottom: -40px; /* the pane's bottom padding: flush with its visible edge */ z-index: 5; margin: 28px -24px -40px; padding: 12px 24px 16px; background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 16px -12px rgba(0, 0, 0, .18); }
+  .pr-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .pr-foot .linkish { all: unset; display: inline-flex; align-items: center; gap: 6px; font-weight: 550; color: var(--text); cursor: pointer; border-radius: var(--r-xs); }
+  .pr-foot .linkish:focus-visible { box-shadow: var(--focus); }
+  .pr-foot .linkish .icon { transition: transform var(--dur-1) var(--ease); }
+  .pr-foot .linkish[aria-expanded="true"] .icon { transform: rotate(90deg); }
+  .pr-foot .hint { margin: 0; }
+  .pr-list { list-style: none; margin: 0 0 12px; padding: 0; max-height: 38vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .pr-list > li { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: start; padding: 10px 12px; }
+  .pr-list > li + li { border-top: 1px solid var(--line); }
+  .pr-list .badge { margin-top: 1px; }
+  .pr-quote { margin: 0; color: var(--text-3); font-size: var(--fs-md); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .pr-said { grid-column: 2; margin: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .pr-row-acts { grid-column: 3; grid-row: 1 / span 2; display: flex; gap: 2px; }
+  .pr-compose { margin-bottom: 12px; }
+  .pr-compose .pr-quote { margin: 4px 0 8px; padding-left: 10px; border-left: 1px solid var(--accent); -webkit-line-clamp: 3; }
+  .pr-compose label { font-weight: 600; color: var(--text); }
+  .pr-replies { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .pr-replies > li { padding: 12px 16px; max-width: 76ch; }
+  .pr-replies > li + li { border-top: 1px solid var(--line); }
+  .pr-replies .pr-said { margin-top: 4px; }
+  .pr-answer { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--r); background: var(--agent-soft); box-shadow: inset 2px 0 var(--agent); color: var(--text); overflow-wrap: anywhere; }
+  .pr-answer.none { background: var(--surface-2); box-shadow: none; color: var(--text-3); }
+  @media (max-width: 767px) { .pr-bar { bottom: -48px; margin: 20px -16px -48px; padding: 10px 16px 14px; } .pr-foot .hint { display: none; } .pr-list > li { grid-template-columns: 1fr auto; } .pr-list .badge { grid-column: 1; } .pr-quote, .pr-said { grid-column: 1; } .pr-row-acts { grid-column: 2; grid-row: 1 / span 3; } }
   .issue-body { margin: 0; font: var(--fs-base)/1.6 var(--sans); white-space: pre-wrap; word-break: break-word; color: var(--text-2); max-width: 80ch; }
   .preview-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 
@@ -570,6 +597,14 @@
   .sel-ask:hover { background: var(--hover); }
   .sel-ask:focus-visible { box-shadow: var(--focus); }
   @media (pointer: coarse) { .sel-ask { height: 36px; padding: 0 14px; } }
+  /* a passage selected in a plan under review: Ask about it, or Request a change (one popover, two actions) */
+  .sel-pair { position: fixed; z-index: 40; display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-pop); overflow: hidden; }
+  .sel-pair[hidden] { display: none; }
+  .sel-pair button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; background: none; color: var(--accent-text); font: 500 var(--fs-sm) var(--sans); cursor: pointer; }
+  .sel-pair button + button { border-left: 1px solid var(--line); }
+  .sel-pair button:hover { background: var(--hover); }
+  .sel-pair button:focus-visible { outline: none; box-shadow: inset var(--focus); }
+  @media (pointer: coarse) { .sel-pair button { height: 36px; padding: 0 14px; } }
   .cg-group.pick-new table.diff.split td:nth-child(-n+2), .cg-group.pick-old table.diff.split td:nth-child(n+3) { user-select: none; -webkit-user-select: none; }
   table.diff tr.hdr td:has(> .hdr-ask) { padding-block: 0; }
   .hdr-ask { display: flex; align-items: center; gap: 8px; }
@@ -1000,6 +1035,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M14.5 5.5l4 4M4.5 19.5l1-4.5L16 4.5l3.5 3.5L9 18.5z"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4.5 11.5 9 16M5 11.5h9.5a5 5 0 0 1 0 10H12"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3.5 13.5l2.5-8h12l2.5 8v5h-17z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></symbol>
@@ -1514,6 +1550,7 @@ function renderDetail() {
   if (issueTab === 'session') return renderSession(j);
   setDetailMode(false);
   patch(body, issueTab === 'changes' ? changesHtml({ issue: j.id }, j) : issueTab === 'qa' ? qaTab(j) : issueTab === 'plan' ? planTab(j) : issueTab === 'issue' ? issueTabHtml(j) : overviewTab(j));
+  paintPlanNotes(j);
 }
 
 /** A note to send with an action (send back, revise the plan): its draft survives re-renders in `drafts`. */
@@ -1560,20 +1597,150 @@ function planTab(j) {
   const p = j.plan;
   if (!p?.text) return placeholder('plan', 'No plan yet', 'The planner posts it on the issue and here.');
   const onGithub = p.commentUrl ? `<a href="${esc(p.commentUrl)}" target="_blank" rel="noopener">On GitHub ${icon('external', 'sm')}</a>` : '<span class="muted">dry run: not posted</span>';
-  const asking = j.column === 'plan-review' && !j.run && p.ask?.length > 0;
+  const reviewing = j.column === 'plan-review' && !j.run;
+  const asking = reviewing && p.ask?.length > 0;
   const status = p.approved
     ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
-    : asking ? 'Waiting for you. Answer the open questions below and the planner writes the next version; or Approve to build it as it stands, with the recommended answers.'
-    : j.column === 'plan-review' ? 'Waiting for you. Reply on the issue, Revise or Discuss to change it; Approve to build it as it stands.' : '';
+    : asking ? 'Waiting for you. Answer the open questions below, and select any passage of the plan to ask about it or request a change: the planner writes the next version with all of it. Or Approve to build it as it stands, with the recommended answers.'
+    : reviewing ? 'Waiting for you. Select any passage of the plan to ask about it or request a change, then send your review; Revise or Discuss work too. Approve to build it as it stands.' : '';
   const images = p.images?.length ? `<section class="block"><h3>Before and proposed <span class="muted">${p.images.length}</span></h3>
     ${shotsHtml(j.id, p.images, 'plan-shots')}<p class="hint gap">Mockups show layout and direction, not exact pixels or copy.</p></section>`
     : p.mockupsMissing ? `<section class="block"><p class="hint">No mockups: image generation wasn't available, so the plan describes the layout in words.</p></section>` : '';
   return `
     <section class="block"><h3>Plan v${p.version} ${planBadge(p)}<span class="muted">by ${esc(who(p.agent))}${p.at ? ` · ${when(p.at)}` : ''}</span></h3>
       ${status ? `<p class="prose">${status}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
+    ${repliesSection(p)}
     ${asking ? questionsPanel(j) : ''}
     ${images}
-    <section class="block"><div class="plan-doc wide">${planDoc(asking ? withoutQuestions(p.text) : p.text)}</div></section>`;
+    <section class="block"><div class="plan-doc wide${reviewing ? ' reviewable' : ''}" data-n="${esc(j.id)}" data-v="${p.version}">${planDoc(asking ? withoutQuestions(p.text) : p.text)}</div></section>
+    ${reviewing ? reviewBar(j) : ''}`;
+}
+
+// ---------- your review of a plan: select a passage, Ask about it or Request a change ----------
+// Comments wait in this browser, per plan version, until you send them (with your answers, if questions are open):
+// one round, one comment on the issue. The composer sits in the bar at the tab's foot, so a redraw keeps it.
+
+const MAX_QUOTE = 1000; // plan.mjs
+const notesName = (j) => `planNotes.${j.id}.v${j.plan.version}`;
+const planNotes = (j) => (j?.plan ? pstore.get(notesName(j), []) : []);
+let planCompose = null; // { n, v, kind, quote, edit: the comment's index, or null for a new one }
+/** The comment being written, if it is on this plan version. */
+const composing = (j) => (planCompose && planCompose.n === j.id && planCompose.v === j.plan?.version ? planCompose : null);
+
+/** Opens the composer on a passage (`c`: kind, quote, edit) with `text` in the box, the caret at its end. */
+function openCompose(j, c, text) {
+  planCompose = { n: j.id, v: j.plan.version, ...c };
+  drafts['pn:text'] = text;
+  renderDetail();
+  requestAnimationFrame(() => { const t = $('pn-text'); t?.focus(); t?.setSelectionRange(text.length, text.length); });
+}
+let reviewListOpen = false;
+const NOTE_KIND = { ask: ['Question', 'Ask about'], change: ['Change', 'Request a change to'] };
+
+/** What sending does, on both send buttons: answers and comments go together. */
+function sendLabel(j) {
+  const n = planNotes(j).length, asking = j.plan.ask?.length > 0;
+  if (!asking) return 'Send review';
+  return n ? `Send answers and ${plural(n, 'comment')}` : 'Send answers';
+}
+
+function reviewBar(j) {
+  const notes = planNotes(j);
+  const c = composing(j);
+  if (!notes.length && !c) return '';
+  const [, verb] = NOTE_KIND[c?.kind] ?? [];
+  const compose = c ? `<div class="pr-compose">
+      <label for="pn-text">${verb}</label>
+      <p class="pr-quote">“${esc(c.quote)}”</p>
+      <textarea id="pn-text" rows="2" data-draft="pn:text" placeholder="${c.kind === 'ask' ? 'What would you like to know? The planner answers in the next version.' : 'What should change here?'}">${esc(drafts['pn:text'] || '')}</textarea>
+      <div class="actions gap"><button class="btn primary sm" data-act="pn-add" data-n="${esc(j.id)}">${c.edit === null ? 'Add comment' : 'Save comment'}</button><button class="btn ghost sm" data-act="pn-cancel">Cancel</button><span class="hint">${IS_MAC ? '⌘' : 'Ctrl+'}↵ adds · Esc cancels</span></div>
+    </div>` : '';
+  const list = reviewListOpen && notes.length ? `<ol class="pr-list" id="pr-list">${notes.map((x, i) => `<li>
+      <span class="badge ${x.kind === 'ask' ? 'accent' : ''}">${NOTE_KIND[x.kind][0]}</span>
+      <p class="pr-quote">“${esc(x.quote)}”</p>
+      <span class="pr-row-acts"><button class="btn ghost icon-only sm" data-act="pn-edit" data-n="${esc(j.id)}" data-i="${i}" aria-label="Edit comment ${i + 1}">${icon('edit', 'sm')}</button><button class="btn ghost icon-only sm" data-act="pn-remove" data-n="${esc(j.id)}" data-i="${i}" aria-label="Remove comment ${i + 1}">${icon('x', 'sm')}</button></span>
+      <p class="pr-said">${esc(x.text)}</p></li>`).join('')}</ol>` : '';
+  const foot = notes.length ? `<div class="pr-foot">
+      <button class="linkish" data-act="pn-toggle" aria-expanded="${reviewListOpen}" aria-controls="pr-list">${icon('chev', 'sm')}${plural(notes.length, 'comment')} on plan v${j.plan.version}</button>
+      <span class="grow"></span>
+      <span class="hint">${j.plan.ask?.length ? 'Sent with your answers above' : 'Posted on the issue as one comment'}</span>
+      <button class="btn primary sm" data-act="pq-send" data-n="${esc(j.id)}">${icon('send', 'sm')}${sendLabel(j)}</button></div>` : '';
+  return `<div class="pr-bar" role="region" aria-label="Your review">${compose}${list}${foot}</div>`;
+}
+
+/** The comment being written, added to the pending ones (or saved over the one edited). False when it says nothing. */
+function addPlanNote(j) {
+  const c = composing(j), text = (drafts['pn:text'] || '').trim();
+  if (!c) return false;
+  if (!text) { toast(c.kind === 'ask' ? 'Write your question first' : 'Say what should change', 'error'); $('pn-text')?.focus(); return false; }
+  const notes = planNotes(j), note = { kind: c.kind, quote: c.quote, text };
+  if (c.edit !== null && notes[c.edit]) notes[c.edit] = note; else notes.push(note);
+  pstore.set(notesName(j), notes);
+  planCompose = null;
+  delete drafts['pn:text'];
+  return true;
+}
+
+/** A comment still being written is kept (added, or saved over the one edited) before the composer moves on. */
+function keepComposed(j) {
+  if (composing(j) && (drafts['pn:text'] || '').trim()) addPlanNote(j);
+}
+
+/**
+ * Your comments on this version that Approve, Revise or Discuss would leave unsent: a line for the confirm dialog, or ''.
+ * dropPlanNotes forgets them once that action went through.
+ */
+function unsentNotes(j) {
+  const n = planNotes(j).length;
+  return n ? `<p>Your ${plural(n, 'comment')} on plan v${j.plan.version} ${n === 1 ? 'is' : 'are'} not sent with this: only Send review posts ${n === 1 ? 'it' : 'them'}.</p>` : '';
+}
+function dropPlanNotes(j) {
+  if (!j?.plan) return;
+  pstore.del(notesName(j));
+  if (composing(j)) { planCompose = null; delete drafts['pn:text']; }
+}
+
+/** The planner's answers to the questions you asked on passages of the last version. */
+function repliesSection(p) {
+  if (!p.replies?.length) return '';
+  return `<section class="block"><h3>Your questions on v${p.version - 1} <span class="muted">${p.replies.length}</span></h3>
+    <ol class="pr-replies">${p.replies.map((r) => `<li><p class="pr-quote">“${esc(r.quote)}”</p><p class="pr-said">${esc(r.text)}</p>
+      ${r.answer ? `<p class="pr-answer">${mdInline(r.answer)}</p>` : '<p class="pr-answer none">No answer in this version.</p>'}</li>`).join('')}</ol></section>`;
+}
+
+/**
+ * Your comments' passages, marked in the plan with the CSS Highlight API (no change to the plan's markup). Matched on
+ * the text without whitespace: a selection across paragraphs reads with line breaks the page's text doesn't have.
+ */
+let painted = null; // { doc, sig }: what the marks were last drawn for, so a redraw that changed neither skips the walk
+function paintPlanNotes(j) {
+  if (!globalThis.CSS?.highlights) return;
+  const doc = issueTab === 'plan' && document.querySelector('.plan-doc.reviewable');
+  const quotes = doc && j?.plan ? planNotes(j).map((x) => x.quote) : [];
+  if (doc && composing(j)) quotes.push(planCompose.quote);
+  const sig = quotes.join('\n');
+  if (painted?.doc === doc && painted.sig === sig) return;
+  painted = { doc, sig };
+  CSS.highlights.delete('plan-note');
+  if (!quotes.length) return;
+  let flat = '';
+  const at = []; // for each character of flat: [text node, offset]
+  const walk = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+  for (let t; (t = walk.nextNode());) {
+    if (t.parentElement.closest('svg')) continue; // a diagram's labels: not where a passage is selected
+    for (let i = 0; i < t.data.length; i++) if (!/\s/.test(t.data[i])) { flat += t.data[i]; at.push([t, i]); }
+  }
+  const ranges = [];
+  for (const q of quotes) {
+    const key = q.replace(/[\s…]+/g, '');
+    const i = key ? flat.indexOf(key) : -1;
+    if (i < 0) continue;
+    const r = document.createRange();
+    r.setStart(...at[i]);
+    r.setEnd(at[i + key.length - 1][0], at[i + key.length - 1][1] + 1);
+    ranges.push(r);
+  }
+  if (ranges.length) CSS.highlights.set('plan-note', new Highlight(...ranges));
 }
 
 // The plan's open questions, each answered in place: an option (the recommended one picked to start with), the planner's
@@ -1592,7 +1759,7 @@ function questionsPanel(j) {
     <div class="pq-foot">
       <label for="${hid}-note">Anything else for the planner <span class="muted">optional</span></label>
       <textarea id="${hid}-note" rows="2" data-draft="pa:${esc(k)}:note" placeholder="For example: keep it out of the mobile menu">${esc(drafts[`pa:${k}:note`] || '')}</textarea>
-      <div class="actions gap"><button class="btn primary" data-act="pq-send" data-n="${esc(j.id)}">${icon('send', 'sm')}Send answers</button>
+      <div class="actions gap"><button class="btn primary" data-act="pq-send" data-n="${esc(j.id)}">${icon('send', 'sm')}${sendLabel(j)}</button>
         <span class="hint">Posted on the issue; the planner then writes plan v${j.plan.version + 1}.</span></div>
     </div></section>`;
 }
@@ -2298,8 +2465,8 @@ const actions = {
     const j = job(el.dataset.n);
     if (!j?.plan) return;
     const q = j.plan.questions ? `<p>The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
-    if (await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}`, 'Approve plan')
-      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, {}, btn)) toast(`${ref(j)}: plan approved, waiting for a free agent`);
+    if (await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}${unsentNotes(j)}`, 'Approve plan')
+      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, {}, btn)) { dropPlanNotes(j); toast(`${ref(j)}: plan approved, waiting for a free agent`); }
   },
   'revise-open': (el) => {
     const n = el.dataset.n;
@@ -2312,23 +2479,60 @@ const actions = {
   'revise-plan': async (el, btn) => {
     const n = el.dataset.n;
     if (!(drafts[`p${n}`] || '').trim()) return toast('Say what the plan should change', 'error');
-    if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; toast(`#${n}: the plan goes back to the planner`); render(); }
+    const j = job(n), unsent = unsentNotes(j);
+    if (unsent && !(await ask('Revise without your comments?', unsent, 'Revise without them'))) return;
+    if (await post(`/api/jobs/${n}/revise-plan`, { note: drafts[`p${n}`] }, btn)) { delete drafts[`p${n}`]; reviseOpen = null; if (j) dropPlanNotes(j); toast(`#${n}: the plan goes back to the planner`); render(); }
   },
+  // Your review in one go: the answers to the open questions (if any) and your comments on passages.
   'pq-send': async (el, btn) => {
     const n = el.dataset.n, j = job(n);
-    if (!j?.plan?.ask) return;
-    const k = pqKey(j);
-    const answers = answersBody(j.plan.ask, (q) => pqPick(j, q), (q) => drafts[`pa:${k}:${q.id}`]);
-    if (await post(`/api/jobs/${n}/answer-plan`, { version: j.plan.version, answers, note: drafts[`pa:${k}:note`] || '' }, btn)) {
+    if (!j?.plan) return;
+    keepComposed(j); // a comment still being written goes too
+    const k = pqKey(j), notes = planNotes(j), asking = j.plan.ask?.length > 0;
+    if (!asking && !notes.length) return;
+    const answers = asking ? answersBody(j.plan.ask, (q) => pqPick(j, q), (q) => drafts[`pa:${k}:${q.id}`]) : {};
+    if (await post(`/api/jobs/${n}/review-plan`, { version: j.plan.version, answers, note: drafts[`pa:${k}:note`] || '', comments: notes }, btn)) {
       for (const d of Object.keys(drafts)) if (d.startsWith(`pa:${k}:`)) delete drafts[d];
       delete planPicks[k];
-      toast(`#${n}: your answers go to the planner`);
+      pstore.del(notesName(j));
+      planCompose = null;
+      reviewListOpen = false;
+      toast(`#${n}: your ${notes.length ? 'review goes' : 'answers go'} to the planner`);
       render();
     }
   },
+  'pn-pick': (el) => {
+    const p = selPick;
+    hideSelAsk();
+    const j = job(p?.n);
+    if (p?.el !== planSel || j?.plan?.version !== p.v) return;
+    getSelection()?.removeAllRanges();
+    keepComposed(j);
+    openCompose(j, { kind: el.dataset.kind, quote: p.quote, edit: null }, '');
+  },
+  'pn-add': (el) => { const j = job(el.dataset.n); if (j && addPlanNote(j)) renderDetail(); },
+  'pn-cancel': () => { planCompose = null; delete drafts['pn:text']; renderDetail(); },
+  'pn-edit': (el) => {
+    const j = job(el.dataset.n);
+    if (!j) return;
+    keepComposed(j);
+    const x = planNotes(j)[+el.dataset.i];
+    if (x) openCompose(j, { kind: x.kind, quote: x.quote, edit: +el.dataset.i }, x.text);
+  },
+  'pn-remove': (el) => {
+    const j = job(el.dataset.n), notes = planNotes(j), i = +el.dataset.i;
+    notes.splice(i, 1);
+    pstore.set(notesName(j), notes);
+    // an edit of the removed comment closes; one of a later comment follows it down; a new comment stays as it is
+    const c = composing(j);
+    if (c?.edit === i) { planCompose = null; delete drafts['pn:text']; } else if (c?.edit > i) c.edit--;
+    renderDetail();
+  },
+  'pn-toggle': () => { reviewListOpen = !reviewListOpen; renderDetail(); },
   'discuss-plan': async (el, btn) => {
-    const n = el.dataset.n;
-    if (await post(`/api/jobs/${n}/discuss-plan`, {}, btn)) { toast('The planner opens a session for you: type in the terminal once it says it is ready'); openIssue(n, 'session'); }
+    const n = el.dataset.n, j = job(n), unsent = unsentNotes(j);
+    if (unsent && !(await ask('Discuss without your comments?', unsent, 'Discuss without them'))) return;
+    if (await post(`/api/jobs/${n}/discuss-plan`, {}, btn)) { if (j) dropPlanNotes(j); toast('The planner opens a session for you: type in the terminal once it says it is ready'); openIssue(n, 'session'); }
   },
   'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
   retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },
@@ -3205,7 +3409,7 @@ const changeActions = {
     const p = selPick;
     hideSelAsk();
     const d = currentDigest();
-    if (!p || !d || d.key !== p.key) return;
+    if (p?.el !== selAsk || !d || d.key !== p.key) return;
     getSelection()?.removeAllRanges();
     openAsk(askKey(d, p.g), { hunk: p.sel.hunk, sel: p.sel }, true);
   },
@@ -4676,11 +4880,18 @@ document.addEventListener('input', (e) => {
 document.addEventListener('keydown', (e) => {
   const g = e.target.dataset?.ask;
   if (g && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); askGroup(g, false, document.querySelector(`[data-act="cg-ask"][data-g="${CSS.escape(g)}"]`)); }
+  if (e.target.id === 'pn-text') {
+    const add = document.querySelector('[data-act="pn-add"]');
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && add) { e.preventDefault(); actions['pn-add'](add, add); }
+    if (e.key === 'Escape') { e.preventDefault(); actions['pn-cancel'](); }
+  }
   if (e.target.id === 'cgPrAdd' && e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('[data-act="cg-link-add"]'); if (b && !b.disabled) actions['cg-link-add'](b, b); }
 });
 // ---------- asking about selected code: select lines in a group's diff, and a button by the selection asks about them ----------
 
-let selPick = null; // { key: digest key, g: group id, sel } for the selection the button would ask about
+// selPick: the selection a floating popover acts on, from pickedCode or pickedPlan: { el: the popover, end(): the
+// selection's last line box, or null once it is gone, … what its actions need }
+let selPick = null;
 const SEL_LINES = 150, SEL_CHARS = 8000; // SEL_CHARS: MAX_SELECTION in digest.mjs
 const selAsk = document.createElement('button');
 selAsk.type = 'button';
@@ -4689,14 +4900,33 @@ selAsk.hidden = true;
 selAsk.dataset.act = 'cg-ask-sel';
 selAsk.innerHTML = `${icon('chat', 'sm')}Ask about selection`;
 document.body.appendChild(selAsk);
+const planSel = document.createElement('div');
+planSel.className = 'sel-pair';
+planSel.hidden = true;
+planSel.innerHTML = `<button type="button" data-act="pn-pick" data-kind="ask">${icon('chat', 'sm')}Ask</button><button type="button" data-act="pn-pick" data-kind="change">${icon('edit', 'sm')}Request change</button>`;
+document.body.appendChild(planSel);
 // pressing the button must not clear the selection it asks about
 // a tap on a touch screen can still clear it: the pick is kept from the press until the button acts on it
 let selPressed = 0;
-selAsk.addEventListener('pointerdown', (e) => { e.preventDefault(); selPressed = Date.now(); });
+const popovers = [selAsk, planSel];
+for (const el of popovers) el.addEventListener('pointerdown', (e) => { e.preventDefault(); selPressed = Date.now(); });
 function hideSelAsk(force = true) {
   if (!force && Date.now() - selPressed < 1000) return;
   selPick = null;
-  selAsk.hidden = true;
+  for (const el of popovers) el.hidden = true;
+}
+
+/** The passage selected in a plan under review, if the selection lies inside one: { n, v, quote, … } or null. */
+function pickedPlan() {
+  const s = getSelection();
+  if (!s || s.isCollapsed || !s.rangeCount) return null;
+  const r = s.getRangeAt(0);
+  const c = r.commonAncestorContainer;
+  const doc = (c.nodeType === 1 ? c : c.parentElement)?.closest('.plan-doc.reviewable');
+  const quote = doc ? s.toString().replace(/\s+/g, ' ').trim() : '';
+  if (!quote) return null;
+  const range = r.cloneRange();
+  return { el: planSel, end: () => [...range.getClientRects()].at(-1) ?? null, n: doc.dataset.n, v: +doc.dataset.v, quote: quote.length > MAX_QUOTE ? `${quote.slice(0, MAX_QUOTE - 1)}…` : quote };
 }
 
 /** The line number shown beside a code cell, on the side asked for (`old`: before the change). */
@@ -4746,39 +4976,43 @@ function pickedCode() {
     ...(nums.length && { from: Math.min(...nums), to: Math.max(...nums) }),
     ...(part && part !== lines[0].slice(1).trim() && { part }),
   };
-  return { key: group.dataset.key, g: group.dataset.g, sel, last: cells.at(-1) };
+  const last = cells.at(-1);
+  return { el: selAsk, end: () => (last.isConnected ? last.getBoundingClientRect() : null), key: group.dataset.key, g: group.dataset.g, sel };
 }
 
-let selSize = null; // the button's size, measured the first time it shows
+/** The floating button(s) by the selection's end: below it, or above when there's no room; hidden once it scrolls away. */
+const popSize = new Map(); // a popover's size, measured the first time it shows (again after a resize)
 function placeSelAsk() {
   if (!selPick) return;
-  const last = selPick.last.getBoundingClientRect();
+  const { el } = selPick, end = selPick.end();
   const pane = $('detailBody').getBoundingClientRect();
-  if (!selPick.last.isConnected || last.bottom < pane.top || last.top > pane.bottom) { selAsk.hidden = true; return; }
-  if (selAsk.hidden) { selAsk.hidden = false; selSize ||= { w: selAsk.offsetWidth, h: selAsk.offsetHeight }; }
-  const { w, h } = selSize;
-  const below = last.bottom + 6 + h < innerHeight;
-  selAsk.style.top = `${Math.round(below ? last.bottom + 6 : last.top - h - 6)}px`;
-  selAsk.style.left = `${Math.round(Math.max(8, Math.min(last.right - w, innerWidth - w - 8)))}px`;
+  if (!end || (!end.width && !end.height) || end.bottom < pane.top || end.top > pane.bottom) { el.hidden = true; return; }
+  el.hidden = false;
+  if (!popSize.has(el)) popSize.set(el, { w: el.offsetWidth, h: el.offsetHeight });
+  const { w, h } = popSize.get(el);
+  const below = end.bottom + 6 + h < innerHeight;
+  el.style.top = `${Math.round(below ? end.bottom + 6 : end.top - h - 6)}px`;
+  el.style.left = `${Math.round(Math.max(8, Math.min(end.right - w, innerWidth - w - 8)))}px`;
 }
 
 let selTimer = 0, selFrame = 0;
 document.addEventListener('selectionchange', () => {
   clearTimeout(selTimer);
   selTimer = setTimeout(() => {
-    const p = pickedCode();
+    const p = pickedCode() ?? pickedPlan();
     if (!p) return hideSelAsk(false);
     selPick = p;
+    for (const el of popovers) if (el !== p.el) el.hidden = true;
     placeSelAsk();
   }, 120);
 });
 document.addEventListener('scroll', () => { if (selPick && !selFrame) selFrame = requestAnimationFrame(() => { selFrame = 0; placeSelAsk(); }); }, true);
-addEventListener('resize', () => { selSize = null; if (selPick) { selAsk.hidden = true; placeSelAsk(); } });
+addEventListener('resize', () => { popSize.clear(); placeSelAsk(); });
 // side by side, a drag stays in the column it starts in: the other column can't be selected meanwhile. The cellIndex
 // filter in pickedCode still decides what is asked about (a selection extended with the keyboard ignores this).
 let picking = null; // { group, cls } holding the lock
 document.addEventListener('pointerdown', (e) => {
-  if (selAsk.contains(e.target)) return;
+  if (popovers.some((el) => el.contains(e.target))) return;
   const cell = e.target.closest?.('table.diff.split td.code');
   const group = cell?.closest('.cg-group');
   const cls = cell && (cell.cellIndex < 2 ? 'pick-old' : 'pick-new');

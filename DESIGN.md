@@ -322,6 +322,19 @@ a violet "Recommended" badge (the agent's voice) and starts picked; "Let the pla
 one-row textarea under the options takes the owner's own words. Below the list: an optional note and one primary
 **Send answers**. Rows stretch to 640px; on phones the body drops its indent.
 
+### Comments on the plan (Plan tab)
+Selecting text in a plan under review shows one popover by the selection's end (the Changes view's select-to-ask
+button, as a pair): **Ask** and **Request change**, divided by a hairline. Either opens the composer in a review bar
+stuck to the foot of the tab (surface, hairline top, a soft upward shadow; flush with the pane's bottom edge): "Ask
+about" / "Request a change to" in 600, the passage in ink 3 behind a 1px teal rule, a textarea, small primary **Add
+comment**, ghost Cancel, and the ⌘↵ / Esc hint. Pending comments' passages are marked in the plan with a teal wash
+and a 1px teal underline (the owner's voice; the CSS Highlight API, so the plan's markup is untouched). The bar's
+foot: a disclosure "2 comments on plan v3" that opens a hairline list (a teal Question or grey Change badge, the
+passage clamped to two lines, your words, ghost edit / remove), and primary **Send review**; with open questions it
+reads **Send answers and 2 comments**, the same as the questions panel's button. After the next version, "Your
+questions on v2" lists each passage, your question, and the planner's answer on the violet wash with its 2px violet
+edge (the agent's voice); none given: "No answer in this version." on surface 2.
+
 ### Plan document
 The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section
 headings are 13px / 650. Task lists show a 13px square in the control edge colour (green with a white check when

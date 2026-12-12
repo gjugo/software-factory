@@ -135,7 +135,7 @@ export function qaTask(job) {
  * The planner's task. A first plan; a revision after the manager replied on the issue or sent it back with a note; or a
  * talk in the terminal (discuss), where the manager types and the agent answers.
  */
-export function planTask(job, { resumed, discuss, note, answers }) {
+export function planTask(job, { resumed, discuss, note, answers, comments }) {
   const current = job.plan?.text ? `Your current plan (v${job.plan.version}), as posted on the issue:\n\n${job.plan.text.trim()}` : '';
   const replies = repliesSince(job, job.plan?.seenUntil);
   const since = replies.length ? `What the manager wrote on the issue since your last plan:\n\n${replies.map(commentText).join('\n\n')}` : '';
@@ -155,6 +155,7 @@ export function planTask(job, { resumed, discuss, note, answers }) {
       '',
       resumed ? '' : current,
       answers ? `\nThe manager's answers to your open questions (also posted on the issue):\n\n${answers}` : '',
+      comments ? `\nThe manager's comments on passages of your plan (also posted on the issue). Each quotes the passage. A Change: make it. A Question: answer it in your report's "replies" (its number, your answer), and change the plan too if your answer changes it:\n\n${comments}` : '',
       note ? `\nThe manager's note: ${note}` : '',
       since ? `\n${since}` : '',
       '',

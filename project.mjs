@@ -277,7 +277,9 @@ export function createProject(initialDef, ctx) {
         if (seen.has(j.id) || filedSince(j) || ending.has(j.id) || ['merged', 'closed'].includes(j.column)) continue;
         runs.get(j.run)?.handle?.kill('the issue was closed or lost its label');
         move(j, 'closed', 'closed on GitHub, or the factory label was removed');
-        if (j.phases && !next.get(j.repo)?.has(j.issue)) void closePhases(j); // closed, not just unlabelled: its open phases close too
+        // closed, not just unlabelled: its open phases close too. A full list (openIssueNumbers' 1000) can't tell.
+        const open = next.get(j.repo);
+        if (j.phases && open && open.size < 1000 && !open.has(j.issue)) void closePhases(j);
       }
       // Finished work leaves the board after a week.
       for (const j of Object.values(state.jobs)) if (['merged', 'closed'].includes(j.column) && Date.now() - j.updatedAt > 7 * 86_400_000) delete state.jobs[j.id];
@@ -526,7 +528,8 @@ export function createProject(initialDef, ctx) {
         log.close();
         ctx.trimRuns();
       }
-      if (!aborted && !ctx.stopping() && !removed) {
+      // an issue closed while its session ran (on GitHub, or with its plan) stays closed: nothing moves it back
+      if (!aborted && !ctx.stopping() && !removed && !(o.job && done(o.job))) {
         try {
           await o.after(res, report, shots, r);
         } catch (err) {
@@ -782,10 +785,12 @@ export function createProject(initialDef, ctx) {
   async function closePhases(j) {
     const kids = j.phases.map((p) => phaseJob(j, p)).filter((k) => k && !done(k) && !ending.has(k.id));
     await Promise.all(kids.map((k) => {
-      runs.get(k.run)?.handle?.kill(`${ref(j)}, the plan it is a phase of, was closed`);
       const prs = k.prs.map((p) => p.url).join(', ');
-      return whileEnding(k, () => finish(k, 'closed', `Closed by the software factory: #${j.issue}, the plan this issue is a phase of, was closed${prs ? `. Its pull requests stay open (${prs})` : ''}.`, `#${j.issue}, the plan it is a phase of, was closed`))
-        .catch((err) => activity(`${ref(k)}: could not close it with its plan ${ref(j)}: ${oneLine(err.message, 160)}`));
+      // closed first, then its session stopped: the session's end finds it closed and leaves it there
+      return whileEnding(k, async () => {
+        await finish(k, 'closed', `Closed by the software factory: #${j.issue}, the plan this issue is a phase of, was closed${prs ? `. Its pull requests stay open (${prs})` : ''}.`, `#${j.issue}, the plan it is a phase of, was closed`);
+        runs.get(k.run)?.handle?.kill(`${ref(j)}, the plan it is a phase of, was closed`);
+      }).catch((err) => activity(`${ref(k)}: could not close it with its plan ${ref(j)}: ${oneLine(err.message, 160)}`));
     }));
     if (kids.length) activity(`${ref(j)} closed: its open phases closed with it (${kids.map((k) => `#${k.issue}`).join(', ')})`);
     changed();

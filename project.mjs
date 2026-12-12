@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, planComment, planFromComment, planComments, planImages, planIntake, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, planCall, planComment, planFromComment, planComments, planImages, planIntake, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -38,7 +38,8 @@ export function createProject(initialDef, ctx) {
   const machines = createMachines({ project, home: HOME, factoryDir: FACTORY });
   const label = () => def().label;
   const gh = createGithub({ label });
-  const PLAN_LABEL = () => `${label()}:plan`; // you put it on an issue: plan first
+  const PLAN_LABEL = () => `${label()}:plan`; // plan first: you put it on an issue, or the CEO does at triage
+  const NO_PLAN_LABEL = () => `${label()}:no-plan`; // you put it on an issue: built without a plan, whatever the CEO thinks
   const APPROVE_LABEL = () => `${label()}:plan-approved`; // you put it on an issue in Plan review: approved (the factory takes it off)
   const redact = ctx.redact;
   const { runs, busy } = ctx;
@@ -128,8 +129,7 @@ export function createProject(initialDef, ctx) {
    */
   function syncStatusLabel(job) {
     if (DRY || removed) return;
-    const prev = labelQueue.get(job.id) ?? Promise.resolve();
-    const next = prev.then(async () => {
+    queueLabels(job, async () => {
       const want = statusLabel(job.column);
       const have = job.ghLabels ?? [];
       const remove = statusLabels().filter((l) => l !== want && have.includes(l));
@@ -144,8 +144,31 @@ export function createProject(initialDef, ctx) {
         activity(`${ref(job)}: could not set the ${want ?? 'status'} label: ${oneLine(err.message, 160)}`);
       }
     });
+  }
+
+  /** Runs a label edit after the issue's earlier ones; while any is pending, a poll's labels don't count (see fresh). */
+  function queueLabels(job, edit) {
+    const next = (labelQueue.get(job.id) ?? Promise.resolve()).then(edit);
     labelQueue.set(job.id, next);
     next.finally(() => labelQueue.get(job.id) === next && labelQueue.delete(job.id));
+  }
+
+  /** Adds and removes labels other than the status one: the board reads them at once, GitHub gets them in turn. */
+  function editLabels(job, add, remove) {
+    job.ghLabels = [...(job.ghLabels ?? []).filter((l) => !add.includes(l) && !remove.includes(l)), ...add];
+    if (removed) return;
+    if (DRY) {
+      activity(`dry run: would label ${ref(job)}${add.length ? ` +${add.join(' +')}` : ''}${remove.length ? ` -${remove.join(' -')}` : ''}`);
+      return;
+    }
+    queueLabels(job, async () => {
+      try {
+        await gh.editLabels(job.repo, job.issue, add, remove);
+        job.ghStatusAt = Date.now(); // a list fetched before this reads the old labels
+      } catch (err) {
+        activity(`${ref(job)}: could not change its labels (${[...add, ...remove].join(', ')}): ${oneLine(err.message, 160)}`);
+      }
+    });
   }
 
   /**
@@ -504,7 +527,10 @@ export function createProject(initialDef, ctx) {
   // from the dashboard or a talk in the terminal makes a new version; the approve label or the dashboard approves it,
   // and it goes to Ready with the plan for the builder. A plan edited on GitHub after approval waits for you again.
 
-  const wantsPlan = (j) => (j.ghLabels ?? []).includes(PLAN_LABEL());
+  const labelCall = (j) => planCall(j.ghLabels ?? [], { plan: PLAN_LABEL(), noPlan: NO_PLAN_LABEL() });
+  const wantsPlan = (j) => labelCall(j) === true;
+  // why an issue that waited for a plan goes on without one
+  const noPlanWhy = (j) => ((j.ghLabels ?? []).includes(NO_PLAN_LABEL()) ? `the ${NO_PLAN_LABEL()} label skips the plan` : `the ${PLAN_LABEL()} label was removed`);
   const realpath = (file) => {
     try {
       return fs.realpathSync(file);
@@ -534,13 +560,15 @@ export function createProject(initialDef, ctx) {
       if (j.run || j.column !== 'plan-review') activity(`${ref(j)}: ${APPROVE_LABEL()} ignored: no plan waits for approval`);
     }
     if (j.run) return;
+    // In a dry run the plan label the factory put on (for the CEO or you) never reached GitHub: missing there, it wasn't removed.
+    const gone = fresh && !wantsPlan(j) && !(DRY && j.planBy);
     if (j.column === 'plan-review') {
       const edited = currentPlanText(j);
       if (edited !== null) j.plan.text = edited; // your edit on GitHub, if you made one
       if (approveLabel) return approvePlan(j, 'with the label on GitHub');
       const [reply] = repliesSince(j, j.plan.seenUntil);
       if (reply) return move(j, 'planning', `${reply.author} replied on GitHub`);
-      if (fresh && !wantsPlan(j)) return move(j, 'ready', `the ${PLAN_LABEL()} label was removed: it is built without the plan`);
+      if (gone) return move(j, 'ready', `${noPlanWhy(j)}: it is built without the plan`);
       return;
     }
     if (['ready', 'blocked'].includes(j.column) && !j.prs?.length) {
@@ -552,7 +580,7 @@ export function createProject(initialDef, ctx) {
         }
       } else if (fresh && wantsPlan(j)) return move(j, 'planning', `the ${PLAN_LABEL()} label asks for a plan first`);
     }
-    if (j.column === 'planning' && fresh && !wantsPlan(j) && !j.plan?.text) move(j, 'ready', `the ${PLAN_LABEL()} label was removed`);
+    if (j.column === 'planning' && gone && !j.plan?.text) move(j, 'ready', noPlanWhy(j));
   }
 
   function startPlan(job, agent) {
@@ -1080,11 +1108,20 @@ export function createProject(initialDef, ctx) {
       if (!j || j.column !== 'inbox') continue;
       if (t.decision === 'ready') {
         Object.assign(j, { repos: t.repos ?? [], triageNote: t.note ?? '' });
-        if (wantsPlan(j)) {
+        // Your labels decide; without one, the CEO's call ("plan": why), which puts the plan label on for you to see.
+        const call = labelCall(j);
+        const why = t.plan ? oneLine(typeof t.plan === 'string' ? t.plan : t.note || 'a bigger change', 200) : '';
+        if (call === true) {
           move(j, 'planning', `triaged; the ${PLAN_LABEL()} label asks for a plan first`);
           continue;
         }
-        move(j, 'ready', 'triaged');
+        if (call === null && why) {
+          Object.assign(j, { planBy: 'ceo', planWhy: why });
+          editLabels(j, [PLAN_LABEL()], []);
+          move(j, 'planning', `triaged; the CEO wants a plan first: ${why}`);
+          continue;
+        }
+        move(j, 'ready', why ? `triaged; the ${NO_PLAN_LABEL()} label skips the plan the CEO wanted (${why})` : 'triaged');
         checkBlockers(j);
       } else if (t.decision === 'needs-info') {
         if (!DRY) await gh.comment(j.repo, j.issue, `${t.comment}\n\n<sub>${CEO_SIGNATURE}. Reply on this issue, or remove the \`${statusLabel('needs-info')}\` label, and it is looked at again.</sub>`);
@@ -1104,9 +1141,12 @@ export function createProject(initialDef, ctx) {
           activity(`dry run: would file "${n.title}" in ${R}`);
           continue;
         }
-        const j = await fileIssue(R, { title: n.title, body, labels: [label()], column: 'ready', repos: n.repos ?? [] });
+        // a bigger one is filed for a plan first, with the plan label on it like a triaged one
+        const planWhy = n.plan ? oneLine(typeof n.plan === 'string' ? n.plan : 'a bigger change', 200) : '';
+        const j = await fileIssue(R, { title: n.title, body, labels: [label(), ...(planWhy ? [PLAN_LABEL()] : [])], column: planWhy ? 'inbox' : 'ready', repos: n.repos ?? [], ...(planWhy && { planBy: 'ceo', planWhy }) });
         refs[n.ref] = { repo: R, number: j.issue };
-        checkBlockers(j);
+        if (planWhy) move(j, 'planning', `filed by the CEO for a plan first: ${planWhy}`);
+        else checkBlockers(j);
         activity(`${ref(j)} filed by the CEO: ${n.title}`);
       }
     }
@@ -1272,7 +1312,7 @@ export function createProject(initialDef, ctx) {
       intaking.add(c.id);
       try {
         // Straight to Planning: you asked for the plan, and your answers are its triage.
-        const j = await fileIssue(R, { title, body, labels: [label(), PLAN_LABEL()], column: 'inbox', triageNote: summary });
+        const j = await fileIssue(R, { title, body, labels: [label(), PLAN_LABEL()], column: 'inbox', triageNote: summary, planBy: 'you' });
         c.intake.filed = { id: j.id, issue: j.issue, at: Date.now() };
         move(j, 'planning', 'asked for in plan mode: a planner writes the plan');
         return { notice: `Filed ${ref(j)}: a planner writes the plan`, issue: j.id };
@@ -1339,6 +1379,23 @@ export function createProject(initialDef, ctx) {
       job.planRequest = { answers, comments, asked };
       job.planRetries = 0;
       move(job, 'planning', `your ${asked.length ? 'review' : 'answers'} of plan v${version}`);
+    },
+    // Your call on the CEO's (or a label's): the labels change on the issue too, so GitHub and the board agree.
+    'POST /api/jobs/:n/skip-plan': (b, job) => {
+      if (job.run || job.prs.length || job.plan?.approved || !['planning', 'plan-review'].includes(job.column)) throw new Error('no plan to skip');
+      editLabels(job, [NO_PLAN_LABEL()], [PLAN_LABEL()]);
+      delete job.planRequest;
+      delete job.planBy;
+      delete job.planWhy;
+      move(job, 'ready', `built without a plan, at your request${job.plan?.text ? ` (plan v${job.plan.version} is not used)` : ''}`);
+      checkBlockers(job);
+    },
+    'POST /api/jobs/:n/plan-first': (b, job) => {
+      if (job.run || job.prs.length || job.plan?.approved || !['ready', 'blocked'].includes(job.column)) throw new Error('only an issue waiting to be built can be planned first');
+      editLabels(job, [PLAN_LABEL()], [NO_PLAN_LABEL()]);
+      job.planBy = 'you';
+      job.planRetries = 0;
+      move(job, 'planning', 'a plan first, at your request');
     },
     'POST /api/jobs/:n/discuss-plan': (b, job) => {
       if (job.run || !job.plan?.text || job.column !== 'plan-review') throw new Error('no plan to discuss');

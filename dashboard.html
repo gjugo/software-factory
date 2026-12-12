@@ -1432,6 +1432,9 @@ function actionButtons(j, { small = false, inSession = false } = {}) {
     j.column === 'plan-review' && idle && !small ? `<button class="btn primary${sz}" data-act="approve-plan" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve plan</button>
       <button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise</button>
       <button class="btn${sz}" data-act="discuss-plan" data-n="${esc(j.id)}">${icon('chat', 'sm')}Discuss</button>` : '',
+    // the routing is yours: skip a plan the CEO (or a label) asked for, or ask for one before it is built
+    idle && !small && !prs && !j.plan?.approved && ['planning', 'plan-review'].includes(j.column) ? `<button class="btn${sz}" data-act="skip-plan" data-n="${esc(j.id)}">Build without plan</button>` : '',
+    idle && !small && !prs && !j.plan?.approved && ['ready', 'blocked'].includes(j.column) ? `<button class="btn${sz}" data-act="plan-first" data-n="${esc(j.id)}">${icon('plan', 'sm')}Plan first</button>` : '',
     idle && prs ? `<button class="btn${sz}" data-act="send-back-open" data-n="${esc(j.id)}" aria-expanded="${sendBackOpen === j.id}">${icon('undo', 'sm')}Send back</button>` : '',
     idle && prs && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${esc(j.id)}">Retry QA</button>` : '',
     idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise plan</button>` : '',
@@ -1577,8 +1580,9 @@ function overviewTab(j) {
   const qa = j.qa ? `<section class="block"><h3>QA round ${j.qa.round} ${qaBadge(j.qa)}</h3>
     <p class="prose">${esc(j.qa.summary)}</p><p class="gap"><button class="btn sm" data-act="tab" data-tab="qa">Criteria, findings and screenshots ${icon('chev', 'sm')}</button></p></section>` : '';
   const p = j.plan;
-  const plan = p?.text ? `<section class="block"><h3>Plan v${p.version} ${planBadge(p)}</h3>
-    ${p.summary ? `<p class="prose">${esc(p.summary)}</p>` : ''}<p class="gap"><button class="btn sm" data-act="tab" data-tab="plan">The plan${p.images?.length ? ' and mockups' : ''} ${icon('chev', 'sm')}</button></p></section>` : '';
+  const why = ['planning', 'plan-review'].includes(j.column) && !p?.approved ? `<p class="hint">${planReason(j)}</p>` : '';
+  const plan = !p?.text ? (why && `<section class="block"><h3>Plan</h3>${why}<p class="hint">The planner posts it on the issue and here.</p></section>`) : `<section class="block"><h3>Plan v${p.version} ${planBadge(p)}</h3>
+    ${p.summary ? `<p class="prose">${esc(p.summary)}</p>` : ''}${why}<p class="gap"><button class="btn sm" data-act="tab" data-tab="plan">The plan${p.images?.length ? ' and mockups' : ''} ${icon('chev', 'sm')}</button></p></section>`;
   const d = j.digest;
   const changes = j.prs.length ? `<section class="block"><h3>Changes ${d?.status === 'ready' ? `<span class="muted">${plural(d.groups, 'group')}</span>` : d?.status === 'running' ? '<span class="working">summarising…</span>' : ''}</h3>
     <p class="hint">The diff grouped by what each part does, with why and how, before you approve.</p><p class="gap"><button class="btn sm" data-act="tab" data-tab="changes">Read the changes ${icon('chev', 'sm')}</button></p></section>` : '';
@@ -1608,13 +1612,17 @@ function planTab(j) {
     : p.mockupsMissing ? `<section class="block"><p class="hint">No mockups: image generation wasn't available, so the plan describes the layout in words.</p></section>` : '';
   return `
     <section class="block"><h3>Plan v${p.version} ${planBadge(p)}<span class="muted">by ${esc(who(p.agent))}${p.at ? ` · ${when(p.at)}` : ''}</span></h3>
-      ${status ? `<p class="prose">${status}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
+      ${status ? `<p class="prose">${status}</p>` : ''}${p.approved ? '' : `<p class="hint">${planReason(j)}</p>`}<p class="gap-lg">${onGithub}</p></section>
     ${repliesSection(p)}
     ${asking ? questionsPanel(j) : ''}
     ${images}
     <section class="block"><div class="plan-doc wide${reviewing ? ' reviewable' : ''}" data-n="${esc(j.id)}" data-v="${p.version}">${planDoc(asking ? withoutQuestions(p.text) : p.text)}</div></section>
     ${reviewing ? reviewBar(j) : ''}`;
 }
+
+/** Who asked for the plan first: the CEO at triage (with its reason), you, or the plan label on the issue. */
+const planReason = (j) => j.planBy === 'ceo' ? `The CEO asked for a plan first${j.planWhy ? `: ${esc(j.planWhy)}` : ''}.`
+  : j.planBy === 'you' ? 'You asked for a plan first.' : 'The plan label on the issue asks for a plan first.';
 
 // ---------- your review of a plan: select a passage, Ask about it or Request a change ----------
 // Comments wait in this browser, per plan version, until you send them (with your answers, if questions are open):
@@ -2533,6 +2541,16 @@ const actions = {
     const n = el.dataset.n, j = job(n), unsent = unsentNotes(j);
     if (unsent && !(await ask('Discuss without your comments?', unsent, 'Discuss without them'))) return;
     if (await post(`/api/jobs/${n}/discuss-plan`, {}, btn)) { if (j) dropPlanNotes(j); toast('The planner opens a session for you: type in the terminal once it says it is ready'); openIssue(n, 'session'); }
+  },
+  'skip-plan': async (el, btn) => {
+    const j = job(el.dataset.n);
+    if (!j) return;
+    const set = j.plan?.text ? `<p>Plan v${j.plan.version} is set aside: the next free agent builds it from the issue as written.</p>` : '<p>The next free agent builds it from the issue as written.</p>';
+    if (await ask(`Build ${ref(j)} without a plan?`, `${set}<p>The issue gets the no-plan label, so it isn't planned again.</p>${unsentNotes(j)}`, 'Build without plan')
+      && await post(`/api/jobs/${encodeURIComponent(j.id)}/skip-plan`, {}, btn)) { dropPlanNotes(j); toast(`${ref(j)}: built without a plan, waiting for a free agent`); }
+  },
+  'plan-first': async (el, btn) => {
+    if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/plan-first`, {}, btn)) toast(`#${el.dataset.n}: a planner writes the plan first`);
   },
   'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
   retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },

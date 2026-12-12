@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, planComment, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, planCall, planComment, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { ceoTask, planTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
@@ -229,4 +229,13 @@ test("the planner's replies: matched to your questions by number, shown under th
   assert.match(body, /### Your questions, answered\n\n1\. On “per user”: Why\?\n {3}→ Saved views are per user\./);
   assert.match(body, /→ _No answer in this version\._/);
   assert.doesNotMatch(planComment({ version: 3, text: PLAN, agent: 'ana', approveLabel: 'x' }), /answered/);
+});
+
+test('planCall: the no-plan label wins, the plan label asks, neither leaves it to the CEO', () => {
+  const L = { plan: 'factory:plan', noPlan: 'factory:no-plan' };
+  assert.equal(planCall(['factory', 'factory:plan'], L), true);
+  assert.equal(planCall(['factory', 'factory:no-plan'], L), false);
+  assert.equal(planCall(['factory:plan', 'factory:no-plan'], L), false);
+  assert.equal(planCall(['factory', 'factory:plan-approved', 'factory:ready'], L), null);
+  assert.equal(planCall([], L), null);
 });

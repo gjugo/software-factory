@@ -1381,7 +1381,7 @@ function render() {
   renderSide();
   // The wizard isn't drawn again on each update (its questions don't change, and a redraw would take your caret):
   // it only closes once its request is filed or gone.
-  if (wizardId) { const c = chatMsg(wizardId); if (!c?.intake || c.intake.filed) $('intake').close(); }
+  if (wizardId && !izOpen(chatMsg(wizardId))) $('intake').close();
 }
 
 function renderTop() {
@@ -1612,7 +1612,7 @@ function phasesSection(j) {
     return `<li>${k ? issueLink(k, line) : line}</li>`;
   }).join('');
   return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} merged</span></h3>
-    <p class="hint">Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged.</p>
+    <p class="hint">Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged; closed before that, its open phases close with it.</p>
     <ul class="linklist gap">${items}</ul></section>`;
 }
 
@@ -2341,6 +2341,7 @@ const izPick = (d, q) => d.picks[q.id] ?? (q.recommended ?? 'planner');
 /** The answers as the server takes them, for the Plan tab and the wizard: { [id]: { choice, text } }. */
 const answersBody = (qs, pick, text) => Object.fromEntries(qs.map((q) => [q.id, { choice: pick(q), text: text(q) || '' }]));
 const chatMsg = (id) => S?.chat.find((c) => c.id === id);
+const izOpen = (c) => !!c?.intake && !c.intake.filed && !c.dropped; // its questions wait for you
 
 function setCeoMode(mode) {
   ceoMode = mode;
@@ -2354,7 +2355,9 @@ function setCeoMode(mode) {
 
 /** Under a plan request: the CEO drafting its questions, the questions waiting for you, or the issue it became. */
 function intakeCard(c) {
-  if (!c.intake) return c.handled === false ? '<div class="intake wait"><span class="dot typing"></span>The CEO is reading the code to draft its questions</div>' : '';
+  const drop = `<button class="btn ghost sm" data-act="iz-drop" data-c="${esc(c.id)}">Drop request</button>`;
+  if (c.dropped) return `<div class="intake done">${icon('x', 'sm')}<span class="grow">Dropped: no issue was filed</span></div>`;
+  if (!c.intake) return c.handled === false ? `<div class="intake wait"><span class="dot typing"></span><span class="grow">The CEO is reading the code to draft its questions</span>${drop}</div>` : '';
   const { title, summary, questions, filed } = c.intake;
   if (filed) {
     const j = filed.id && job(filed.id);
@@ -2364,7 +2367,7 @@ function intakeCard(c) {
   const go = !n ? 'Review and file' : !started ? 'Answer questions' : step >= n ? 'Review and file' : `Continue, ${step + 1} of ${n}`;
   return `<div class="intake"><h4>${esc(title)}</h4>
     <p>${n ? `${plural(n, 'question')} before a planner starts.` : 'The CEO has no questions: file it and a planner writes the plan.'}${summary ? ` ${esc(summary)}` : ''}</p>
-    <div class="actions"><button class="btn primary sm" data-act="iz-open" data-c="${esc(c.id)}">${go}</button>${started ? `<button class="btn ghost sm" data-act="iz-discard" data-c="${esc(c.id)}">Discard answers</button>` : ''}</div></div>`;
+    <div class="actions"><button class="btn primary sm" data-act="iz-open" data-c="${esc(c.id)}">${go}</button>${started ? `<button class="btn ghost sm" data-act="iz-discard" data-c="${esc(c.id)}">Discard answers</button>` : ''}<span class="grow"></span>${drop}</div></div>`;
 }
 
 /** What an answer reads as on the review step. */
@@ -2377,7 +2380,7 @@ function izAnswer(q, d) {
 
 function renderWizard() {
   const dlg = $('intake'), c = wizardId && chatMsg(wizardId);
-  if (!c?.intake || c.intake.filed) { wizardId = null; if (dlg.open) dlg.close(); return; }
+  if (!izOpen(c)) { wizardId = null; if (dlg.open) dlg.close(); return; }
   const qs = c.intake.questions, d = izDraft(c.id), n = qs.length;
   const step = Math.min(d.step, n), review = step === n, cid = esc(c.id);
   const head = `<header class="wz-head"><div class="wz-title"><h2 id="izTitle">${esc(c.intake.title)}</h2>
@@ -2430,6 +2433,13 @@ const intakeActions = {
     if (!(await ask('Discard your answers?', '<p>The questions stay; your picks and notes for them are cleared.</p>', 'Discard'))) return;
     pstore.del(izName(el.dataset.c));
     renderSide();
+  },
+  'iz-drop': async (el, btn) => {
+    const c = chatMsg(el.dataset.c);
+    if (!c || !(await ask('Drop this plan request?', `<p>“${esc(c.intake?.title ?? c.text.slice(0, 80))}” is not filed${c.intake ? ', and your answers to its questions are cleared' : ', and the CEO drafts no questions for it'}. The message stays in the chat.</p>`, 'Drop request'))) return;
+    if (!(await post('/api/ceo/intake/drop', { id: c.id }, btn))) return;
+    pstore.del(izName(c.id));
+    toast('Plan request dropped');
   },
   'iz-file': async (el, btn) => {
     const c = chatMsg(el.dataset.c);
@@ -2592,8 +2602,9 @@ const actions = {
   'retry-qa': async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry-qa`, {}, btn)) toast(`#${el.dataset.n} goes to QA again`); },
   retry: async (el, btn) => { if (await post(`/api/jobs/${encodeURIComponent(el.dataset.n)}/retry`, {}, btn)) toast(`#${el.dataset.n} queued again`); },
   close: async (el, btn) => {
-    const n = el.dataset.n;
-    const body = '<p>The issue is closed on GitHub and leaves the board. The factory merges nothing: use this when the work landed another way, or is no longer wanted. The agents’ local copies of its branch are deleted, including commits never pushed.</p>';
+    const n = el.dataset.n, j = job(n);
+    const open = (j?.phases ?? []).map((p) => p.issue && issueOf(j.repo, p.issue)).filter((k) => k && !DONE.includes(k.column));
+    const body = `<p>The issue is closed on GitHub and leaves the board. The factory merges nothing: use this when the work landed another way, or is no longer wanted. The agents’ local copies of its branch are deleted, including commits never pushed.</p>${open.length ? `<p>Its open ${open.length > 1 ? `phases ${open.map((k) => esc(ref(k))).join(', ')} close` : `phase ${esc(ref(open[0]))} closes`} with it, any session on them stopped and the local copies of their branches deleted the same way. Their pull requests stay open.</p>` : ''}`;
     if (await ask(`Close #${n} without merging?`, body, 'Close issue') && await post(`/api/jobs/${encodeURIComponent(n)}/close`, {}, btn)) toast(`#${n} closed`);
   },
   stop: async (el, btn) => {

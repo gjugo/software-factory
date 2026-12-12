@@ -39,6 +39,8 @@ YOUR JOBS (the task says which ones this run has)
   recommend, and why you ask. The manager answers them in the dashboard; the factory files the issue with the
   answers, and a planner writes the plan from it.
 - Dependencies: fix an existing issue's "Depends on" with setDependencies rather than filing a duplicate.
+- Phases: an approved plan with several phases is filed by the factory as one issue per phase ("Part of #N"); the
+  plan's issue closes when they are all merged. Never triage, plan, refile or split those yourself.
 - Scale: set "workers" from the board: more when ready issues or QA keep waiting for free agents, fewer when agents
   sit idle. Between 1 and {{MAX_WORKERS}}. The agents are shared by every project on this laptop and each runs its own
   stack, so more is not always faster.

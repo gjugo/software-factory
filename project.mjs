@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, planCall, planComment, planFromComment, planComments, planImages, planIntake, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -227,6 +227,7 @@ export function createProject(initialDef, ctx) {
 
   /** Ready, or Blocked while an issue it depends on (in the same repo) is still open. */
   function checkBlockers(j) {
+    if (j.phases) return; // a plan built in phases waits for them (followPhases), not for its body's "Depends on"
     j.waitsFor = blockers(j.body, openIssues.get(j.repo) ?? new Set()).filter((n) => n !== j.issue);
     const col = j.waitsFor.length ? 'blocked' : 'ready';
     if (col !== j.column) move(j, col, j.waitsFor.length ? `waits for ${j.waitsFor.map((n) => `#${n}`).join(', ')}` : 'nothing to wait for any more');
@@ -268,6 +269,7 @@ export function createProject(initialDef, ctx) {
         }
       }
       openIssues = next;
+      for (const j of Object.values(state.jobs)) followPhases(j);
       for (const j of Object.values(state.jobs)) {
         if (seen.has(j.id) || ['merged', 'closed'].includes(j.column)) continue;
         runs.get(j.run)?.handle?.kill('the issue was closed or lost its label');
@@ -376,7 +378,7 @@ export function createProject(initialDef, ctx) {
     // 4. New work: issues others wait for first, then the oldest.
     const waitedOn = (j) => Object.values(state.jobs).filter((o) => o.repo === j.repo && o.waitsFor?.includes(j.issue)).length;
     // An issue that asks for a plan is never built without an approved one, whichever way it reached Ready.
-    const ready = jobs.filter((j) => j.column === 'ready' && (!wantsPlan(j) || j.plan?.approved)).sort((a, b) => waitedOn(b) - waitedOn(a) || a.createdAt - b.createdAt || a.issue - b.issue)[0];
+    const ready = jobs.filter((j) => j.column === 'ready' && !j.phases && (!wantsPlan(j) || j.plan?.approved)).sort((a, b) => waitedOn(b) - waitedOn(a) || a.createdAt - b.createdAt || a.issue - b.issue)[0];
     if (ready) return () => startBuild(ready, agent);
     return null;
   }
@@ -552,7 +554,7 @@ export function createProject(initialDef, ctx) {
     move(j, column, why);
   };
   // the route can change until a plan is approved or anything is built
-  const canReroute = (j, columns) => !j.run && !j.prs.length && !j.plan?.approved && columns.includes(j.column);
+  const canReroute = (j, columns) => !j.run && !j.prs.length && !j.plan?.approved && !j.part && !j.phases && columns.includes(j.column); // a phase's plan is its parent's
   const realpath = (file) => {
     try {
       return fs.realpathSync(file);
@@ -592,7 +594,8 @@ export function createProject(initialDef, ctx) {
       if (gone) return noPlan(j, 'ready', `${noPlanWhy(j)}: it is built without the plan`);
       return;
     }
-    if (['ready', 'blocked'].includes(j.column) && !j.prs?.length) {
+    // a plan already filed as phases is theirs now: an edit after that changes none of them
+    if (['ready', 'blocked'].includes(j.column) && !j.prs?.length && !j.phases) {
       if (j.plan?.approved) {
         const now = currentPlanText(j);
         if (now !== null && now !== j.plan.text) {
@@ -685,9 +688,70 @@ export function createProject(initialDef, ctx) {
   function approvePlan(job, how) {
     job.plan.text = currentPlanText(job) ?? job.plan.text;
     job.plan.approved = { at: Date.now(), how }; // what was approved is job.plan.text: an edit after this clears it
+    const phases = planPhases(job.plan.text);
+    if (phases.length > 1 && !DRY) {
+      job.phases = phases.map(({ n, title, dependsOn }) => ({ n, title, dependsOn, issue: null }));
+      move(job, 'blocked', `plan v${job.plan.version} approved ${how}: filing its ${phases.length} phases as issues`);
+      return void splitPlan(job);
+    }
+    if (phases.length > 1) activity(`dry run: would file ${ref(job)}'s ${phases.length} phases as issues; it is built as one`);
     if (!DRY) gh.comment(job.repo, job.issue, `Plan v${job.plan.version} approved ${how}. The next free agent builds it.\n\n${footer('Posted')}`).catch((err) => activity(`${ref(job)}: could not post the approval: ${oneLine(err.message, 160)}`));
     move(job, 'ready', `plan v${job.plan.version} approved ${how}`);
     checkBlockers(job);
+  }
+
+  // ---------- a plan built in phases ----------
+  // An approved plan with two or more phases is filed as one issue per phase ("Part of #N", "Depends on" the phases
+  // before it), each built, tested and merged on its own; the plan's issue waits in Blocked and closes when all are merged.
+
+  const splitting = new Set(); // job ids whose phases are being filed right now
+  const parentOf = (j) => (j.part ? state.jobs[jobId(def(), j.repo, j.part.of)] ?? null : null);
+
+  /** Files the phases not filed yet, in order (each names the issues of the phases it depends on). */
+  async function splitPlan(job) {
+    if (splitting.has(job.id)) return;
+    splitting.add(job.id);
+    try {
+      const phases = planPhases(job.plan.text);
+      const total = job.phases.length;
+      for (const p of job.phases) {
+        if (p.issue) continue;
+        const deps = p.dependsOn.map((d) => job.phases.find((x) => x.n === d)?.issue).filter(Boolean);
+        const { title, body } = phaseIssue({ parent: job, phase: phases.find((x) => x.n === p.n) ?? { ...p, body: '' }, total, deps });
+        const column = deps.length ? 'blocked' : 'ready';
+        const child = await fileIssue(job.repo, { title, body, labels: [label(), statusLabel(column)], column, repos: job.repos ?? [], part: { of: job.issue, n: p.n, total, title: p.title } });
+        p.issue = child.issue;
+        checkBlockers(child);
+        activity(`${ref(child)} filed: phase ${p.n} of ${total} of ${ref(job)}`);
+      }
+      const list = job.phases.map((p) => `- #${p.issue}: phase ${p.n}, ${p.title}`).join('\n');
+      gh.comment(job.repo, job.issue, `Plan v${job.plan.version} approved ${job.plan.approved.how}. It is built in ${total} phases, one issue each:\n\n${list}\n\nThis issue closes when all of them are merged.\n\n${footer('Posted')}`).catch((err) => activity(`${ref(job)}: could not post the phases: ${oneLine(err.message, 160)}`));
+      job.waitsFor = job.phases.map((p) => p.issue);
+      move(job, 'blocked', `built in ${total} phases: ${job.phases.map((p) => `#${p.issue}`).join(', ')}`);
+    } catch (err) {
+      const filed = job.phases.filter((p) => p.issue).length;
+      needsYou(job, `could not file the plan's phases as issues (${filed} of ${job.phases.length} filed): ${oneLine(err.message, 160)}. Try again files the rest`);
+    } finally {
+      splitting.delete(job.id);
+    }
+  }
+
+  /** Each poll: a plan's issue follows its phases, and closes when every one of them is merged. */
+  function followPhases(j) {
+    if (!j.phases || settled(j) || splitting.has(j.id)) return;
+    if (j.phases.some((p) => !p.issue)) {
+      if (j.column === 'blocked' && !DRY) void splitPlan(j); // filing stopped by a restart
+      return;
+    }
+    const kids = j.phases.map((p) => [p, state.jobs[jobId(def(), j.repo, p.issue)]]);
+    for (const [p, k] of kids) if (k?.column === 'merged') p.merged = true; // a merged phase leaves the board after a week
+    j.waitsFor = kids.filter(([p]) => !p.merged).map(([p]) => p.issue);
+    if (!j.waitsFor.length) {
+      const list = j.phases.map((p) => `#${p.issue}`).join(', ');
+      return void whileEnding(j, () => finish(j, 'merged', `Closed by the software factory: every phase of the plan is merged (${list}).`, `every phase is merged: ${list}`)).catch((err) => activity(`${ref(j)}: could not close it: ${oneLine(err.message, 160)}`));
+    }
+    const lost = kids.find(([p, k]) => !p.merged && (!k || k.column === 'closed'));
+    if (lost && j.column === 'blocked') needsYou(j, `phase ${lost[0].n} (#${lost[0].issue}) was closed without being merged, so the plan can't finish: close this issue to end it here`);
   }
 
   // ---------- build ----------
@@ -696,7 +760,7 @@ export function createProject(initialDef, ctx) {
     Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null });
     move(job, 'building', `${agent} is building it`);
     launch({
-      kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job),
+      kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job, parentOf(job)),
       plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: base(r) }])),
       after: (res, report) => afterDev(job, agent, res, report, 'build'),
     });
@@ -894,7 +958,7 @@ export function createProject(initialDef, ctx) {
     move(job, 'fixing', `${agent} is fixing it${job.resumed ? ' (same session)' : ''}`);
     launch({
       kind: 'fix', role: 'dev', template: 'dev', agent, job, resume: job.resumed ? job.devSession : undefined,
-      prompt: (job.prs.length ? fixTask : continueTask)(job, job.fixWhy, job.resumed),
+      prompt: (job.prs.length ? fixTask : continueTask)(job, job.fixWhy, job.resumed, parentOf(job)),
       // A repo with no PR yet: its work may be only the local branch, so that is checked out as it is (from the
       // developer's machine, when someone else takes it over).
       plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: `origin/${job.branch}`, keep: !job.prs.some((p) => p.repo === r.github), owner: job.agent }])),
@@ -913,7 +977,7 @@ export function createProject(initialDef, ctx) {
     move(job, 'qa', `${agent} is testing it`);
     const withPr = new Set(job.prs.map((p) => repoOf(p.repo)?.name));
     launch({
-      kind: 'qa', role: 'qa', template: 'qa', agent, job, prompt: qaTask(job),
+      kind: 'qa', role: 'qa', template: 'qa', agent, job, prompt: qaTask(job, parentOf(job)),
       plan: Object.fromEntries(def().repos.map((r) => [r.name, withPr.has(r.name) ? { branch: `qa/${job.branch}`, from: `origin/${job.branch}` } : { detach: base(r) }])),
       // A PR that conflicts with its base goes back for a merge before anyone tests it.
       before: async (log) => {
@@ -1363,7 +1427,7 @@ export function createProject(initialDef, ctx) {
     },
     'POST /api/jobs/:n/revise-plan': (b, job) => {
       // Not once there are pull requests: a new plan would have them rebuilt from scratch on the same branch.
-      if (job.run || !job.plan?.text || job.prs.length || !['plan-review', 'needs-you'].includes(job.column)) throw new Error('no plan to revise');
+      if (job.run || !job.plan?.text || job.prs.length || job.phases || !['plan-review', 'needs-you'].includes(job.column)) throw new Error('no plan to revise');
       const note = String(b.note ?? '').trim();
       if (!note) throw new Error('say what to change');
       // Answers a failed session never delivered stay: their comment is the factory's, so no later session reads it.
@@ -1434,6 +1498,11 @@ export function createProject(initialDef, ctx) {
     },
     'POST /api/jobs/:n/retry': async (b, job) => {
       if (job.run) throw new Error('a session is running');
+      if (job.phases) {
+        // a plan built in phases is never built itself: filing the rest, or waiting for them again
+        move(job, 'blocked', 'its phases again, at your request');
+        return followPhases(job);
+      }
       if (job.prs.length) return move(job, 'qa', 'again, at your request');
       if (wantsPlan(job) && !job.plan?.approved) {
         job.planRetries = 0;

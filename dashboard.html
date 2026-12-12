@@ -259,6 +259,9 @@
   .linklist button.linkish { all: unset; cursor: pointer; display: flex; gap: 10px; align-items: center; width: 100%; }
   .linklist button.linkish:focus-visible { box-shadow: var(--focus); border-radius: var(--r-xs); }
   .linklist li:has(.linkish):hover { background: var(--surface-2); }
+  .prose .linkish { all: unset; color: var(--accent-text); font-weight: 550; cursor: pointer; border-radius: var(--r-xs); }
+  .prose .linkish:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .prose .linkish:focus-visible { box-shadow: var(--focus); }
   .ok { color: var(--green); } .bad { color: var(--red); } .warn { color: var(--amber); }
 
   .criteria { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); }
@@ -1151,15 +1154,18 @@ const STATES = {
   planning: ['Planning', 'violet'], 'plan-review': ['Plan review', 'amber'],
   building: ['Building', 'violet'], qa: ['In QA', 'violet'], fixing: ['Fixing', 'violet'], 'needs-you': ['Needs you', 'amber'],
   merged: ['Merged', 'green'], closed: ['Closed', ''],
+  phases: ['In phases', 'violet'], // shown, not a column: an approved plan's issue while its phases are built
 };
 const GROUPS = [
-  { key: 'progress', label: 'In progress', cols: ['planning', 'building', 'qa', 'fixing'], empty: 'No agent is planning, building or testing.' },
+  { key: 'progress', label: 'In progress', cols: ['planning', 'building', 'qa', 'fixing', 'phases'], empty: 'No agent is planning, building or testing.' },
   { key: 'intake', label: 'Waiting to start', cols: ['inbox', 'ready', 'blocked'], empty: 'Label an issue "factory" on GitHub to hand it over.' },
   { key: 'done', label: 'Done', cols: ['merged', 'closed'], empty: 'Nothing merged yet.' },
 ];
 const IN_PROGRESS = GROUPS[0].cols, DONE = GROUPS[2].cols;
 const ATTENTION = ['needs-you', 'plan-review', 'needs-info'];
 const PLANNED = ['planning', 'plan-review']; // an issue on its way to a plan
+/** The state an issue shows: a plan built in phases waits in Blocked for them, shown as In phases. */
+const shownCol = (j) => (j.phases && j.column === 'blocked' ? 'phases' : j.column);
 const DONE_SHOWN = 5;
 const TERM_LINES = 4000;
 const PREVIEW_BUSY = ['preparing', 'installing', 'starting', 'stopping'];
@@ -1425,7 +1431,7 @@ function renderTop() {
 function actionButtons(j, { small = false, inSession = false } = {}) {
   const sz = small ? ' sm' : '';
   const idle = !j.run, prs = j.prs.length > 0;
-  const reroute = idle && !small && !prs && !j.plan?.approved, planned = PLANNED.includes(j.column); // project.mjs canReroute
+  const reroute = idle && !small && !prs && !j.plan?.approved && !j.part && !j.phases, planned = PLANNED.includes(j.column); // project.mjs canReroute
   return [
     j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button>` : '',
     j.column === 'needs-you' && qaPassed(j) && small && prs ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="changes">${icon('diff', 'sm')}Changes</button>` : '',
@@ -1458,7 +1464,7 @@ function renderQueue() {
   const q = $('queue');
   q.classList.toggle('calm', !items.length);
   if (!items.length) {
-    const busy = S.jobs.filter((j) => IN_PROGRESS.includes(j.column)).length;
+    const busy = S.jobs.filter((j) => IN_PROGRESS.includes(shownCol(j))).length;
     return patch(q, `<div class="queue-head">${icon('check-circle')}Nothing needs you${busy ? `<span class="sep"></span><span class="muted">${busy} in progress</span>` : ''}</div>`);
   }
   patch(q, `<div class="queue-head"><span>Needs you</span><span class="count">${items.length}</span></div>
@@ -1475,7 +1481,7 @@ function renderQueue() {
 }
 
 function row(j) {
-  const [label, tone] = STATES[j.column] || [j.column, ''];
+  const [label, tone] = STATES[shownCol(j)] || [j.column, ''];
   const preview = S.preview.project === S.current && S.preview.job === j.id && S.preview.status !== 'off';
   const meta = sep([
     j.run ? `<span class="working"><span class="dot live"></span>${esc(who(j.agent))} working</span>` : j.agent && esc(who(j.agent)),
@@ -1492,7 +1498,7 @@ function row(j) {
 
 function renderList() {
   patch($('list'), GROUPS.map((g) => {
-    let jobs = S.jobs.filter((j) => g.cols.includes(j.column)).sort((a, b) => b.updatedAt - a.updatedAt);
+    let jobs = S.jobs.filter((j) => g.cols.includes(shownCol(j))).sort((a, b) => b.updatedAt - a.updatedAt);
     const total = jobs.length;
     const capped = g.key === 'done' && total > DONE_SHOWN;
     if (capped && !showAllDone) jobs = jobs.slice(0, DONE_SHOWN);
@@ -1526,7 +1532,7 @@ function renderDetail() {
       ? placeholder('inbox', `#${route.n} is not on the board`, 'It may have been closed or removed from the factory.')
       : placeholder('inbox', 'Pick an issue', 'Its QA report, pull requests, preview and live session open here.'));
   }
-  const [label, tone] = STATES[j.column] || [j.column, ''];
+  const [label, tone] = STATES[shownCol(j)] || [j.column, ''];
   const acts = actionButtons(j, { inSession: issueTab === 'session' });
   const sendBack = sendBackOpen === j.id && !j.run && j.prs.length ? noteForm(j.id, {
     id: `note-${j.id}`, draft: j.id, open: 'send-back-open', submit: 'send-back', submitLabel: 'Send back',
@@ -1589,7 +1595,35 @@ function overviewTab(j) {
   const d = j.digest;
   const changes = j.prs.length ? `<section class="block"><h3>Changes ${d?.status === 'ready' ? `<span class="muted">${plural(d.groups, 'group')}</span>` : d?.status === 'running' ? '<span class="working">summarising…</span>' : ''}</h3>
     <p class="hint">The diff grouped by what each part does, with why and how, before you approve.</p><p class="gap"><button class="btn sm" data-act="tab" data-tab="changes">Read the changes ${icon('chev', 'sm')}</button></p></section>` : '';
-  return `${qa}${changes}${plan}${previewSection(j)}${prs}${runs}`;
+  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${plan}${previewSection(j)}${prs}${runs}`;
+}
+
+// ---------- a plan built in phases: the plan's issue lists them, each phase names its plan ----------
+
+const issueOf = (repo, n) => S.jobs.find((x) => x.repo === repo && x.issue === n);
+const issueLink = (o, text) => `<button class="linkish" data-act="issue" data-n="${esc(o.id)}">${text}</button>`;
+
+function phasesSection(j) {
+  if (!j.phases?.length) return '';
+  const done = j.phases.filter((p) => p.merged).length;
+  const items = j.phases.map((p) => {
+    const k = p.issue ? issueOf(j.repo, p.issue) : null;
+    const [label, tone] = p.merged ? STATES.merged : k ? STATES[shownCol(k)] || [k.column, ''] : ['Not filed yet', ''];
+    const line = `<span class="muted">${p.n}</span><span class="grow">${esc(p.title)}</span>${p.issue ? `<span class="muted">#${p.issue}</span>` : ''}<span class="badge ${tone}">${esc(label)}</span>`;
+    return `<li>${k ? issueLink(k, line) : line}</li>`;
+  }).join('');
+  return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} merged</span></h3>
+    <p class="hint">Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged.</p>
+    <ul class="linklist gap">${items}</ul></section>`;
+}
+
+function partSection(j) {
+  const a = j.part;
+  if (!a) return '';
+  const parent = issueOf(j.repo, a.of);
+  const name = `#${a.of}${parent ? ` ${esc(parent.title)}` : ''}`;
+  return `<section class="block"><h3>Phase ${a.n} of ${a.total}</h3>
+    <p class="prose">Part of ${parent ? issueLink(parent, name) : name}. Its approved plan is the design; this issue builds phase ${a.n} only.</p></section>`;
 }
 
 // ---------- the plan ----------
@@ -1607,7 +1641,7 @@ function planTab(j) {
   const reviewing = j.column === 'plan-review' && !j.run;
   const asking = reviewing && p.ask?.length > 0;
   const status = p.approved
-    ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
+    ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.phases ? `Built in ${j.phases.length} phases, one issue each: see Overview.` : j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
     : asking ? 'Waiting for you. Answer the open questions below, and select any passage of the plan to ask about it or request a change: the planner writes the next version with all of it. Or Approve to build it as it stands, with the recommended answers.'
     : reviewing ? 'Waiting for you. Select any passage of the plan to ask about it or request a change, then send your review; Revise or Discuss work too. Approve to build it as it stands.' : '';
   const images = p.images?.length ? `<section class="block"><h3>Before and proposed <span class="muted">${p.images.length}</span></h3>

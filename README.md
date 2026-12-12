@@ -179,7 +179,11 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   to the planner in its terminal (it waits up to 15 minutes for each message, for up to 2 hours in all). Each version
   is a new comment; the previous one is folded and linked. To approve: **Approve plan** on the dashboard, or add the
   `factory:plan-approved` label. What the comment says when you approve is what gets built; an edit after approval
-  sends it back to Plan review. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning
+  sends it back to Plan review. A plan with two or more phases (each a `#### Phase N: title` with a `Depends on:`
+  line) is filed on approval as one issue per phase ("Part of #N", "Depends on" the phases before it). Each is built,
+  tested and merged on its own, in parallel where nothing waits; its builder gets the whole plan and builds only its
+  phase. The plan's issue shows as *In phases* and closes when every phase is merged; a phase closed without a merge
+  puts it in Needs you. A dry run builds a phased plan as one issue. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning
   sessions only (from the server's environment or `~/.software-factory/env.json`, chmod 600).
 - **Build** (`agents/dev.md`): one agent builds the whole issue across the project's repos in its own machine, runs
   the adversarial review (`review.md`: `/simplify`, `/code-review <level> --fix`, `/security-review`, then the tests;

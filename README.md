@@ -183,7 +183,7 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   line) is filed on approval as one issue per phase ("Part of #N", "Depends on" the phases before it). Each is built,
   tested and merged on its own, in parallel where nothing waits; its builder gets the whole plan and builds only its
   phase. The plan's issue waits in *In phases* (label `factory:phases`) and closes when every phase is merged; a phase closed without a merge
-  puts it in Needs you. A dry run builds a phased plan as one issue. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning
+  puts it in Needs you. Closing the plan's issue (here or on GitHub) closes its open phases with it; their PRs stay open. A dry run builds a phased plan as one issue. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning
   sessions only (from the server's environment or `~/.software-factory/env.json`, chmod 600).
 - **Build** (`agents/dev.md`): one agent builds the whole issue across the project's repos in its own machine, runs
   the adversarial review (`review.md`: `/simplify`, `/code-review <level> --fix`, `/security-review`, then the tests;

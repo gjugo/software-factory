@@ -277,7 +277,7 @@ export function createProject(initialDef, ctx) {
         if (seen.has(j.id) || filedSince(j) || ending.has(j.id) || ['merged', 'closed'].includes(j.column)) continue;
         runs.get(j.run)?.handle?.kill('the issue was closed or lost its label');
         move(j, 'closed', 'closed on GitHub, or the factory label was removed');
-        followPhases(j); // a plan's open phases close with it
+        if (j.phases && !next.get(j.repo)?.has(j.issue)) void closePhases(j); // closed, not just unlabelled: its open phases close too
       }
       // Finished work leaves the board after a week.
       for (const j of Object.values(state.jobs)) if (['merged', 'closed'].includes(j.column) && Date.now() - j.updatedAt > 7 * 86_400_000) delete state.jobs[j.id];
@@ -301,9 +301,12 @@ export function createProject(initialDef, ctx) {
   const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
   const answering = new Set(); // job ids whose answers to the plan's questions are being posted right now
   const intaking = new Set(); // plan requests from the chat being filed as issues right now
+  /** The plan request a route names ({ id }), or an error. */
+  const planMsg = (b) => state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan') ?? (() => { throw new Error('no such plan request'); })();
   let landedAt = 0;
   let landing = false; // a check still waiting on GitHub after 5 minutes: the next one doesn't start beside it
-  const settled = (job) => job.run || ending.has(job.id) || ['merged', 'closed'].includes(job.column);
+  const done = (job) => ['merged', 'closed'].includes(job.column);
+  const settled = (job) => job.run || ending.has(job.id) || done(job);
 
   /** Runs fn with the issue marked as ending, so a second approve, close or landed check can't act on it meanwhile. */
   async function whileEnding(job, fn) {
@@ -708,6 +711,7 @@ export function createProject(initialDef, ctx) {
   // before it), each built, tested and merged on its own; the plan's issue waits in Blocked and closes when all are merged.
 
   const splitting = new Set(); // job ids whose phases are being filed right now
+  const phaseJob = (j, p) => (p.issue ? state.jobs[jobId(def(), j.repo, p.issue)] ?? null : null);
   const parentOf = (j) => (j.part ? state.jobs[jobId(def(), j.repo, j.part.of)] ?? null : null);
 
   /** Files the phases not filed yet, in order (each names the issues of the phases it depends on). */
@@ -751,13 +755,12 @@ export function createProject(initialDef, ctx) {
 
   /** Each poll: a plan's issue follows its phases, and closes when every one of them is merged. */
   function followPhases(j) {
-    if (j.phases && j.column === 'closed' && !j.phasesClosed && !ending.has(j.id) && !splitting.has(j.id)) return void closePhases(j);
     if (!j.phases || settled(j) || splitting.has(j.id)) return;
     if (j.phases.some((p) => !p.issue)) {
       if (j.column === 'phases' && !DRY) void splitPlan(j); // filing stopped by a restart
       return;
     }
-    const kids = j.phases.map((p) => [p, state.jobs[jobId(def(), j.repo, p.issue)]]);
+    const kids = j.phases.map((p) => [p, phaseJob(j, p)]);
     for (const [p, k] of kids) if (k?.column === 'merged') p.merged = true; // a merged phase leaves the board after a week
     if (kids.every(([p]) => p.merged)) {
       const list = j.phases.map((p) => `#${p.issue}`).join(', ');
@@ -772,21 +775,20 @@ export function createProject(initialDef, ctx) {
   }
 
   /**
-   * A plan's issue closed without every phase merged (by you, here or on GitHub): its open phases close with it, their
-   * sessions stopped. Their pull requests stay open: the factory merges and closes no PR. Only when the issue itself is
-   * closed: the factory label taken off leaves it, and its phases, open.
+   * A plan's issue closed before every phase merged (by you, here or on GitHub): its open phases close with it, their
+   * sessions stopped. Their pull requests stay open: the factory merges and closes no PR. Called where it closes, once:
+   * a phase that fails to close says so in the activity, and you close it by hand.
    */
   async function closePhases(j) {
-    if (!DRY && openIssues.get(j.repo)?.has(j.issue)) return void (j.phasesClosed = true);
-    const kids = j.phases.map((p) => p.issue && state.jobs[jobId(def(), j.repo, p.issue)]).filter((k) => k && !['merged', 'closed'].includes(k.column) && !ending.has(k.id));
-    j.phasesClosed = true; // once: a phase that fails to close says so, and you close it by hand
-    for (const k of kids) {
+    const kids = j.phases.map((p) => phaseJob(j, p)).filter((k) => k && !done(k) && !ending.has(k.id));
+    await Promise.all(kids.map((k) => {
       runs.get(k.run)?.handle?.kill(`${ref(j)}, the plan it is a phase of, was closed`);
       const prs = k.prs.map((p) => p.url).join(', ');
-      await whileEnding(k, () => finish(k, 'closed', `Closed by the software factory: #${j.issue}, the plan this issue is a phase of, was closed${prs ? `. Its pull requests stay open (${prs})` : ''}.`, `#${j.issue}, the plan it is a phase of, was closed`))
+      return whileEnding(k, () => finish(k, 'closed', `Closed by the software factory: #${j.issue}, the plan this issue is a phase of, was closed${prs ? `. Its pull requests stay open (${prs})` : ''}.`, `#${j.issue}, the plan it is a phase of, was closed`))
         .catch((err) => activity(`${ref(k)}: could not close it with its plan ${ref(j)}: ${oneLine(err.message, 160)}`));
-    }
+    }));
     if (kids.length) activity(`${ref(j)} closed: its open phases closed with it (${kids.map((k) => `#${k.issue}`).join(', ')})`);
+    changed();
   }
 
   // ---------- build ----------
@@ -1222,7 +1224,7 @@ export function createProject(initialDef, ctx) {
     }
     for (const c of chat) c.handled = true;
     // Plan requests: the CEO's questions wait in the chat for your answers (none drafted: you can still file it).
-    for (const c of chat.filter((x) => x.mode === 'plan')) c.intake = planIntake((Array.isArray(report.intake) ? report.intake : []).find((i) => String(i?.request) === c.id), c.text, redact);
+    for (const c of chat.filter((x) => x.mode === 'plan' && !x.dropped)) c.intake = planIntake((Array.isArray(report.intake) ? report.intake : []).find((i) => String(i?.request) === c.id), c.text, redact);
     for (const t of report.triage ?? []) {
       const j = state.jobs[String(t.issue)];
       if (!j || j.column !== 'inbox') continue;
@@ -1419,8 +1421,10 @@ export function createProject(initialDef, ctx) {
       state.chat.push({ ...mode, from: 'manager', at: Date.now(), text, handled: false });
     },
     'POST /api/ceo/intake': async (b) => {
-      const c = state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan');
-      if (!c?.intake || c.intake.filed || c.dropped || intaking.has(c.id)) throw new Error(c?.intake?.filed ? 'this plan request is filed already' : c?.dropped ? 'this plan request was dropped' : 'no questions wait for this request');
+      const c = planMsg(b);
+      if (c.dropped) throw new Error('this plan request was dropped');
+      if (c.intake?.filed) throw new Error('this plan request is filed already');
+      if (!c.intake || intaking.has(c.id)) throw new Error('no questions wait for this request');
       const { title, summary, questions } = c.intake;
       const answers = redact(answersText(questions, b.answers ?? {}, String(b.note ?? ''), 'the recommendation').trim());
       const body = intakeIssueBody({ request: redact(c.text), summary, answers, asked: questions.length > 0 });
@@ -1443,10 +1447,10 @@ export function createProject(initialDef, ctx) {
     },
     // A plan request you no longer want: nothing is filed, and the CEO doesn't draft its questions if it hasn't yet.
     'POST /api/ceo/intake/drop': (b) => {
-      const c = state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan');
-      if (!c || c.intake?.filed || intaking.has(c.id)) throw new Error(c?.intake?.filed || intaking.has(c?.id) ? 'this plan request is filed already' : 'no such plan request');
-      c.dropped ??= { at: Date.now() };
-      c.handled = true;
+      const c = planMsg(b);
+      if (c.intake?.filed || intaking.has(c.id)) throw new Error('this plan request is filed already');
+      c.dropped = true;
+      c.handled = true; // the CEO drafts no questions for it
     },
     'POST /api/poll': () => void poll(),
     'POST /api/audit': () => {
@@ -1560,8 +1564,7 @@ export function createProject(initialDef, ctx) {
       if (job.run || job.column !== 'needs-you') throw new Error('only an issue that waits for you, with no session running, can be closed');
       const prs = job.prs.map((p) => p.url).join(', ');
       await whileEnding(job, () => finish(job, 'closed', `Closed by the manager from the factory dashboard; the factory merged nothing${prs ? ` (its pull requests: ${prs})` : ''}${job.phases ? '. Its open phases close with it' : ''}.`, 'closed by you'));
-      if (job.phases) openIssues.get(job.repo)?.delete(job.issue);
-      followPhases(job);
+      if (job.phases) await closePhases(job);
     },
     'POST /api/jobs/:n/stop': (b, job) => {
       runs.get(job.run)?.handle?.kill('stopped by you');

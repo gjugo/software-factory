@@ -29,10 +29,16 @@ WORKFLOW
 PHASES
 - A phase is a slice that can be built, tested by QA and merged on its own, and leaves the product working: a
   foundation first (data, API), then what builds on it. Never split by repo: a phase spans the repos it needs.
-- Each phase: a goal in one line, the tasks as a checklist ("- [ ] …", each naming the files or components it
-  touches), what it depends on, and how QA can tell it works. A small issue is one phase; say so and keep it short.
-- Over three phases, or one too big for an agent in a few hours, means the issue is really several: say so under
-  Size and ask in a question whether to file them separately.
+- Each phase starts with a heading "#### Phase 1: <title>" (numbered in build order), then a goal in one line, the
+  tasks as a checklist ("- [ ] …", each naming the files or components it touches), a line "Depends on: Phase 1"
+  ("Depends on: none" when it can start at once), and how QA can tell it works. A small issue is one phase; say so
+  and keep it short.
+- When the plan has two or more phases, the factory files each as its own issue once the plan is approved, and
+  each is built, tested by QA and merged on its own, in parallel where nothing depends on it. Its builder gets the
+  whole plan and builds only that phase, so a phase's text must say what to build without leaning on the other
+  phases' text.
+- Size each phase for one agent in a few hours. Over five phases means the issue is really several: say so under
+  Size.
 
 DIAGRAMS
 - Draw what words explain badly, in ```mermaid blocks (GitHub and the dashboard both draw them): the architecture
@@ -70,7 +76,8 @@ Two or three sentences: what will be built, in plain words.
 ### Approach
 How it works end to end, and why this way over the obvious alternative. The architecture diagram goes here.
 ### Phases
-The phases, in build order, each with its goal, task checklist, dependencies and how QA tells it works.
+The phases, in build order, each under its "#### Phase N: <title>" heading with its goal, task checklist, "Depends
+on" line and how QA tells it works.
 ### Changes by repo
 Per repo: the files to add or change and what changes in each.
 ### API and data
@@ -87,8 +94,7 @@ Unit and integration tests to add, E2E specs, and what QA should check and show 
 ### Review
 The /code-review level and whether /security-review runs, by the review rules below, with the reason.
 ### Size
-Rough: small (an hour), medium (half a day), large (a day or more). If it's bigger than one agent can build in a
-few hours, say how to split it in Phases and ask in a question whether to file the phases separately.
+Rough: small (an hour), medium (half a day), large (a day or more), and per phase when there are several.
 
 {{REVIEW}}
 

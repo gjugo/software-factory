@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, planCall, planComment, planWhy, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
-import { ceoTask, planTask } from './prompts.mjs';
+import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, phaseIssue, planCall, planComment, planPhases, planWhy, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { buildTask, ceoTask, planTask, qaTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
 const PLAN = '### Summary\nAdd a filter.\n\n### Open questions\n1. Which default? A or B. Recommend A.';
@@ -248,4 +248,48 @@ test('planWhy: the CEO gives its reason, or true with the note as the reason; no
   assert.equal(planWhy(false, 'note'), '');
   assert.equal(planWhy(undefined), '');
   assert.ok(planWhy('x'.repeat(500)).length <= 201);
+});
+
+const PHASED = [
+  '### Summary', 'Ratings.', '', '### Phases',
+  '#### Phase 1: Rating API', 'Goal: store ratings.', '- [ ] `api/rating.ts`', '**Depends on:** none', '',
+  '```mermaid', 'flowchart LR', '### not a section', '#### Phase 9: not a phase', '```',
+  '#### Phase 2: **Rating UI**', '- [ ] web form; it depends on phase 7 of the old work', '',
+  '#### Phase 3 — Admin view', 'Depends on: Phase 1 and Phase 2', '',
+  '### Risks', '#### Phase 4: outside the section',
+].join('\n');
+
+test("an approved plan's phases come from its Phases section, with what each waits for", () => {
+  const phases = planPhases(PHASED);
+  assert.deepEqual(phases.map((p) => [p.n, p.title, p.dependsOn]), [[1, 'Rating API', []], [2, 'Rating UI', [1]], [3, 'Admin view', [1, 2]]]);
+  assert.match(phases[0].body, /^Goal: store ratings\.[\s\S]*#### Phase 9: not a phase\n```$/); // a fence keeps its headings
+  assert.match(phases[1].body, /depends on phase 7/); // a task that mentions it is not the Depends on line
+  assert.deepEqual(planPhases('### Phases\nOne phase: all of it.'), []);
+  assert.equal(planPhases('### Phases\n#### Phase 1: A\n').length, 1);
+  // its own numbers, read as earlier phases only: a typo or a later phase is no dependency
+  assert.deepEqual(planPhases('### Phases\n#### Phase 2: A\n#### Phase 5: B\nDepends on: 2, 5, 8').map((p) => [p.n, p.dependsOn]), [[1, []], [2, [1]]]);
+  assert.deepEqual(planPhases(`### Phases\n${Array.from({ length: 13 }, (_, i) => `#### Phase ${i + 1}: P`).join('\n')}`), []);
+});
+
+test("a phase's issue says what it is part of and what it waits for", () => {
+  const [, ui] = planPhases(PHASED);
+  const parent = { issue: 41, plan: { version: 3, commentUrl: 'https://github.com/o/r/issues/41#issuecomment-1' } };
+  const { title, body } = phaseIssue({ parent, phase: ui, total: 3, deps: [42] });
+  assert.equal(title, 'Rating UI (phase 2 of 3, #41)');
+  assert.match(body, /^Part of #41: phase 2 of 3\nDepends on #42\n\n### Phase 2: Rating UI\n\n- \[ \] web form/);
+  assert.match(body, /approved on #41: https:\/\/github\.com\/o\/r\/issues\/41#issuecomment-1\./);
+  assert.doesNotMatch(phaseIssue({ parent, phase: ui, total: 3 }).body, /Depends on #/);
+});
+
+test("a phase's sessions get the whole approved plan, scoped to their phase", () => {
+  const parent = { issue: 41, plan: { version: 3, text: '### Summary\nRatings everywhere.', approved: { at: 1 }, images: [] } };
+  const child = { issue: 43, title: 'Rating UI (phase 2 of 3, #41)', body: 'Part of #41', prs: [], round: 0, part: { of: 41, n: 2, total: 3, title: 'Rating UI' } };
+  for (const text of [buildTask(child, parent), qaTask(child, parent)]) {
+    assert.match(text, /phase 2 of 3 of the plan the manager approved on #41 \(v3\)/);
+    assert.match(text, /covers phase 2 only \("Rating UI"\)/);
+    assert.match(text, /Ratings everywhere\./);
+    assert.doesNotMatch(text, /every phase of it/);
+  }
+  assert.doesNotMatch(buildTask(child, { ...parent, plan: { ...parent.plan, approved: null } }), /Ratings everywhere/);
+  assert.match(buildTask({ ...parent, title: 'Ratings', body: '', prs: [] }), /Follow it, every phase of it/);
 });

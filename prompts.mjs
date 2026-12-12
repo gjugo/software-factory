@@ -41,13 +41,20 @@ const issueBlock = (job) => {
   const labels = job.ghLabels?.length ? `Labels: ${job.ghLabels.join(', ')}` : '';
   return [`Issue ${job.repo ?? ''}#${job.issue}: ${job.title}`, job.url, ...(labels ? [labels] : []), '', job.body?.trim() || '(no description)', ...(comments ? ['', 'Comments (decisions made here override the description):', '', comments] : [])].join('\n');
 };
-/** The plan the manager approved, with its mockups as files on this laptop; '' when the issue had no plan stage. */
-const planBlock = (job) => {
-  const p = job.plan;
+/**
+ * The plan the manager approved, with its mockups as files on this laptop; '' when the issue had no plan stage. A phase
+ * of a plan built in phases (job.part) gets the whole plan of its parent issue, scoped to its own phase.
+ */
+const planBlock = (job, parent) => {
+  const part = job.part && parent?.plan?.approved ? job.part : null;
+  const p = part ? parent.plan : job.plan;
   if (!p?.approved) return '';
   const images = p.images ?? [];
+  const departures = 'where you have to depart from it, say so and why under "### Deviations from the approved plan" in each PR body. An open question it still lists was left to you by the approval: take its recommended option.';
   return joinLines([
-    `The approved plan (v${p.version}): the manager approved it on the issue, so it is the agreed design. Follow it, every phase of it; where you have to depart from it, say so and why under "### Deviations from the approved plan" in each PR body. An open question it still lists was left to you by the approval: take its recommended option.`,
+    part
+      ? `This issue is phase ${part.n} of ${part.total} of the plan the manager approved on #${part.of} (v${p.version}), so the plan is the agreed design. This issue covers phase ${part.n} only ("${part.title}"): the other phases are their own issues, built before or after it. The whole plan follows for the design the phases share. Follow it for this phase; ${departures}`
+      : `The approved plan (v${p.version}): the manager approved it on the issue, so it is the agreed design. Follow it, every phase of it; ${departures}`,
     '',
     p.text,
     ...(images.length ? ['', 'Its images (look at each with the Read tool; a mockup shows layout and direction, not exact pixels or copy):', ...images.map((m) => `- ${m.caption || m.name}: ${m.file}`)] : []),
@@ -55,8 +62,8 @@ const planBlock = (job) => {
 };
 const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).join('\n');
 
-export function buildTask(job) {
-  const plan = planBlock(job);
+export function buildTask(job, parent) {
+  const plan = planBlock(job, parent);
   return [
     'Build this issue end to end, as your instructions describe.',
     '',
@@ -71,14 +78,14 @@ export function buildTask(job) {
 }
 
 /** Back to the developer: QA's findings, a merge conflict, or the manager's note. */
-export function fixTask(job, why, resumed) {
+export function fixTask(job, why, resumed, parent) {
   return joinLines([
     resumed ? 'Your pull requests for this issue need another round.' : `You are taking over the pull requests for issue #${job.issue} from another agent. Read the issue, the PRs and their diffs first.`,
     '',
     why,
     '',
     resumed ? (commentsBlock(job) ? `The issue's comments now (decisions made here override the description):\n\n${commentsBlock(job)}` : '') : issueBlock(job),
-    resumed ? '' : planBlock(job),
+    resumed ? '' : planBlock(job, parent),
     '',
     'The pull requests:',
     prList(job),
@@ -96,7 +103,7 @@ export const reviewSendBack = (missing) =>
   ]);
 
 /** Back to the developer whose build ended without a pull request but left commits on their machine. */
-export function continueTask(job, why, resumed) {
+export function continueTask(job, why, resumed, parent) {
   return joinLines([
     resumed
       ? 'Your session ended before you opened a pull request, so the build is not finished.'
@@ -105,14 +112,14 @@ export function continueTask(job, why, resumed) {
     why,
     '',
     resumed ? '' : issueBlock(job),
-    resumed ? '' : planBlock(job),
+    resumed ? '' : planBlock(job, parent),
     '',
     `Don't start over: the commits are there. Run every step of your instructions that hasn't run yet (the adversarial review and the test gates included), then push ${job.branch} and open the pull requests. End with the JSON report.`,
   ]);
 }
 
-export function qaTask(job) {
-  const plan = planBlock(job);
+export function qaTask(job, parent) {
+  const plan = planBlock(job, parent);
   return [
     `QA for issue #${job.issue}, round ${job.round + 1}. Test the pull requests below as your instructions describe.`,
     '',

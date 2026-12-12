@@ -308,3 +308,59 @@ export function planCall(labels, { plan, noPlan }) {
 
 /** The CEO's reason for a plan first ("plan" in its report: why, or just true), one line; '' when it wants none. */
 export const planWhy = (plan, fallback) => (plan ? oneLine(typeof plan === 'string' && plan.trim() ? plan : fallback || 'a bigger change', 200) : '');
+
+// ---------- an approved plan built in phases: one issue each ----------
+
+export const MAX_PHASES = 12; // more reads as a plan that lost its shape: it is built as one issue
+
+/**
+ * The phases of a plan's "### Phases" section, each under "#### Phase N: title" (planner.md), in order: { n, title,
+ * body, dependsOn }. n counts from 1 in that order; dependsOn lists earlier phases, from the phase's "Depends on" line
+ * (by the numbers it names; "none" for none), or the phase before it when there is no such line.
+ */
+export function planPhases(text) {
+  const found = [];
+  let section = false;
+  let fence = false;
+  for (const line of String(text ?? '').split('\n')) {
+    const head = !fence && line.match(/^(#{1,4})\s+(.*?)\s*#*\s*$/);
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (head && head[1].length < 4) {
+      section = head[1].length === 3 && /^phases\b/i.test(head[2]);
+      continue;
+    }
+    if (!section) continue;
+    const phase = head && head[2].match(/^phase\s+(\d+)\s*[:.\-–—]?\s*(.*)$/i);
+    if (phase) found.push({ named: Number(phase[1]), title: phase[2], lines: [] });
+    else found.at(-1)?.lines.push(line);
+  }
+  if (found.length > MAX_PHASES) return [];
+  return found.map((p, i) => {
+    const n = i + 1;
+    const body = p.lines.join('\n').trim();
+    const line = body.split('\n').find((l) => /^\W*depends\s+on\b/i.test(l)); // "**Depends on:** Phase 1", not a task that mentions it
+    // the numbers it names are the plan's own: each read as the first earlier phase so named
+    const earlier = (named) => found.slice(0, i).findIndex((q) => q.named === named) + 1;
+    const dependsOn = line ? [...new Set([...line.replace(/^.*?\bdepends\s+on\b/i, '').matchAll(/\d+/g)].map((m) => earlier(Number(m[0]))).filter(Boolean))] : i ? [i] : [];
+    return { n, title: oneLine(p.title.replace(/[*_`]/g, ''), 120) || `Phase ${n}`, body, dependsOn };
+  });
+}
+
+/** A phase's issue: its title, and a body that says what it is part of, what it waits for, and what to build. */
+export function phaseIssue({ parent, phase, total, deps = [] }) {
+  return {
+    title: oneLine(`${phase.title} (phase ${phase.n} of ${total}, #${parent.issue})`, 200),
+    body: joinLines([
+      `Part of #${parent.issue}: phase ${phase.n} of ${total}`,
+      deps.length ? `Depends on ${deps.map((d) => `#${d}`).join(', ')}` : '',
+      '',
+      `### Phase ${phase.n}: ${phase.title}`,
+      '',
+      phase.body || '_The phase has no text in the plan._',
+      '',
+      `The whole plan (v${parent.plan.version}) was approved on #${parent.issue}${parent.plan.commentUrl ? `: ${parent.plan.commentUrl}` : ''}. Its builder gets all of it and builds this phase only; the other phases are their own issues, and #${parent.issue} closes when every one of them is merged.`,
+      '',
+      '<sub>Filed by the software factory from the approved plan.</sub>',
+    ]),
+  };
+}

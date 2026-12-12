@@ -346,12 +346,15 @@ export function planPhases(text) {
   });
 }
 
+/** How a phase's issue body starts: what finds one filed before its number was saved. */
+export const phaseMark = (parent, n) => `Part of #${parent}: phase ${n} of `;
+
 /** A phase's issue: its title, and a body that says what it is part of, what it waits for, and what to build. */
 export function phaseIssue({ parent, phase, total, deps = [] }) {
   return {
     title: oneLine(`${phase.title} (phase ${phase.n} of ${total}, #${parent.issue})`, 200),
     body: joinLines([
-      `Part of #${parent.issue}: phase ${phase.n} of ${total}`,
+      `${phaseMark(parent.issue, phase.n)}${total}`,
       deps.length ? `Depends on ${deps.map((d) => `#${d}`).join(', ')}` : '',
       '',
       `### Phase ${phase.n}: ${phase.title}`,

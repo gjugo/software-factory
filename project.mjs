@@ -126,6 +126,7 @@ export function createProject(initialDef, ctx) {
   /** labels with an edit laid over them: its removals gone, its additions on */
   const overlay = (labels, e) => [...labels.filter((l) => !e.add.includes(l) && !e.remove.includes(l)), ...e.add];
   const NO_EDITS = { add: [], remove: [] };
+  const MAX_LABEL_FAILS = 3;
 
   /**
    * Brings the issue's labels on GitHub in line with the board, in one edit: the label of its column (the other status
@@ -142,17 +143,24 @@ export function createProject(initialDef, ctx) {
       const add = [...(want && !have.includes(want) ? [want] : []), ...asked.add];
       try {
         if (add.length || remove.length) await gh.editLabels(job.repo, job.issue, add, remove);
-        job.ghLabels = overlay(have, { add, remove });
-        // what was asked for while this ran waits for the next sync (editLabels queued one)
+        // what was asked for while this ran waits for the next sync (editLabels queued one), and stays on the board
         const left = job.labelEdits ?? NO_EDITS;
         const rest = { add: left.add.filter((l) => !asked.add.includes(l)), remove: left.remove.filter((l) => !asked.remove.includes(l)) };
+        job.ghLabels = overlay(overlay(have, { add, remove }), rest);
         if (rest.add.length || rest.remove.length) job.labelEdits = rest;
         else delete job.labelEdits;
         job.ghStatus = want; // the status label the issue has on GitHub (null: none)
         job.ghStatusAt = Date.now();
+        delete job.labelFails;
         changed();
       } catch (err) {
         activity(`${ref(job)}: could not set its labels (${[...add, ...remove.map((l) => `-${l}`)].join(', ')}): ${oneLine(err.message, 160)}`);
+        // Pending labels keep the poll from reading GitHub's (see fresh): after a few failures GitHub's count again.
+        if (job.labelEdits && (job.labelFails = (job.labelFails ?? 0) + 1) >= MAX_LABEL_FAILS) {
+          activity(`${ref(job)}: gave up on its labels after ${MAX_LABEL_FAILS} tries; the board follows the labels on GitHub again`);
+          delete job.labelEdits;
+          delete job.labelFails;
+        }
       }
     });
   }

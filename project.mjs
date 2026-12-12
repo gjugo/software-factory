@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, commentsText, intakeIssueBody, MAX_NOTE, MAX_REQUEST, normalizePlan, planComment, planFromComment, planComments, planImages, planIntake, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, planComment, planFromComment, planComments, planImages, planIntake, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -1305,8 +1305,8 @@ export function createProject(initialDef, ctx) {
       const note = String(b.note ?? '').trim();
       if (!note) throw new Error('say what to change');
       // Answers a failed session never delivered stay: their comment is the factory's, so no later session reads it.
-      const { answers = '', comments = '', asked = [] } = job.planRequest ?? {};
-      job.planRequest = { answers, comments, asked, note };
+      const { discuss, ...kept } = job.planRequest ?? {};
+      job.planRequest = { ...kept, note };
       job.planRetries = 0;
       move(job, 'planning', 'sent back with your note');
     },
@@ -1318,15 +1318,14 @@ export function createProject(initialDef, ctx) {
       // The questions' ids are positions (q1, q2…): answers to another version would read as answers to this one.
       const version = job.plan.version;
       if (Number(b.version) !== version) throw new Error(`plan v${version} is not the one you reviewed: reload the plan`);
+      // kept redacted: the planner's answers show your questions again
       const asked = planComments(b.comments).map((c) => ({ ...c, quote: redact(c.quote), text: redact(c.text) }));
       const hasQuestions = job.plan.ask?.length > 0;
       const note = String(b.note ?? '');
       if (!hasQuestions && !asked.length) throw new Error('nothing to send: select a passage to comment on it');
+      // the note ends your answers, or your comments when no question is open
       const answers = hasQuestions ? redact(answersText(job.plan.ask, b.answers ?? {}, note)) : '';
-      if (note.length > MAX_NOTE) throw new Error(`the note is longer than ${MAX_NOTE} characters`);
-      // with questions, the note ends your answers (answersText); without, your comments
-      const extra = !hasQuestions && note.trim() ? `\n\nAnything else: ${note.trim()}` : '';
-      const comments = asked.length ? commentsText(asked) + redact(extra) : '';
+      const comments = asked.length ? redact(commentsText(asked, hasQuestions ? '' : note)) : '';
       const text = reviewText({ answers, comments });
       answering.add(job.id);
       try {

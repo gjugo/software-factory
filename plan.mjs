@@ -2,7 +2,7 @@
 // edit it on GitHub before approving), and which images a planner's report may attach.
 import fs from 'node:fs';
 import path from 'node:path';
-import { joinLines, oneLine } from './util.mjs';
+import { joinLines, oneLine, str } from './util.mjs';
 
 const START = '<!-- factory-plan:start -->';
 const END = '<!-- factory-plan:end -->';
@@ -236,8 +236,8 @@ export function recentChat(chat, n) {
 // ---------- comments on passages: select text in the plan, Ask about it or Request a change ----------
 // They're kept in the browser until you send them, with your answers if questions are open: one round, one comment.
 
-export const MAX_COMMENTS = 30;
-export const MAX_QUOTE = 1000;
+const MAX_COMMENTS = 30;
+const MAX_QUOTE = 1000; // the dashboard's MAX_QUOTE
 const KINDS = { ask: 'Question', change: 'Change' };
 
 /**
@@ -251,7 +251,7 @@ export function planComments(list) {
   return list.map((c, i) => {
     const kind = c?.kind;
     if (!Object.hasOwn(KINDS, kind)) throw new Error(`comment ${i + 1} is neither a question nor a change`);
-    const quote = String(c.quote ?? '').replace(/\s+/g, ' ').trim();
+    const quote = oneLine(c.quote, Infinity);
     const text = String(c.text ?? '').trim();
     if (!quote || !text) throw new Error(`comment ${i + 1} needs the passage and your words`);
     if (quote.length > MAX_QUOTE) throw new Error(`comment ${i + 1} quotes more than ${MAX_QUOTE} characters`);
@@ -260,9 +260,11 @@ export function planComments(list) {
   });
 }
 
-/** Your comments as one numbered markdown list, for the planner and for the comment on the issue. */
-export function commentsText(comments) {
-  return comments.map((c) => `${c.n}. **${KINDS[c.kind]}** on “${c.quote}”\n   ${c.text.replace(/\s*\n\s*/g, ' ')}`).join('\n');
+/** Your comments as one numbered markdown list, for the planner and for the comment on the issue; `note` ends it. */
+export function commentsText(comments, note = '') {
+  if (String(note).length > MAX_NOTE) throw new Error(`the note is longer than ${MAX_NOTE} characters`);
+  const extra = String(note).trim();
+  return joinLines([...comments.map((c) => `${c.n}. **${KINDS[c.kind]}** on “${c.quote}”\n   ${oneLine(c.text, Infinity)}`), extra ? `\nAnything else: ${extra}` : '']);
 }
 
 /** One round of your review as markdown: your answers to the open questions, your comments on passages, or both. */
@@ -279,12 +281,11 @@ export function planReplies(replies, asked, clean = (s) => s) {
   const list = Array.isArray(replies) ? replies : [];
   return asked.filter((c) => c.kind === 'ask').map((c) => {
     const r = list.find((x) => Number(x?.comment) === c.n);
-    return { quote: c.quote, text: c.text, answer: clean(String(r?.answer ?? '').trim().slice(0, MAX_NOTE)) };
+    return { quote: c.quote, text: c.text, answer: clean(str(r?.answer, MAX_NOTE)) };
   });
 }
 
 /** The planner's answers, as the plan comment shows them under the plan. */
-export function repliesMarkdown(replies) {
-  if (!replies?.length) return '';
-  return joinLines(['### Your questions, answered', '', ...replies.map((r, i) => `${i + 1}. On “${oneLine(r.quote, 200)}”: ${oneLine(r.text, 300)}\n   → ${r.answer ? r.answer.replace(/\s*\n\s*/g, ' ') : '_No answer in this version._'}`)]);
+function repliesMarkdown(replies) {
+  return joinLines(['### Your questions, answered', '', ...replies.map((r, i) => `${i + 1}. On “${oneLine(r.quote, 200)}”: ${oneLine(r.text, 300)}\n   → ${r.answer ? oneLine(r.answer, Infinity) : '_No answer in this version._'}`)]);
 }

@@ -228,9 +228,9 @@ export function intakeIssueBody({ request, summary, answers, asked = true }) {
   ]);
 }
 
-/** The last `n` chat messages, and every older plan request not filed yet: its questions don't scroll away unanswered. */
+/** The last `n` chat messages, and every older plan request not filed or dropped: its questions don't scroll away unanswered. */
 export function recentChat(chat, n) {
-  return chat.filter((c, i) => i >= chat.length - n || (c.mode === 'plan' && !c.intake?.filed));
+  return chat.filter((c, i) => i >= chat.length - n || (c.mode === 'plan' && !c.intake?.filed && !c.dropped));
 }
 
 // ---------- comments on passages: select text in the plan, Ask about it or Request a change ----------

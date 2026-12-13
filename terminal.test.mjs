@@ -1,7 +1,10 @@
 // node --test 'factory/*.test.mjs'
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AgentTerminal, describeTool, handleHook, hookSettings, refusal, sessionEnv } from './terminal.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AgentTerminal, describeTool, handleHook, hookSettings, refusal, sessionEnv, startSession } from './terminal.mjs';
 
 test('every tool call goes through the guard as well as the factory’s approval', () => {
   const s = hookSettings({ hookUrl: 'http://127.0.0.1:1/api/hooks/t', guardCommand: 'node guard.mjs', statuslineCommand: 'node sl.mjs' });
@@ -80,4 +83,38 @@ test('a permission question nobody can answer is refused with a way round', () =
   assert.equal(bash.decision.behavior, 'deny');
   assert.match(bash.decision.message, /POSIX sh/);
   assert.match(refusal('Edit').hookSpecificOutput.decision.message, /another way/);
+});
+
+/** A session around a stand-in for claude that only waits, so its hooks can be called; gone when the test ends. */
+function fakeSession(t, opts) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-term-'));
+  const claude = path.join(dir, 'claude');
+  fs.writeFileSync(claude, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+  const s = startSession({ claude, cwd: dir, prompt: 'p', systemFile: 's', settingsFile: 's', log: { push() {} }, terminal: new AgentTerminal(), ...opts });
+  t.after(() => {
+    s.kill('test over');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+test('a final message whose JSON report doesn’t parse is sent back to fix it, twice at most', (t) => {
+  const lines = [];
+  fakeSession(t, { token: 'bounce-test', log: { push: (kind, text) => lines.push([kind, text]) } });
+  // The QA report of collie#134, both runs: one brace too many after notTested.
+  const broken = 'QA fails.\n```json\n{"verdict":"fail","security":{"findings":[],"notTested":["x"]}}}\n```\nMore prose.';
+  const stop = (text) => handleHook('bounce-test', { hook_event_name: 'Stop', last_assistant_message: text });
+  const first = stop(broken);
+  assert.equal(first.decision, 'block');
+  assert.match(first.reason, /can't be read: the report's JSON doesn't parse: .*position/);
+  assert.ok(lines.some(([k, l]) => k === 'error' && /sent back to fix it/.test(l)));
+  assert.equal(stop(broken).decision, 'block');
+  assert.deepEqual(stop(broken), {}, 'a third broken report ends the session as before');
+  assert.deepEqual(stop('Done.\n```json\n{"verdict":"pass"}\n```'), {});
+  assert.deepEqual(stop('No report at all.'), {}, 'a message with no report is not sent back');
+});
+
+test('a talk you are in is not sent back for JSON that doesn’t parse', (t) => {
+  fakeSession(t, { token: 'talk-test', talkingMs: 60_000 });
+  const snippet = 'The runtime would look like:\n```json\n{"api": {{port.api}}}\n```\nShall I go on?';
+  assert.deepEqual(handleHook('talk-test', { hook_event_name: 'Stop', last_assistant_message: snippet }), {});
 });

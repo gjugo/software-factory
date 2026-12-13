@@ -13,7 +13,7 @@ import pty from '@lydell/node-pty';
 import xtermHeadless from '@xterm/headless';
 import xtermSerialize from '@xterm/addon-serialize';
 import { SHELL_RULE } from './prompts.mjs';
-import { oneLine, parseReport } from './util.mjs';
+import { oneLine, readReport } from './util.mjs';
 
 const { Terminal } = xtermHeadless;
 const { SerializeAddon } = xtermSerialize;
@@ -27,6 +27,8 @@ const FINISH_GRACE_MS = 3000;
 const TALKING_MS = 3 * 60_000;
 /** Starting up: how long before saying the CLI seems to be waiting on something. */
 const BOOT_MS = 60_000;
+// How many times a turn whose JSON report doesn't parse is sent back to fix it, before the session may end without one.
+const REPORT_BOUNCES = 2;
 const HOOK_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest'];
 const TRUST_PROMPT = /Quick safety check|Do you trust the (files|contents) (in|of) this|trust this folder/i;
 /** Tools that would wait for an answer nobody may be there to give. */
@@ -260,6 +262,7 @@ export function startSession(opts) {
   let turnReported = false; // the last turn ended with a report (endOnReport: the talk is over)
   let officePrompt = true; // the first prompt is the factory's; later ones are yours
   const nudged = new Set();
+  let bounces = 0; // turns sent back for a report that doesn't parse
   let trustKeys = 0;
   let trustedAt = 0;
   let resolveDone;
@@ -345,11 +348,20 @@ export function startSession(opts) {
         const text = String(b.last_assistant_message ?? '').trim();
         if (text) {
           result.text = text;
-          turnReported = !!parseReport(text);
+          const { report, error } = readReport(text);
+          turnReported = !!report;
           if (turnReported) reportText = text;
           const lines = text.split('\n');
           for (const [i, l] of lines.slice(0, 30).entries()) log.push('text', `${i === 0 ? '● ' : '  '}${l}`);
           if (lines.length > 30) log.push('text', `  … (${lines.length - 30} more lines)`);
+          // A report written wrong (a brace too many) would cost the whole run: the agent fixes it while it is still here.
+          // Not in a talk you are in: a snippet shown to you isn't a report, and you can ask for one yourself.
+          if (error && bounces < REPORT_BOUNCES && Date.now() - term.inputAt >= talkingMs) {
+            bounces++;
+            log.push('error', `⚠ ${error}: sent back to fix it`);
+            now({ text: 'Fixing its report' });
+            return { decision: 'block', reason: `Your final message's \`\`\`json report can't be read: ${error}. Send your final message again with the report as one valid \`\`\`json block. Change nothing else and run nothing.` };
+          }
         }
         stoppedAt = Date.now();
         now({ text: 'Turn ended', idle: true });
@@ -450,7 +462,7 @@ export function startSession(opts) {
     routes.delete(opts.token);
     term.ended('── session ended ──');
     now(null);
-    if (reportText && !parseReport(result.text)) result.text = reportText;
+    if (reportText && !turnReported) result.text = reportText;
     if (!done) {
       done = true;
       // Exited by itself (or by /exit in the terminal): fine if its last turn ended well.

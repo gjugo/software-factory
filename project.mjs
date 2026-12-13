@@ -18,13 +18,16 @@ import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
-import { joinLines, oneLine, parseReport, slug } from './util.mjs';
+import { joinLines, oneLine, parseReport, readReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
 const TALK_MINUTES = 120; // and lasts at most this long in all
 const MAX_CONTINUES = 1; // times a build that stopped before its PR is sent back to finish, before it waits for you
 const LAND_WAIT_MS = 30 * 60_000; // a together-phase whose checks still run after QA lands on its own for this long
 const SOLO = SOLO_AGENTS;
+
+/** Why a session left no report: how it ended, else what was wrong with the report it wrote, else that it wrote none. */
+export const whyNoReport = (res) => res.error || readReport(res.text).error || 'no JSON';
 
 /**
  * def: the project.json. ctx: what the server shares (see server.mjs → ctx).
@@ -649,8 +652,8 @@ export function createProject(initialDef, ctx) {
       // seenUntil stays: a reply on GitHub that the talk didn't settle still asks for a new version.
       if (discuss && job.plan.text) return move(job, 'plan-review', 'the talk ended without a new version: the plan is unchanged');
       job.planRetries = (job.planRetries ?? 0) + 1;
-      if (job.planRetries < 2) return move(job, 'planning', `the plan session ended without a plan (${res.error || 'no JSON'}); trying again`);
-      return needsYou(job, `the plan session ended twice without a plan (${res.error || 'no JSON'})`);
+      if (job.planRetries < 2) return move(job, 'planning', `the plan session ended without a plan (${whyNoReport(res)}); trying again`);
+      return needsYou(job, `the plan session ended twice without a plan (${whyNoReport(res)})`);
     }
     job.planRetries = 0;
     delete job.planRequest;
@@ -1282,8 +1285,8 @@ export function createProject(initialDef, ctx) {
   async function afterQa(job, agent, res, report, shots) {
     if (!report || !['pass', 'fail'].includes(report.verdict)) {
       job.qaRetries = (job.qaRetries ?? 0) + 1;
-      if (job.qaRetries < 2) return move(job, 'qa', `QA ended without a report (${res.error || 'no JSON'}); trying again`);
-      return needsYou(job, `QA ended twice without a report (${res.error || 'no JSON'})`);
+      if (job.qaRetries < 2) return move(job, 'qa', `QA ended without a report (${whyNoReport(res)}); trying again`);
+      return needsYou(job, `QA ended twice without a report (${whyNoReport(res)})`);
     }
     job.qaRetries = 0;
     const findings = report.security?.findings ?? [];
@@ -1526,7 +1529,7 @@ export function createProject(initialDef, ctx) {
     state.ceo.lastRun = Date.now();
     if (!report) {
       state.ceo.failedAt = Date.now();
-      state.chat.push({ from: 'ceo', at: Date.now(), text: `(The CEO session ended without a report: ${res.error || 'no JSON'}. Trying again in 5 minutes.)` });
+      state.chat.push({ from: 'ceo', at: Date.now(), text: `(The CEO session ended without a report: ${whyNoReport(res)}. Trying again in 5 minutes.)` });
       return;
     }
     for (const c of chat) c.handled = true;
@@ -1599,7 +1602,7 @@ export function createProject(initialDef, ctx) {
     launch({
       kind: 'audit', role: 'audit', template: 'security-audit', agent, plan: allRepos(), prompt: auditTask(def().name),
       after: (res, report) => {
-        if (!report) return activity(`security audit by ${agent} ended without a report (${res.error || 'no JSON'})`);
+        if (!report) return activity(`security audit by ${agent} ended without a report (${whyNoReport(res)})`);
         const id = `audit-${Date.now()}`;
         const audit = { id, at: Date.now(), agent, summary: report.summary ?? '', findings: (report.findings ?? []).map((f) => ({ ...f, decision: null })), coverage: report.coverage ?? [], notTested: report.notTested ?? [], attackSurface: report.attackSurface ?? '' };
         fs.writeFileSync(path.join(dirs.audits, `${id}.json`), redact(JSON.stringify(audit, null, 2)));
@@ -1640,7 +1643,7 @@ export function createProject(initialDef, ctx) {
       after: (res, report) => {
         state.setup = { ...state.setup, running: false, endedAt: Date.now() };
         if (!report?.runtime) {
-          state.setup.error = res.error === 'stopped by you' ? 'stopped' : `the setup talk ended without a proposal (${res.error || 'no JSON'})`;
+          state.setup.error = res.error === 'stopped by you' ? 'stopped' : `the setup talk ended without a proposal (${whyNoReport(res)})`;
           return;
         }
         const runtime = sanitizeRuntime(report.runtime);

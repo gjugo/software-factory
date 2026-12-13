@@ -76,15 +76,26 @@ const phaseGaps = (phases) => phases.flatMap((p) => [
   ...(p.byHand ? [`#${p.issue} was merged on GitHub by hand, not landed by the factory after its QA`] : []),
 ]);
 
-/** The body of the feature's PR in one repo: the phases and their PRs, the plan's issue, the merge order. */
-export function featurePrBody({ parent, phases, repo, order }) {
+/** A plan's issue built together: its phases build on, and land on, its feature branch. */
+export const builtTogether = (job) => !!(job.feature?.branch && job.phases);
+/** Every phase of a plan built together has landed on its feature branch. */
+export const allLanded = (job) => !!job.phases?.length && job.phases.every((p) => p.merged);
+
+/**
+ * The body of the feature's PR in one repo: the phases and their PRs, the plan's issue, the merge order. `draft`: some
+ * phases are still open (the PR stays a draft until every phase has landed).
+ */
+export function featurePrBody({ parent, phases, repo, order, draft = false }) {
   const lines = phases.map((p) => {
     const prs = (p.prs ?? []).filter((x) => x.repo === repo).map((x) => x.url).join(', ');
-    return `- #${p.issue}: phase ${p.n}, ${p.title}${prs ? ` (${prs})` : ''}`;
+    return `- #${p.issue}: phase ${p.n}, ${p.title}${prs ? ` (${prs})` : ''}${draft && !p.merged ? ' (not landed yet)' : ''}`;
   });
   const gaps = phaseGaps(phases);
+  const landed = phases.filter((p) => p.merged).length;
   return joinLines([
-    `The whole of ${parent.repo}#${parent.issue}, built in ${phases.length} phases. ${gaps.length ? 'Each phase went through its own adversarial review and QA (see below for what was left undone)' : 'Each phase passed its own adversarial review and QA'}, then landed on \`${parent.feature.branch}\`:`,
+    draft
+      ? `The feature of ${parent.repo}#${parent.issue} so far: ${landed} of ${phases.length} phases have landed on \`${parent.feature.branch}\`, each after its own adversarial review and QA${gaps.length ? ' (see below for what was left undone)' : ''}. The rest are still being built, so this pull request stays a draft until every phase has landed:`
+      : `The whole of ${parent.repo}#${parent.issue}, built in ${phases.length} phases. ${gaps.length ? 'Each phase went through its own adversarial review and QA (see below for what was left undone)' : 'Each phase passed its own adversarial review and QA'}, then landed on \`${parent.feature.branch}\`:`,
     '',
     ...lines,
     ...(gaps.length ? ['', 'Left undone in the phases:', ...gaps.map((g) => `- ${g}`)] : []),
@@ -92,34 +103,87 @@ export function featurePrBody({ parent, phases, repo, order }) {
     `Part of ${parent.repo}#${parent.issue}`,
     order.length > 1 ? `\nMerge order: ${order.join(', ')}` : '',
     '',
-    'The factory tests the whole feature once more before the manager approves it.',
+    draft ? 'When every phase has landed, the factory marks it ready and tests the whole feature once more before the manager approves it.' : 'The factory tests the whole feature once more before the manager approves it.',
   ]);
 }
 
+/** The repos the plan's feature branch was created in: one added to the project since has none (a 404 on GitHub). */
+const hasFeature = (parent, r) => !parent.feature.repos || !!parent.feature.repos[r.github]?.created;
+
 /**
  * Opens one pull request per repo whose feature branch is ahead of its default branch (feature into default), or finds
- * the one already open for it (re-entrant: a restart or a retry never opens a second). Returns the PRs in the
+ * the one already open for it (re-entrant: a restart or a retry never opens a second). With `draft` (phases are still
+ * open) a new one opens as a draft, and an open draft's body is brought up to date; without it, an open draft is
+ * marked ready. Records each repo's commits ahead in feature.repos (the dashboard shows them). Returns the PRs in the
  * project's merge order, as job.prs holds them.
  */
-export async function openFeaturePrs({ gh, def, parent, phases }) {
+export async function openFeaturePrs({ gh, def, parent, phases, draft = false }) {
   const branch = parent.feature.branch;
   const ahead = [];
-  // only the repos it was created in: one added to the project since has no feature branch to compare (a 404)
-  const has = (r) => !parent.feature.repos || parent.feature.repos[r.github]?.created;
-  for (const r of def.repos) if (has(r) && (await gh.compare(r.github, r.defaultBranch, branch)) > 0) ahead.push(r);
+  // before anything is recorded: a plan with no feature.repos (filed before they were) has the branch in every repo
+  const compared = def.repos.filter((r) => hasFeature(parent, r));
+  const counts = await Promise.all(compared.map((r) => gh.compare(r.github, r.defaultBranch, branch)));
+  compared.forEach((r, i) => {
+    // recorded only where feature.repos is kept: an entry without `created` would read as a repo without the branch
+    if (parent.feature.repos) parent.feature.repos[r.github] = { ...parent.feature.repos[r.github], ahead: counts[i] };
+    if (counts[i] > 0) ahead.push(r);
+  });
   const repos = mergeOrder(def).map((n) => repoBy(def, n)).filter((r) => ahead.includes(r));
   const order = repos.map((r) => r.github);
   const prs = [];
   for (const r of repos) {
+    const body = featurePrBody({ parent, phases, repo: r.github, order, draft });
     const open = (await gh.prsForBranch(r.github, branch)).find((p) => p.state === 'OPEN' && !p.isCrossRepository && (!p.baseRefName || p.baseRefName === r.defaultBranch));
-    const pr = open ?? (await gh.prCreate(r.github, {
-      base: r.defaultBranch, head: branch, title: oneLine(parent.title, 200),
-      body: featurePrBody({ parent, phases, repo: r.github, order }),
-    }));
-    prs.push({ repo: r.github, number: pr.number, url: pr.url, isDraft: !!pr.isDraft, state: 'OPEN', base: r.defaultBranch });
+    if (open?.isDraft) {
+      if (open.body !== body) await gh.prEdit(r.github, open.number, body); // which phases have landed, as of now
+      if (!draft) await gh.prReady(r.github, open.number);
+    }
+    const pr = open ?? (await gh.prCreate(r.github, { base: r.defaultBranch, head: branch, title: oneLine(parent.title, 200), body, draft }));
+    prs.push({ repo: r.github, number: pr.number, url: pr.url, isDraft: draft && (!open || !!open.isDraft), state: 'OPEN', base: r.defaultBranch });
   }
   return prs;
 }
+
+/**
+ * What a preview of `job` checks out, per repo name: 'origin/<branch>'. A plan built together with a phase landed: its
+ * feature branch in every repo (the default branch where it has none), so the preview runs every phase landed so far.
+ * Any other job: its PR branch where it has a PR, the default branch elsewhere. Throws when there is nothing to run.
+ */
+export function previewRefs(job, repos) {
+  if (builtTogether(job)) {
+    if (!job.phases.some((p) => p.merged)) throw new Error(`#${job.issue}: no phase has landed on ${job.feature.branch} yet, so there is nothing to preview`);
+    return Object.fromEntries(repos.map((r) => [r.name, `origin/${hasFeature(job, r) ? job.feature.branch : r.defaultBranch}`]));
+  }
+  if (!job.branch || !job.prs?.length) throw new Error(`#${job.issue} has no pull request to preview yet`);
+  const withPr = new Set(job.prs.map((p) => p.repo));
+  return Object.fromEntries(repos.map((r) => [r.name, `origin/${withPr.has(r.github) ? job.branch : r.defaultBranch}`]));
+}
+
+/** The preview's first log line names what it runs of a plan built together: the phases landed so far. '' otherwise. */
+export function previewAbout(job) {
+  if (!builtTogether(job)) return '';
+  const landed = job.phases.filter((p) => p.merged);
+  return `phases landed so far: ${landed.map((p) => `#${p.issue}`).join(', ') || 'none'} (${landed.length} of ${job.phases.length})`;
+}
+
+/**
+ * Why `job` can't be sent back to a developer with a note; null when it can. It needs pull requests and no session
+ * running, and waits in Needs you, QA or Fixing; a plan built together also while In phases (a fix on its feature branch,
+ * once a phase has landed there and its draft PRs are open).
+ */
+export function sendBackRefusal(job) {
+  if (job.run) return 'a session is running';
+  if (!job.prs?.length) return 'nothing to send back';
+  if (['needs-you', 'qa', 'fixing'].includes(job.column)) return null;
+  if (job.column === 'phases' && builtTogether(job)) return null;
+  return `nothing to send back while it is ${job.column}`;
+}
+
+/**
+ * A plan built together whose feature work is still the phases': some phase hasn't landed, or its PRs are still
+ * drafts (the last landing's PRs not marked ready yet). Its fix goes back to In phases, not to QA.
+ */
+export const featureInPhases = (job) => builtTogether(job) && (!allLanded(job) || job.prs.some((p) => p.isDraft));
 
 /**
  * What the feature's QA is told the developers reported: the phases' summaries, and one line for their reviews (what

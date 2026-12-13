@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { approveTogether, baseCheck, baseOf, createFeatureBranches, featureBranch, featurePrBody, featureReport, featureVars, openFeaturePrs, phaseFeature } from './feature.mjs';
+import { approveTogether, baseCheck, baseOf, createFeatureBranches, featureBranch, featureInPhases, featurePrBody, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal } from './feature.mjs';
 import { refName } from './github.mjs';
 import { fixTask, qaTask, rolePrompt } from './prompts.mjs';
 
@@ -32,6 +32,8 @@ function fakeGh(data = {}) {
     compare: rec('compare', (repo) => data.ahead?.[repo] ?? 0),
     prsForBranch: rec('prsForBranch', (repo) => data.open?.[repo] ?? []),
     prCreate: rec('prCreate', (repo) => ({ number: 100 + calls.filter((c) => c[0] === 'prCreate').length, url: `https://github.com/${repo}/pull/1` })),
+    prEdit: rec('prEdit', () => undefined),
+    prReady: rec('prReady', () => undefined),
   };
 }
 
@@ -139,6 +141,15 @@ test('a repo the feature branch was never created in (added to the project since
   assert.deepEqual(prs.map((p) => p.repo), ['o/api']);
 });
 
+test('a plan filed before feature.repos was kept has its feature branch in every repo, on every call', async () => {
+  const legacy = { ...parent, feature: { branch: FEATURE, at: 1 } };
+  for (let i = 0; i < 2; i += 1) {
+    const gh = fakeGh({ ahead: { 'o/web': 1, 'o/api': 2 }, open: {} });
+    const prs = await openFeaturePrs({ gh, def, parent: legacy, phases: [] });
+    assert.deepEqual(prs.map((p) => p.repo), ['o/api', 'o/web'], `call ${i + 1}`);
+  }
+});
+
 test("a together-phase's developer reviews, and QA diffs, against the feature branch, not the default branch", () => {
   const FACTORY = path.dirname(fileURLToPath(import.meta.url));
   const dev = rolePrompt(FACTORY, 'dev', featureVars(FEATURE));
@@ -154,7 +165,7 @@ test("a together-phase's developer reviews, and QA diffs, against the feature br
 });
 
 test('QA and a fix of the whole feature are told it is the feature, on its branch', () => {
-  const job = { ...parent, branch: FEATURE, round: 0, prs: [{ repo: 'o/api', number: 55, url: 'u' }] };
+  const job = { ...parent, phases: parent.phases.map((p) => ({ ...p, merged: true })), branch: FEATURE, round: 0, prs: [{ repo: 'o/api', number: 55, url: 'u' }] };
   for (const text of [qaTask(job, null), fixTask(job, 'QA failed', true, null)]) {
     assert.match(text, /This is the whole feature of the plan on this issue, not one phase/);
     assert.match(text, /landed on the feature branch factory\/feature-16-gift-cards \(#17 \(phase 1, API\), #18 \(phase 2, UI\)\)/);
@@ -169,4 +180,79 @@ test('a fork PR with the same head branch name is never taken for the feature PR
   const gh = fakeGh({ ahead: { 'o/api': 1 }, open: { 'o/api': [fork] } });
   const prs = await openFeaturePrs({ gh, def, parent, phases: [] });
   assert.deepEqual(prs.map((p) => [p.repo, p.number]), [['o/api', 101]]);
+});
+
+const landedOne = { ...parent, phases: [{ ...parent.phases[0], merged: true }, parent.phases[1]] };
+
+test('a fix of the feature branch while phases are open is told what landed, what is still open, and to open no PR', () => {
+  const job = { ...landedOne, branch: FEATURE, round: 0, prs: [{ repo: 'o/api', number: 55, url: 'u', isDraft: true }] };
+  const text = fixTask(job, "The manager's note: the badge overlaps", false, null);
+  assert.match(text, /1 of 2 phases have landed on factory\/feature-16-gift-cards \(#17 \(phase 1, API\)\); #18 \(phase 2, UI\) is still open/);
+  assert.match(text, /git push origin factory\/feature-16-gift-cards/);
+  assert.match(text, /Open no pull request yourself/);
+  assert.doesNotMatch(text, /whole feature of the plan|Don't open new pull requests, unless/);
+});
+
+test('a draft feature PR opens while phases are open, an open draft is kept up to date, and marked ready at the end', async () => {
+  const gh = fakeGh({ ahead: { 'o/web': 0, 'o/api': 3 } });
+  const phases = [{ n: 1, title: 'API', issue: 17, merged: true, prs: [] }, { n: 2, title: 'UI', issue: 18, prs: [] }];
+  const p = structuredClone(parent);
+  const prs = await openFeaturePrs({ gh, def, parent: p, phases, draft: true });
+  const created = gh.calls.filter((c) => c[0] === 'prCreate');
+  assert.deepEqual(created.map((c) => [c[1], c[2].draft]), [['o/api', true]]);
+  assert.match(created[0][2].body, /1 of 2 phases have landed[^]*- #17: phase 1, API\n- #18: phase 2, UI \(not landed yet\)[^]*marks it ready/);
+  assert.deepEqual(prs.map((x) => [x.repo, x.isDraft]), [['o/api', true]]);
+  assert.deepEqual([p.feature.repos['o/api'].ahead, p.feature.repos['o/web'].ahead, p.feature.repos['o/api'].created], [3, 0, 1]);
+
+  // the next landing: the draft is found and its body brought up to date, still a draft
+  const draft = { number: 55, url: 'https://github.com/o/api/pull/55', state: 'OPEN', isDraft: true, baseRefName: 'develop' };
+  const again = fakeGh({ ahead: { 'o/api': 4 }, open: { 'o/api': [draft] } });
+  const kept = await openFeaturePrs({ gh: again, def, parent: p, phases, draft: true });
+  assert.deepEqual(again.calls.filter((c) => ['prCreate', 'prReady'].includes(c[0])), []);
+  assert.deepEqual(again.calls.filter((c) => c[0] === 'prEdit').map((c) => c.slice(1, 3)), [['o/api', 55]]);
+  assert.deepEqual(kept.map((x) => [x.number, x.isDraft]), [[55, true]]);
+
+  // every phase landed: the same draft is marked ready, its body says so, nothing new opens
+  const all = phases.map((x) => ({ ...x, merged: true }));
+  const last = fakeGh({ ahead: { 'o/api': 5 }, open: { 'o/api': [draft] } });
+  const ready = await openFeaturePrs({ gh: last, def, parent: p, phases: all });
+  assert.deepEqual(last.calls.filter((c) => ['prEdit', 'prReady', 'prCreate'].includes(c[0])).map((c) => [c[0], c[1], c[2]]), [['prEdit', 'o/api', 55], ['prReady', 'o/api', 55]]);
+  assert.doesNotMatch(last.calls.find((c) => c[0] === 'prEdit')[3], /not landed yet|draft/);
+  assert.deepEqual(ready.map((x) => [x.number, x.isDraft]), [[55, false]]);
+});
+
+test('a preview of the plan runs its feature branch in every repo once a phase has landed; any other job its PR branches', () => {
+  const repos = def.repos;
+  assert.deepEqual(previewRefs(landedOne, repos), { web: `origin/${FEATURE}`, api: `origin/${FEATURE}` });
+  // a repo the feature branch was never created in (added to the project since): its default branch
+  const onlyApi = { ...landedOne, feature: { ...parent.feature, repos: { 'o/api': { created: 1 } } } };
+  assert.deepEqual(previewRefs(onlyApi, repos), { web: 'origin/main', api: `origin/${FEATURE}` });
+  assert.throws(() => previewRefs(parent, repos), /no phase has landed on factory\/feature-16-gift-cards yet/);
+  assert.equal(previewAbout(landedOne), 'phases landed so far: #17 (1 of 2)');
+  // a normal issue: its PR branch where it has a PR, the default branch elsewhere
+  const job = { issue: 5, branch: 'factory/issue-5-x', prs: [{ repo: 'o/web', number: 3 }] };
+  assert.deepEqual(previewRefs(job, repos), { web: 'origin/factory/issue-5-x', api: 'origin/develop' });
+  assert.equal(previewAbout(job), '');
+  assert.throws(() => previewRefs({ issue: 5, prs: [] }, repos), /#5 has no pull request to preview yet/);
+  // a plan built each phase on its own has no feature: as any job
+  assert.throws(() => previewRefs({ ...parent, feature: undefined, prs: [] }, repos), /no pull request/);
+});
+
+test('send-back takes a plan built together while In phases with its draft PRs, and refuses by column otherwise', () => {
+  const prs = [{ repo: 'o/api', number: 55, isDraft: true }];
+  assert.equal(sendBackRefusal({ ...landedOne, column: 'phases', prs }), null);
+  for (const column of ['needs-you', 'qa', 'fixing']) assert.equal(sendBackRefusal({ column, prs }), null, column);
+  assert.match(sendBackRefusal({ ...parent, column: 'phases', prs: [] }), /nothing to send back/); // nothing landed yet
+  assert.match(sendBackRefusal({ ...parent, feature: undefined, column: 'phases', prs }), /while it is phases/);
+  for (const column of ['merged', 'closed', 'ready', 'blocked', 'planning', 'plan-review']) assert.match(sendBackRefusal({ column, prs }), new RegExp(`while it is ${column}`), column);
+  assert.match(sendBackRefusal({ ...landedOne, column: 'phases', prs, run: 'r1' }), /a session is running/);
+});
+
+test("a plan's feature is still the phases' until every phase has landed and its drafts are marked ready", () => {
+  const draft = [{ repo: 'o/api', number: 55, isDraft: true }];
+  const all = { ...parent, phases: parent.phases.map((p) => ({ ...p, merged: true })) };
+  assert.equal(featureInPhases({ ...landedOne, prs: draft }), true);
+  assert.equal(featureInPhases({ ...all, prs: draft }), true); // the last landing's drafts not marked ready yet
+  assert.equal(featureInPhases({ ...all, prs: [{ ...draft[0], isDraft: false }] }), false);
+  assert.equal(featureInPhases({ ...phase }), false);
 });

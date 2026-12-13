@@ -190,9 +190,14 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
     that branch, its PRs target it (a PR aimed elsewhere goes back to its developer once, then waits for you), and
     after a passing QA it *lands* there by itself: the same gates as a merge (mergeable, unchanged since QA, checks
     green; checks still running are retried each poll for 30 minutes), squash-merged into the feature branch, the
-    phase's issue closed as **Landed**. A refused landing waits in Needs you, where Approve lands it. When every phase
-    has landed, the factory opens one PR per repo whose feature branch is ahead (feature branch into the default
-    branch, listing the phases and their PRs), and the plan's issue becomes an ordinary job in QA: one QA of the whole
+    phase's issue closed as **Landed**. A refused landing waits in Needs you, where Approve lands it. From the first
+    landing the plan's issue has a draft PR per repo whose feature branch is ahead (feature branch into the default
+    branch, listing the phases and their PRs; kept up to date at each landing), so its Changes tab, its **Feature
+    branch** block and **Try it locally** (the feature branch in every repo) show everything landed so far. A problem
+    found there goes back with **Send back a fix**: a fix session on the feature branch, then back to In phases with no
+    QA of its own (the feature's QA tests it at the end); phases waiting in Ready don't start while it runs. When every
+    phase has landed, the drafts are marked ready (one opens for a repo that has none), and the plan's issue becomes an
+    ordinary job in QA: one QA of the whole
     feature, fixes on the feature branch (the guard lets only that issue's own fix session push it), then **Approve and
     merge** squash-merges it all. Try again on it goes back to that QA.
   - **Each phase on its own**: each phase opens PRs against the default branch and is tested and merged on its own.
@@ -247,7 +252,8 @@ the machine's ports after each session. E2E runs only through `bin/e2e.sh`, whic
 ## Try it yourself: the preview
 
 Every issue with open PRs in a project with a run setup gets **Try it locally** on its Overview tab. **Start** checks
-out the issue's PR branches (the default branch for the other repos) on the project's preview machine, copies your
+out the issue's PR branches (the default branch for the other repos; for a plan built together, once a phase has
+landed, its feature branch in every repo) on the project's preview machine, copies your
 dev database afresh when the project has one, runs the install steps and `start`, waits until every service answers,
 and opens the services marked `open`. One preview at a time across all projects: starting another stops the first.
 **Restart** picks up the latest pushes; **Stop**, the issue merging or closing, or the factory stopping shuts it down.

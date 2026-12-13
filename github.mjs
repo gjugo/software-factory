@@ -97,7 +97,7 @@ export function createGithub({ label: labelOf }) {
      * Pull requests (any state) whose head is `branch` in `repo` itself: `--head` matches a fork's branch of the same
      * name too, and a fork's PR is never the factory's.
      */
-    prsForBranch: async (repo, branch) => (await json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft,baseRefName,isCrossRepository'])).filter((p) => !p.isCrossRepository),
+    prsForBranch: async (repo, branch) => (await json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft,baseRefName,isCrossRepository,body'])).filter((p) => !p.isCrossRepository),
     /** OPEN, CLOSED or MERGED. */
     prState: async (repo, n) => (await json(['pr', 'view', String(n), '-R', repo, '--json', 'state'])).state,
     prView: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,statusCheckRollup,title']),
@@ -106,6 +106,8 @@ export function createGithub({ label: labelOf }) {
       const url = (await gh(['pr', 'create', '-R', repo, '--base', refName(base), '--head', refName(head), '--title', title, '--body-file', '-', ...(draft ? ['--draft'] : [])], body)).trim().split('\n').pop();
       return { number: Number(url.split('/').pop()), url };
     },
+    /** Replaces a pull request's body. */
+    prEdit: (repo, n, body) => gh(['pr', 'edit', String(n), '-R', repo, '--body-file', '-'], body),
     /** Marks a draft pull request ready for review. */
     prReady: (repo, n) => gh(['pr', 'ready', String(n), '-R', repo]),
     /** How many commits `head` has that `base` lacks. */

@@ -13,7 +13,7 @@ import pty from '@lydell/node-pty';
 import xtermHeadless from '@xterm/headless';
 import xtermSerialize from '@xterm/addon-serialize';
 import { SHELL_RULE } from './prompts.mjs';
-import { oneLine, parseReport, readReport } from './util.mjs';
+import { oneLine, readReport } from './util.mjs';
 
 const { Terminal } = xtermHeadless;
 const { SerializeAddon } = xtermSerialize;
@@ -355,7 +355,8 @@ export function startSession(opts) {
           for (const [i, l] of lines.slice(0, 30).entries()) log.push('text', `${i === 0 ? '● ' : '  '}${l}`);
           if (lines.length > 30) log.push('text', `  … (${lines.length - 30} more lines)`);
           // A report written wrong (a brace too many) would cost the whole run: the agent fixes it while it is still here.
-          if (error && bounces < REPORT_BOUNCES) {
+          // Not in a talk you are in: a snippet shown to you isn't a report, and you can ask for one yourself.
+          if (error && bounces < REPORT_BOUNCES && Date.now() - term.inputAt >= talkingMs) {
             bounces++;
             log.push('error', `⚠ ${error}: sent back to fix it`);
             now({ text: 'Fixing its report' });
@@ -461,7 +462,7 @@ export function startSession(opts) {
     routes.delete(opts.token);
     term.ended('── session ended ──');
     now(null);
-    if (reportText && !parseReport(result.text)) result.text = reportText;
+    if (reportText && !turnReported) result.text = reportText;
     if (!done) {
       done = true;
       // Exited by itself (or by /exit in the terminal): fine if its last turn ended well.

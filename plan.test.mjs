@@ -302,13 +302,14 @@ test("a phase's sessions get the whole approved plan, scoped to their phase", ()
 
 test('a report written wrong says why it can’t be read; one left out says nothing', async () => {
   const { readReport } = await import('./util.mjs');
-  const r = readReport('Fails.\n```json\n{"verdict":"fail","security":{"notTested":["x"]}}}\n```\nTest results: …');
+  const broken = 'Fails.\n```json\n{"verdict":"fail","security":{"notTested":["x"]}}}\n```\nTest results: …';
+  const r = readReport(broken);
   assert.equal(r.report, null);
   assert.match(r.error, /^the report's JSON doesn't parse: Unexpected non-whitespace character after JSON/);
   assert.deepEqual(readReport('```json\n{"a":1}\n```'), { report: { a: 1 }, error: null });
   assert.deepEqual(readReport('No report.'), { report: null, error: null });
   const { whyNoReport } = await import('./project.mjs');
-  assert.equal(whyNoReport({ error: '', reportError: r.error }), r.error);
-  assert.equal(whyNoReport({ error: 'timeout', reportError: r.error }), 'timeout');
-  assert.equal(whyNoReport({ error: '' }), 'no JSON');
+  assert.equal(whyNoReport({ error: '', text: broken }), r.error);
+  assert.equal(whyNoReport({ error: 'timeout', text: broken }), 'timeout');
+  assert.equal(whyNoReport({ error: '', text: 'Done.' }), 'no JSON');
 });

@@ -17,7 +17,7 @@ import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, hasRuntime, issueRepos, jobId, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
-import { joinLines, oneLine, readReport, slug } from './util.mjs';
+import { joinLines, oneLine, parseReport, readReport, slug } from './util.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
 const TALK_MINUTES = 120; // and lasts at most this long in all
@@ -25,7 +25,7 @@ const MAX_CONTINUES = 1; // times a build that stopped before its PR is sent bac
 const SOLO = SOLO_AGENTS;
 
 /** Why a session left no report: how it ended, else what was wrong with the report it wrote, else that it wrote none. */
-export const whyNoReport = (res) => res.error || res.reportError || 'no JSON';
+export const whyNoReport = (res) => res.error || readReport(res.text).error || 'no JSON';
 
 /**
  * def: the project.json. ctx: what the server shares (see server.mjs → ctx).
@@ -512,7 +512,7 @@ export function createProject(initialDef, ctx) {
           state.pids[id] = r.handle.pid;
           changed();
           res = await r.handle.done;
-          ({ report, error: res.reportError } = readReport(res.text));
+          report = parseReport(res.text);
           shots = fs.readdirSync(path.join(dir, 'shots'))
             .filter((f) => /\.(png|jpe?g)$/i.test(f))
             .map((f) => ({ file: path.join(dir, 'shots', f), mtime: fs.statSync(path.join(dir, 'shots', f)).mtimeMs }))

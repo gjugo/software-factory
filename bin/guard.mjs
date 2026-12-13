@@ -111,25 +111,127 @@ function otherFeatureBranches(words, command, env) {
   return named.filter((b) => b !== env.FACTORY_BRANCH);
 }
 
-/** git's global options that take the next word as their value (`git -C api push …`: the subcommand is push). */
-const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
-/** The git subcommand of one simple command: its first word after git's global options and their values. */
-function gitSub(w) {
-  for (let i = 1; i < w.length; i += 1) {
-    if (GIT_VALUE_OPTS.has(w[i])) i += 1;
-    else if (!w[i].startsWith('-')) return w[i];
+/** Words a command line starts with that run the command after them. */
+const PREFIXES = ['sudo', 'env', 'exec', 'command', 'nohup', 'time', 'xargs', '{', '!'];
+const dropPrefixes = (w) => {
+  while (w.length && (/^\w+=/.test(w[0]) || PREFIXES.includes(w[0]))) w.shift();
+  return w;
+};
+
+/**
+ * A command's words as the shell reads them: split on unquoted blanks, quotes and backslashes taken out, so `"push"`,
+ * `pu\sh` and `-C "my dir"` read as push and as one word. A substitution stays in its word, unexpanded.
+ */
+export function shellWords(text) {
+  const out = [];
+  let cur = '';
+  let word = false; // a word has started (an empty "" is a word too)
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"' && i + 1 < text.length) cur += text[++i];
+      else cur += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      word = true;
+    } else if (c === '\\' && i + 1 < text.length) {
+      cur += text[++i];
+      word = true;
+    } else if (/\s/.test(c)) {
+      if (word) out.push(cur);
+      cur = '';
+      word = false;
+    } else {
+      cur += c;
+      word = true;
+    }
   }
-  return undefined;
+  if (word) out.push(cur);
+  return out;
 }
 
-/** A git push in the command whose own text has a $(…) or `…`: what it pushes, and where, is known only once it runs. */
-const GIT_PUSH = /\bgit(\s+(-C|-c|--git-dir|--work-tree|--namespace)\s+("[^"]*"|'[^']*'|\S+)|\s+-\S+)*\s+push\b/;
-const substitutedPush = (command) => command.split(/\|\||&&|[;|\n&]/).some((s) => GIT_PUSH.test(s) && /\$\(|`/.test(s));
+/**
+ * The simple commands of `command` as shell words: those between ; && || | & and newlines, and (from segments) those
+ * inside a $(…) or `…`, so a git command is seen both whole and when it hides in a substitution.
+ */
+const commands = (command) => [...command.split(/\|\||&&|[;|\n&]/).map(shellWords), ...segments(command).map((w) => shellWords(w.join(' ')))].map(dropPrefixes).filter((w) => w.length);
+
+/** git's global options that take the next word as their value (`git -C api push …`: the subcommand is push). */
+const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path']);
+/** Where the git subcommand is among a git command's words: its first after git's global options and their values. */
+function gitSubAt(w) {
+  for (let i = 1; i < w.length; i += 1) {
+    if (GIT_VALUE_OPTS.has(w[i])) i += 1;
+    else if (!w[i].startsWith('-')) return i;
+  }
+  return -1;
+}
+
+/** Long options of git push that force, mirror or delete; git takes any unambiguous prefix of one (--forc). */
+const PUSH_DANGER = ['force', 'force-with-lease', 'force-if-includes', 'mirror', 'delete', 'prune'];
+const SUBSTITUTED = /\$|`/;
+
+/** git push options that take the next word as their value (`-o ci.skip`, `--repo origin`). */
+const PUSH_VALUE_OPTS = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
+/** A git push's remote and refspecs: its words that are not options or their values. */
+function pushPositionals(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (PUSH_VALUE_OPTS.has(args[i])) i += 1;
+    else if (!args[i].startsWith('-')) out.push(args[i]);
+  }
+  return out;
+}
+
+/** The rules for one git command (shell words): who commits and pushes, and what a push may name. */
+function checkGit(w, command, role, env) {
+  const at = gitSubAt(w);
+  if (at < 0) return null;
+  const sub = w[at];
+  if (SUBSTITUTED.test(sub)) return 'spell out the git subcommand: no $(…), `…` or variable in its place';
+  if (role !== 'dev' && ['commit', 'push', 'merge', 'rebase', 'tag'].includes(sub)) return `as ${role} you don't commit or push`;
+  if (sub !== 'push') return null;
+  const args = w.slice(at + 1);
+  // what it pushes, and where, is known only once it runs
+  if (args.some((a) => SUBSTITUTED.test(a))) return 'spell out the remote and branch you push: no $(…), `…` or variable in a git push';
+  for (const a of args) {
+    const long = a.startsWith('--') ? a.slice(2).split('=')[0] : null;
+    // +ref forces; ":branch" deletes the branch, the same as --delete; ":" alone pushes every matching branch, like --mirror
+    if ((long && PUSH_DANGER.some((d) => d.startsWith(long))) || (!long && /^-[a-zA-Z]*[fd]/.test(a)) || /^[+:]/.test(a)) return 'no force-push, mirror or branch deletion';
+    if (/(^|[:/])(main|master)$/.test(a)) return 'never push to main';
+  }
+  // A session with a branch of its own (FACTORY_BRANCH) pushes that branch and nothing else, named on the line: a bare
+  // push, HEAD or a glob would push whatever the checkout tracks (a local copy of a feature branch included).
+  const own = env.FACTORY_BRANCH;
+  if (own) {
+    const [, ...specs] = pushPositionals(args);
+    const dst = (spec) => spec.slice(spec.lastIndexOf(':') + 1).replace(/^refs\/heads\//, '');
+    if (args.some((a) => /^--(all|branches|tags|follow-tags)$/.test(a)) || !specs.length || specs.some((x) => dst(x) !== own)) return `push only your own branch, by name: git push origin ${own}`;
+  }
+  // A feature branch takes phases only through their QA'd pull requests: only the fix session of the plan's own
+  // issue (whose branch it is) pushes to it.
+  if (otherFeatureBranches(w, command, env).length) return `only the plan's own fix session pushes to a feature branch (factory/feature-*); push your own branch${env.FACTORY_BRANCH ? ` (${env.FACTORY_BRANCH})` : ''} and open a pull request into it`;
+  return null;
+}
 
 function checkBash(command, role, env) {
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
-  // segments() splits at $( and `, which would hide such a push's branch (or the push itself) from the rules below
-  if (substitutedPush(command)) return 'spell out the repo and branch you push: no $(…) or `…` in a git push';
+
+  for (const w of commands(command)) {
+    const cmd = path.basename(w[0]);
+    if (cmd === 'git') {
+      const why = checkGit(w, command, role, env);
+      if (why) return why;
+    }
+    // a command line handed to another shell is checked as one
+    const inner = ['sh', 'bash', 'zsh', 'dash', 'ksh'].includes(cmd) ? w[w.indexOf('-c') + 1] : cmd === 'eval' ? w.slice(1).join(' ') : null;
+    if (inner && w.indexOf('-c') !== 0) {
+      const why = checkBash(inner, role, env);
+      if (why) return why;
+    }
+  }
 
   for (const w of segments(command)) {
     const cmd = path.basename(w[0]);
@@ -138,26 +240,15 @@ function checkBash(command, role, env) {
     if (HTTP_CLIS.has(cmd) && forbiddenHost(rest, env)) return 'requests go only to your machine’s local stack, never to staging or production';
     if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the shared Docker containers are not yours to change';
 
-    if (cmd === 'git') {
-      const sub = gitSub(w);
-      if (role !== 'dev' && ['commit', 'push', 'merge', 'rebase', 'tag'].includes(sub)) return `as ${role} you don't commit or push`;
-      if (sub === 'push') {
-        // ":branch" deletes the branch, the same as --delete; ":" alone pushes every matching branch, like --mirror
-        if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--delete|-d)(\s|=|$)|\s\+\S|(^|\s)["']?:/.test(rest)) return 'no force-push, mirror or branch deletion';
-        if (/(^|[\s:/])(main|master)(\s|$)/.test(rest)) return 'never push to main';
-        // A feature branch takes phases only through their QA'd pull requests: only the fix session of the plan's own
-        // issue (whose branch it is) pushes to it.
-        if (otherFeatureBranches(w, command, env).length) return `only the plan's own fix session pushes to a feature branch (factory/feature-*); push your own branch${env.FACTORY_BRANCH ? ` (${env.FACTORY_BRANCH})` : ''} and open a pull request into it`;
-      }
-    }
-
     if (cmd === 'gh') {
       const [a = '', b = ''] = w.slice(1).filter((x) => !x.startsWith('-'));
       const sub = `${a} ${b}`;
       if (/^(pr merge|repo (delete|edit|archive|rename)|release|secret|variable|workflow (run|enable|disable)|auth|ssh-key|gpg-key)/.test(sub)) return `gh ${sub.trim()} is for the manager`;
       if (/^(issue (close|delete|edit|comment|lock|transfer)|pr (close|review|comment|ready))/.test(sub)) return 'the factory server posts to issues and PRs; put it in your final report';
       if (a === 'api' && /(-X|--method)[\s=]*["']?(DELETE|PUT|PATCH)/i.test(rest)) return 'no writes through gh api';
-      // the API's merges and refs would write to a feature branch past the push rule above
+      // the API's merges and refs would write to a branch past the push rules (a body from --input or @file names none)
+      if (a === 'api' && w.some((x) => /(^|\/)(merges|git\/refs|pulls\/\d+\/merge)(\/|\?|$)/.test(x.replace(/["']/g, '')))) return 'branches change through your pushes and pull requests, never through gh api';
+      // and a feature branch named in any other call
       if (a === 'api' && otherFeatureBranches(w, command, env).length) return 'a feature branch (factory/feature-*) is not yours to change through gh api';
       if (role !== 'dev' && /^pr (create|edit)/.test(sub)) return `as ${role} you don't open or edit pull requests`;
     }

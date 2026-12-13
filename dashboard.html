@@ -2068,12 +2068,13 @@ function findingHtml(f, key, extra = '', actionsHtml = '') {
 /** The project's gates, run by the factory on the commits QA tests (gates.mjs): one line each, a failure's output. */
 function gatesSection(g) {
   if (!g) return '';
-  const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s` : `${Math.round(ms / 1000)}s`);
-  const status = (x) => (x.ok ? (x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`);
+  // as gates.mjs → gateStatus says it
+  const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s` : `${Math.round(ms / 1000)}s`);
+  const status = (x) => `${x.ok ? (x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`} in ${secs(x.ms)}`;
   return `<section class="block"><h3>Gates <span class="${g.ok ? 'ok' : 'bad'}">${g.ok ? 'passed' : 'failed'}</span><span class="muted">run by the factory · ${when(g.at)}</span></h3>
     ${g.error ? `<p class="prose">${esc(g.error)}</p>${g.tail ? `<pre class="code">${esc(g.tail)}</pre>` : ''}` : ''}
     <ul class="criteria">${(g.results || []).map((x) => `<li>${x.ok ? icon(x.flaky ? 'alert' : 'check-circle', x.flaky ? 'warn' : 'ok') : icon('x-circle', 'bad')}<b>${esc(shortRepo(x.repo))} · ${esc(x.name)}</b>
-      <p><span class="mono">${esc(x.run)}</span> · ${status(x)} in ${secs(x.ms)}</p>${x.tail ? `<pre class="code">${esc(x.tail)}</pre>` : ''}</li>`).join('')}</ul></section>`;
+      <p><span class="mono">${esc(x.run)}</span> · ${status(x)}</p>${x.tail ? `<pre class="code">${esc(x.tail)}</pre>` : ''}</li>`).join('')}</ul></section>`;
 }
 
 function qaTab(j) {

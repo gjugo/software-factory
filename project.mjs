@@ -13,7 +13,7 @@ import { createExplorer } from './explore.mjs';
 import { allLanded, approveTogether, builtTogether, baseCheck, baseOf as featureBaseOf, conflictFix, createFeatureBranches, deleteEmptyFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal, syncFeatureBranches } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
-import { gateFailure, gatesCurrent, gatesFor, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates } from './gates.mjs';
 import { createMachines } from './machines.mjs';
 import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, gatesBlock, gateSteps, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
@@ -465,7 +465,7 @@ export function createProject(initialDef, ctx) {
       QA_BRIEF: projectFile('brief.md', 'qa-brief.md'), SECURITY_RULES: read('security-rules.md'), SECURITY_BASELINE: projectFile('security-baseline.md', 'security-baseline.md'),
       SECURITY_NOTES: projectFile('security.md') || '(not described yet: work out what the app is from its code)', STACK: stack,
       FILE_WHERE: d.issues.mode === 'all' ? `any of ${issueRepos(d).join(', ')}: give each new issue a "repo" (the one whose code it mostly changes).` : `${d.issues.repo} (every issue goes there).`,
-      QA_GATES: gateSteps(d.runtime?.gates).qa, DEV_GATES: gateSteps(d.runtime?.gates).dev,
+      ...gateSteps(d.runtime?.gates), // QA_GATES, DEV_GATES
       PREVIEW_INDEX: ctx.preview.index, MACHINES: `${ctx.agentIndex(config.agents[0])}–${ctx.agentIndex(config.agents.at(-1))}`, LOCALS: d.repos.map((r) => `${r.name}: ${localPath(r) ?? '(none)'}`).join('; '),
     };
   }
@@ -500,9 +500,26 @@ export function createProject(initialDef, ctx) {
         else {
           await cleanBranches(o.agent, log);
           cwd = await machines.prepare(o.agent, o.plan ?? {}, (t) => log.push('system', t));
-          // Work the factory does itself on the prepared machine before the session (QA: the gates). true: it ended the
-          // run (handled already, as `before` does); else text for the prompt.
-          if (o.prepared) pre = await o.prepared({ cwd, index, log, r });
+          // Work the factory does itself on the prepared machine before the session (QA: the gates), its output in the
+          // session's terminal. true: it ended the run (handled already, as `before` does); else text for the prompt.
+          if (o.prepared) {
+            // Stop, a closed issue or the factory stopping kills this work as it would the session
+            const stop = new AbortController();
+            r.handle = { kill: () => stop.abort() };
+            const note = (t, now = t) => {
+              log.push('system', t);
+              r.term.note(t);
+              r.now = { text: now };
+              changed(false);
+            };
+            const out = (t) => r.term.write(t.replace(/\r?\n/g, '\r\n'));
+            try {
+              pre = await o.prepared({ cwd, index, log, note, out, signal: stop.signal });
+            } finally {
+              r.handle = null;
+              r.now = null;
+            }
+          }
           if (pre === true) aborted = true;
         }
         if (!aborted) {
@@ -1298,7 +1315,7 @@ export function createProject(initialDef, ctx) {
    * Red: back to the developer with the output, and no QA session (true ends the run). Green: their results for QA's
    * task. The same commits as a green run before (a QA retry) aren't run again.
    */
-  async function qaGates(job, agent, { cwd, index, log, r }) {
+  async function qaGates(job, agent, { cwd, index, log, note, out, signal }) {
     const rt = def().runtime;
     const gates = gatesFor(rt, new Set(job.prs.map((p) => repoOf(p.repo)?.name)));
     if (!gates.length) return '';
@@ -1306,31 +1323,21 @@ export function createProject(initialDef, ctx) {
       log.push('system', '── gates: they passed on these same commits before, not run again');
       return gatesBlock(job.gates, true);
     }
-    const stop = new AbortController();
-    r.handle = { kill: () => stop.abort() }; // Stop, a closed issue or the factory stopping: while the gates run, they are the run
     job.why = `the factory is running the gates, then ${agent} tests it`;
-    const note = (t) => {
-      log.push('system', t);
-      r.term.note(t);
-      r.now = { text: `Gates: ${t.replace(/^── (gate )?/, '')}` };
-      changed(false);
-    };
-    const run = await runGates({
-      rt, gates, work: cwd, rel: layout(def()).rel, signal: stop.signal, note,
-      env: { ...process.env, ...machines.env(agent, index), CI: 'true' }, // CI: no prompts, nobody to answer them
-      out: (t) => r.term.write(t.replace(/\r?\n/g, '\r\n')),
-    }).finally(() => {
-      r.handle = null;
-      r.now = null;
-    });
+    const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, signal, out, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
     if (run.stopped) return true; // whoever stopped it has moved the job
     job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map((x) => ({ ...x, tail: redact(x.tail) })) };
     if (run.ok) return gatesBlock(job.gates, false);
     activity(`the gates failed on ${ref(job)}: ${run.error ?? run.results.filter((x) => !x.ok).map((x) => `${x.repo} · ${x.name}`).join(', ')}`);
-    job.round += 1;
-    if (job.round > config.maxFixRounds) needsYou(job, `the gates failed (${job.round} failed rounds of QA and gates)`);
-    else sendToFix(job, gateFailure(job.gates));
+    failedRound(job, 'the gates failed', gateFailure(job.gates));
     return true;
+  }
+
+  /** A failed round (QA's verdict or a red gate): back to the developer, or to you after config.maxFixRounds of them. */
+  function failedRound(job, what, why) {
+    job.round += 1;
+    if (job.round > config.maxFixRounds) needsYou(job, `${what}: ${job.round} failed rounds`);
+    else sendToFix(job, why);
   }
 
   async function afterQa(job, agent, res, report, shots) {
@@ -1378,11 +1385,9 @@ export function createProject(initialDef, ctx) {
       if (config.autoMerge && !DRY) return mergeAll(job);
       return needsYou(job, 'QA passed: approve to merge');
     }
-    job.round += 1;
-    if (job.round > config.maxFixRounds) return needsYou(job, `QA failed ${job.round} times`);
     const problems = (report.problems ?? []).map((p) => `- ${p.repo ?? ''}: ${p.what}${p.fix ? ` → ${p.fix}` : ''}`);
     const sec = blocking.map((f) => `- [${f.severity}] ${f.title} (${f.location}): ${f.fix ?? ''}\n  Reproduction: ${f.reproduction ?? ''}`);
-    sendToFix(job, [`QA round ${round} failed: ${report.summary ?? ''}`, problems.length ? `Problems:\n${problems.join('\n')}` : '', sec.length ? `Blocking security findings:\n${sec.join('\n')}` : '', `The full report: ${path.join(local, 'report.md')}`].filter(Boolean).join('\n\n'));
+    failedRound(job, 'QA failed', [`QA round ${round} failed: ${report.summary ?? ''}`, problems.length ? `Problems:\n${problems.join('\n')}` : '', sec.length ? `Blocking security findings:\n${sec.join('\n')}` : '', `The full report: ${path.join(local, 'report.md')}`].filter(Boolean).join('\n\n'));
   }
 
   const SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info'];

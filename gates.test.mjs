@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gateFailure, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
 import { createProject } from './project.mjs';
 import { validateRuntime } from './projects.mjs';
 import { gateSteps } from './prompts.mjs';
@@ -65,7 +65,7 @@ test('install first, then each gate in its repo’s folder; a gate failing once 
   const run = await runGates({ rt, gates, work, rel: { api: '', web: 'web' }, env: process.env, note: (l) => notes.push(l) });
   assert.equal(run.ok, true);
   assert.deepEqual(run.results.map((x) => [x.name, x.ok, x.flaky]), [['where', true, false], ['flaky', true, true]]);
-  assert.ok(notes.some((l) => /flaky/.test(l)));
+  assert.ok(notes.some((l) => /web · flaky: passed on a second run \(flaky\) in \d+s/.test(l)));
 
   const broken = await runGates({ rt: { install: [{ run: 'echo no network; exit 7' }] }, gates, work, rel: {}, env: process.env });
   assert.deepEqual([broken.ok, broken.results.length], [false, 0]);
@@ -90,6 +90,11 @@ test('a stopped run kills the gate at once and says so', async (t) => {
   assert.ok(Date.now() - started < 5000);
 });
 
+test('a gate gets no credential the factory holds, and the machine’s own variables', () => {
+  const env = gateEnv({ PATH: '/bin', JAVA_HOME: '/jdk', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', AWS_SECRET_ACCESS_KEY: 's', NPM_TOKEN: 'n', DB_PASSWORD: 'p' }, { FACTORY_TEST_DB: 'shop-test-ana' });
+  assert.deepEqual(env, { PATH: '/bin', JAVA_HOME: '/jdk', FACTORY_TEST_DB: 'shop-test-ana', CI: 'true' });
+});
+
 test('the gates of the changed repos; the same green commits are not run again', () => {
   const rt = { gates: [{ repo: 'api', name: 'a' }, { repo: 'web', name: 'w' }] };
   assert.deepEqual(gatesFor(rt, new Set(['web'])).map((g) => g.name), ['w']);
@@ -101,11 +106,11 @@ test('the gates of the changed repos; the same green commits are not run again',
 
 test('with gates, neither QA nor the developer is told to run them in full; without, both run the repos’ gates', () => {
   const none = gateSteps(undefined);
-  assert.match(none.qa, /Run each changed repo's gates/);
-  assert.match(none.dev, /run each changed repo's gates on the final code/);
+  assert.match(none.QA_GATES, /Run each changed repo's gates/);
+  assert.match(none.DEV_GATES, /run each changed repo's gates on the final code/);
   const some = gateSteps([{ repo: 'api', name: 'unit', run: 'npm test' }]);
-  assert.match(some.qa, /The factory ran the project's gates \(api · unit: npm test\)[\s\S]*Don't run them again/);
-  assert.match(some.dev, /The factory runs the project's gates \(api · unit: npm test\) on your pushed commit before QA/);
+  assert.match(some.QA_GATES, /The factory ran the project's gates \(api · unit: npm test\)[\s\S]*Don't run them again/);
+  assert.match(some.DEV_GATES, /The factory runs the project's gates \(api · unit: npm test\) on your pushed commit before QA/);
 });
 
 // ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
@@ -168,7 +173,7 @@ test('green gates go into QA’s task, and a retry on the same commits doesn’t
   p.pickWork('bruno')();
   await until(() => fs.existsSync(ran) && !job().run);
   const prompt = fs.readFileSync(ran, 'utf8');
-  assert.match(prompt, /The factory ran the gates on the commits you test, and they passed:\n- api · unit \(`echo run >> gate-runs; echo all good`\): passed/);
+  assert.match(prompt, /The factory ran the gates on the commits you test, and they passed:\n- api · unit \(`echo run >> gate-runs; echo all good`\): passed in \d+s/);
   const [runDir] = fs.readdirSync(ctx.dirs.runs);
   assert.match(fs.readFileSync(path.join(ctx.dirs.runs, runDir, 'system.md'), 'utf8'), /3\. The factory ran the project's gates \(api · unit: .*\) on the commits you test/);
   assert.equal(job().gates.ok, true);

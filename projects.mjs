@@ -116,6 +116,8 @@ export function runtimeEnv(def, agent, index) {
 // ---------- validation ----------
 
 const isStr = (v, max = 2000) => typeof v === 'string' && v.length <= max;
+/** A relative path that stays inside its folder: no leading /, no .. segment. */
+const inside = (p) => isStr(p, 200) && !p.startsWith('/') && !p.split('/').includes('..');
 
 /** Problems with a project definition (without its runtime), as sentences; [] when it is fine. */
 export function validateProject(def) {
@@ -182,7 +184,7 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
   if (rt.start && !(rt.services ?? []).length) e.push('start needs at least one service (its port is how the factory knows it is up)');
   for (const i of rt.install ?? []) {
     if (!isStr(i.run, 1000) || !i.run.trim()) e.push('install: each step needs a command');
-    if (i.cwd != null && (!isStr(i.cwd, 200) || i.cwd.split('/').includes('..') || i.cwd.startsWith('/'))) e.push(`install: cwd "${i.cwd}" must be a path inside the work folder`);
+    if (i.cwd != null && !inside(i.cwd)) e.push(`install: cwd "${i.cwd}" must be a path inside the work folder`);
   }
   // Run by the factory on the commit QA tests (gates.mjs): a command that exits non-zero on a failure, in a folder of its repo.
   const gateNames = new Set();
@@ -193,7 +195,7 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
     else if (gateNames.has(`${g.repo}/${g.name}`)) e.push(`${what}: two gates have this name`);
     gateNames.add(`${g.repo}/${g.name}`);
     if (!isStr(g.run, 1000) || !g.run.trim()) e.push(`${what}: needs a command`);
-    if (g.cwd != null && (!isStr(g.cwd, 200) || g.cwd.split('/').includes('..') || g.cwd.startsWith('/'))) e.push(`${what}: cwd "${g.cwd}" must be a path inside the repo`);
+    if (g.cwd != null && !inside(g.cwd)) e.push(`${what}: cwd "${g.cwd}" must be a path inside the repo`);
     if (g.minutes != null && (!Number.isInteger(g.minutes) || g.minutes < 1 || g.minutes > 120)) e.push(`${what}: minutes between 1 and 120`);
     for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'cwd', 'minutes'].includes(k)) e.push(`${what}: unknown field "${k}"`);
   }

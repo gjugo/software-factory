@@ -9,6 +9,7 @@ import { fenced } from './util.mjs';
 
 export const GATE_MINUTES = 30;
 const TAIL_LINES = 80;
+const TAIL_BYTES = 32_768;
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 /**
@@ -18,8 +19,7 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_000, onOutput = () => {}, signal } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
-    let tail = [];
-    let partial = '';
+    let buf = ''; // the end of the output: only its last lines are kept
     let timedOut = false;
     const p = spawn('bash', ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const kill = () => {
@@ -33,33 +33,40 @@ export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_00
       timedOut = true;
       kill();
     }, timeoutMs);
-    const onAbort = () => kill();
-    signal?.addEventListener('abort', onAbort, { once: true });
-    const take = (d) => {
-      const text = String(d);
+    signal?.addEventListener('abort', kill, { once: true });
+    const take = (text) => {
       onOutput(text);
-      const lines = (partial + text.replace(ANSI, '').replace(/\r/g, '')).split('\n');
-      partial = lines.pop();
-      tail = [...tail, ...lines].slice(-TAIL_LINES);
+      buf = (buf + text).slice(-TAIL_BYTES);
     };
-    p.stdout.on('data', take);
-    p.stderr.on('data', take);
+    for (const s of [p.stdout, p.stderr]) {
+      s.setEncoding('utf8');
+      s.on('data', take);
+    }
     let settled = false;
     const done = (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (partial) tail = [...tail, partial].slice(-TAIL_LINES);
-      resolve({ code, tail: tail.join('\n'), ms: Date.now() - started, timedOut, stopped: !!signal?.aborted });
+      signal?.removeEventListener('abort', kill);
+      const tail = buf.replace(ANSI, '').replace(/\r/g, '').replace(/\n$/, '').split('\n').slice(-TAIL_LINES).join('\n');
+      resolve({ code, tail, ms: Date.now() - started, timedOut, stopped: !!signal?.aborted });
     };
     p.on('error', (err) => {
-      tail.push(cwd && !fs.existsSync(cwd) ? `the folder ${cwd} doesn't exist` : err.message); // spawn says only "bash ENOENT"
-
+      buf += cwd && !fs.existsSync(cwd) ? `the folder ${cwd} doesn't exist` : err.message; // spawn says only "bash ENOENT"
       done(-1);
     });
     p.on('close', (code) => done(code ?? -1));
   });
+}
+
+// What a gate never gets from the factory's environment: the PR's code runs outside the guard, so no credential the
+// factory itself holds (GitHub, Anthropic, cloud) may reach it. Builds keep the rest (PATH, JAVA_HOME, DOCKER_HOST…).
+const SECRET_ENV = /^(ANTHROPIC_|CLAUDE|OPENAI_|GH_|GITHUB_|AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|AZURE_|NPM_TOKEN|OP_)|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_KEY$|^KEY$/i;
+
+/** The environment gates run with: the factory's, minus anything that looks like a credential, then the machine's. */
+export function gateEnv(base, machine) {
+  const env = Object.fromEntries(Object.entries(base).filter(([k]) => !SECRET_ENV.test(k)));
+  return { ...env, ...machine, CI: 'true' }; // CI: no prompts, nobody to answer them
 }
 
 /** The gates that apply to a change: those of the repos it touched (their names). */
@@ -84,30 +91,29 @@ export async function runGates({ rt, gates, work, rel, env, out = () => {}, note
   const results = [];
   for (const g of gates) {
     const cwd = path.join(work, rel[g.repo] ?? g.repo, g.cwd ?? '');
-    const timeoutMs = (g.minutes ?? GATE_MINUTES) * 60_000;
-    let flaky = false;
-    let r;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      note(`── gate ${g.repo} · ${g.name}${attempt > 1 ? ' (again: it failed once)' : ''}: ${g.run}`);
-      r = await runCommand(g.run, { cwd, env, timeoutMs, onOutput: out, signal });
-      if (r.stopped) return { ok: false, stopped: true, results };
-      if (r.code === 0) {
-        flaky = attempt > 1;
-        break;
-      }
-      if (r.timedOut) break; // a second run would take as long again
-    }
-    const ok = r.code === 0;
-    note(`${ok ? '✓' : '✗'} ${g.repo} · ${g.name} ${ok ? (flaky ? 'passed the second time (flaky)' : 'passed') : r.timedOut ? `timed out after ${g.minutes ?? GATE_MINUTES} min` : `failed (exit ${r.code})`} in ${Math.round(r.ms / 1000)}s`);
-    results.push({ repo: g.repo, name: g.name, run: g.run, ok, flaky, exit: r.code, ms: r.ms, timedOut: r.timedOut, tail: ok ? '' : r.tail });
+    const attempt = (again) => {
+      note(`── gate ${g.repo} · ${g.name}${again ? ' (again: it failed once)' : ''}: ${g.run}`);
+      return runCommand(g.run, { cwd, env, timeoutMs: (g.minutes ?? GATE_MINUTES) * 60_000, onOutput: out, signal });
+    };
+    let r = await attempt(false);
+    // a timeout isn't run again: the second run would take as long
+    const retried = r.code !== 0 && !r.timedOut && !r.stopped;
+    if (retried) r = await attempt(true);
+    if (r.stopped) return { ok: false, stopped: true, results };
+    const x = { repo: g.repo, name: g.name, run: g.run, ok: r.code === 0, flaky: retried && r.code === 0, exit: r.code, ms: r.ms, timedOut: r.timedOut, tail: r.code === 0 ? '' : r.tail };
+    note(`${x.ok ? '✓' : '✗'} ${g.repo} · ${g.name}: ${gateStatus(x)}`);
+    results.push(x);
   }
   return { ok: results.every((x) => x.ok), results };
 }
 
 const secs = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s` : `${Math.round(ms / 1000)}s`);
 
-/** One line per gate, for the prompt and the dashboard: "api · unit ✓ (4m12s)". */
-export const gateLines = (results) => results.map((x) => `- ${x.repo} · ${x.name} (\`${x.run}\`): ${x.ok ? (x.flaky ? 'passed on a second run (flaky: look at why)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`}, ${secs(x.ms)}`).join('\n');
+/** How a gate went, for the terminal and QA's task (dashboard.html → gatesSection says it the same way). */
+export const gateStatus = (x) => `${x.ok ? (x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`} in ${secs(x.ms)}`;
+
+/** One line per gate, for QA's task: "- api · unit (`npm test`): passed in 4m12s". */
+export const gateLines = (results) => results.map((x) => `- ${x.repo} · ${x.name} (\`${x.run}\`): ${gateStatus(x)}`).join('\n');
 
 /** What the developer is sent back with when a gate (or the install before them) failed. */
 export function gateFailure(run) {

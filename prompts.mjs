@@ -161,14 +161,14 @@ export function continueTask(job, why, resumed, parent) {
 export function gateSteps(gates) {
   if (!gates?.length) {
     return {
-      dev: "Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.",
-      qa: "Run each changed repo's gates as its CLAUDE.md says (E2E when the change calls for it).",
+      DEV_GATES: "Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.",
+      QA_GATES: "Run each changed repo's gates as its CLAUDE.md says (E2E when the change calls for it).",
     };
   }
   const list = gates.map((g) => `${g.repo} · ${g.name}: ${g.run}`).join('; ');
   return {
-    dev: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed) and fix what you broke. The factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with its output: run one in full yourself only when your change could break it in ways the tests of what you changed don't show.`,
-    qa: `The factory ran the project's gates (${list}) on the commits you test before your session; your task has their results. Don't run them again: to look into something, run the single test. Run what they don't cover: the E2E specs the change calls for, and anything a changed repo's CLAUDE.md asks for that the list leaves out.`,
+    DEV_GATES: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed) and fix what you broke. The factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with its output: run one in full yourself only when your change could break it in ways the tests of what you changed don't show.`,
+    QA_GATES: `The factory ran the project's gates (${list}) on the commits you test before your session; your task has their results. Don't run them again: to look into something, run the single test. Run what they don't cover: the E2E specs the change calls for, and anything a changed repo's CLAUDE.md asks for that the list leaves out.`,
   };
 }
 

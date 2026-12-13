@@ -903,9 +903,12 @@ export function createProject(initialDef, ctx) {
     if (syncing.has(j.id)) return syncing.get(j.id);
     // not while its PRs are being opened: the feature's QA syncs it before testing
     if (!j.feature || !j.phases || DRY || !['phases', 'qa'].includes(j.column) || (j.run && !own) || ending.has(j.id) || opening.has(j.id)) return Promise.resolve(false);
+    // not while a phase lands on the branch: GitHub refuses a merge whose base moved under it
+    if (j.phases.some((p) => ending.has(phaseJob(j, p)?.id))) return Promise.resolve(false);
     const sync = (async () => {
       const conflicts = await syncFeatureBranches({ gh, repos: def().repos, feature: j.feature });
-      for (const [repo, x] of Object.entries(j.feature.repos)) if (x.syncError) log?.push('error', `✗ could not merge the default branch into ${j.feature.branch} in ${repo}: ${x.syncError}`);
+      // a plan filed before feature.repos was kept has none
+      for (const [repo, x] of Object.entries(j.feature.repos ?? {})) if (x.syncError) log?.push('error', `✗ could not merge the default branch into ${j.feature.branch} in ${repo}: ${x.syncError}`);
       changed();
       if (!conflicts.length || done(j) || !['phases', 'qa'].includes(j.column)) return false;
       const names = conflicts.map((r) => r.github).join(', ');
@@ -965,7 +968,8 @@ export function createProject(initialDef, ctx) {
       before: async (log) => {
         const parent = featureOf(job) && parentOf(job);
         if (!parent) return false;
-        await syncFeature(parent, { log });
+        // a sync that failed is no reason not to build: the branch is as it was
+        await syncFeature(parent, { log }).catch((err) => log.push('error', `✗ could not sync ${parent.feature.branch}: ${oneLine(err.message)}`));
         if (parent.column !== 'fixing') return false;
         move(job, 'ready', `waits: ${parent.feature.branch} is being fixed`);
         return true;
@@ -1376,6 +1380,8 @@ export function createProject(initialDef, ctx) {
    */
   async function mergeAll(job) {
     const feature = featureOf(job);
+    // a sync of the feature branch under way first: GitHub refuses a merge whose base moved under it
+    if (feature) await syncing.get(parentOf(job)?.id)?.catch(() => undefined);
     // a landing waits on (retryLandings) only while its checks run: any other stop, or an error, ends the wait
     const wait = job.landWait;
     delete job.landWait;
@@ -1843,6 +1849,8 @@ export function createProject(initialDef, ctx) {
       if (refused) throw new Error(refused);
       // its feature PRs being opened or marked ready: the fix would end on PRs whose state the job doesn't hold yet
       if (opening.has(job.id)) throw new Error("its feature's pull requests are being opened: try again in a moment");
+      // a sync's merge commit would land under the fix (counted as its push, or refusing it)
+      if (syncing.has(job.id)) throw new Error('the default branch is being merged into its feature branch: try again in a moment');
       const last = job.qa?.report?.problems?.map((p) => `- ${p.repo ?? ''}: ${p.what}`).join('\n');
       sendToFix(job, `The manager's note: ${b.note || '(none)'}${last ? `\n\nQA's last problems:\n${last}` : ''}`);
     },

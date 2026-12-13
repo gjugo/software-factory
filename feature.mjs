@@ -216,10 +216,15 @@ export async function syncFeatureBranches({ gh, repos, feature, now = Date.now()
     delete rec.syncError;
     try {
       if ((await gh.compare(r.github, r.defaultBranch, feature.branch)) === 0) await gh.fastForward(r.github, feature.branch, r.defaultBranch);
-      else if ((await gh.mergeInto(r.github, feature.branch, r.defaultBranch)) === 'conflict') {
-        rec.conflict ??= { at: now };
-        conflicts.push(r);
-        continue;
+      else {
+        const merged = await gh.mergeInto(r.github, feature.branch, r.defaultBranch);
+        if (merged === 'conflict') {
+          rec.conflict ??= { at: now };
+          conflicts.push(r);
+          continue;
+        }
+        // the merge commit is one more ahead: a count kept from before (featureGrew, the dashboard) stays true
+        if (merged === 'merged' && Number.isFinite(rec.ahead)) rec.ahead += 1;
       }
       rec.syncedAt = now;
       delete rec.conflict;

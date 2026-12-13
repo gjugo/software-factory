@@ -225,6 +225,15 @@ test('a feature branch with nothing of its own is fast-forwarded, never given a 
   assert.equal(feature.repos['o/web'].syncedAt, 5);
 });
 
+test('a merge commit counts one more ahead where a count is kept, so featureGrew does not read it as a fix', async () => {
+  const feature = { branch: FEATURE, repos: { 'o/web': { created: 1, ahead: 2 }, 'o/api': { created: 1 } } };
+  await syncFeatureBranches({ gh: fakeGh({ ahead: { 'o/web': 2, 'o/api': 1 }, merge: { 'o/web': 'merged', 'o/api': 'merged' } }), repos: def.repos, feature, now: 5 });
+  assert.equal(feature.repos['o/web'].ahead, 3);
+  assert.equal(feature.repos['o/api'].ahead, undefined);
+  await syncFeatureBranches({ gh: fakeGh({ ahead: { 'o/web': 3 }, merge: { 'o/web': 'up-to-date' } }), repos: def.repos, feature, now: 6 });
+  assert.equal(feature.repos['o/web'].ahead, 3);
+});
+
 test('a repo that fails to sync keeps its error and does not stop the others; a repo without the branch is skipped', async () => {
   const feature = { branch: FEATURE, repos: { 'o/web': { created: 1 } } };
   const gh = fakeGh({ ahead: { 'o/web': 1 }, failMerge: ['o/web'] });

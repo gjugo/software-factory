@@ -10,6 +10,7 @@ import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
 import { createExplorer } from './explore.mjs';
+import { approveTogether, baseCheck, baseOf as featureBaseOf, createFeatureBranches, featureBranch, featureReport, openFeaturePrs, phaseFeature } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
@@ -22,6 +23,7 @@ import { joinLines, oneLine, parseReport, slug } from './util.mjs';
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
 const TALK_MINUTES = 120; // and lasts at most this long in all
 const MAX_CONTINUES = 1; // times a build that stopped before its PR is sent back to finish, before it waits for you
+const LAND_WAIT_MS = 30 * 60_000; // a together-phase whose checks still run after QA lands on its own for this long
 const SOLO = SOLO_AGENTS;
 
 /**
@@ -37,7 +39,7 @@ export function createProject(initialDef, ctx) {
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const machines = createMachines({ project, home: HOME, factoryDir: FACTORY });
   const label = () => def().label;
-  const gh = createGithub({ label });
+  const gh = ctx.gh ?? createGithub({ label }); // ctx.gh: a test's fake
   const PLAN_LABEL = () => `${label()}:plan`; // plan first: you put it on an issue, or the CEO does at triage
   const NO_PLAN_LABEL = () => `${label()}:no-plan`; // you put it on an issue: built without a plan, whatever the CEO thinks
   const APPROVE_LABEL = () => `${label()}:plan-approved`; // you put it on an issue in Plan review: approved (the factory takes it off)
@@ -271,6 +273,7 @@ export function createProject(initialDef, ctx) {
       const filedSince = (j) => j.createdAt > listedAt;
       for (const j of Object.values(state.jobs)) if (filedSince(j)) next.get(j.repo)?.add(j.issue);
       openIssues = next;
+      retryLandings();
       for (const j of Object.values(state.jobs)) followPhases(j);
       for (const j of Object.values(state.jobs)) {
         // being merged or closed (whileEnding): its merge may close the issue first, and finish moves it
@@ -441,6 +444,8 @@ export function createProject(initialDef, ctx) {
     return {
       AGENT: o.agent, PROJECT: d.name, ISSUE_REPOS: issueRepos(d).join(', '), ISSUE_REPO: o.job?.repo ?? issueRepos(d)[0],
       ISSUE_REF: o.job ? `${o.job.repo}#${o.job.issue}` : '', ISSUE: o.job?.issue ?? '', BRANCH: o.job?.branch ?? '', WORKDIR: cwd, LABEL: label(),
+      // where its pull requests go: a together-phase's to the feature branch, any other's to the default branch
+      PR_BASE: o.job && featureOf(o.job) ? `the feature branch ${featureOf(o.job)}, never the default branch (gh pr create --base ${featureOf(o.job)})` : 'its default branch',
       REPOS: reposBlock(d, cwd),
       RUNTIME: runtimeBlock(d, {
         ports: p, db: dbNames(d, o.agent), env: runtimeEnv(d, o.agent, index),
@@ -485,7 +490,7 @@ export function createProject(initialDef, ctx) {
           await cleanBranches(o.agent, log);
           const cwd = await machines.prepare(o.agent, o.plan ?? {}, (t) => log.push('system', t));
           const images = await issueImages(o.job ? [o.job] : (o.issues ?? []), path.join(dir, 'issue-images'), log);
-          const env = { ...machines.env(o.agent, index), ...ctx.secretsFor(o.role), FACTORY_ROLE: o.role, FACTORY_ISSUE: String(o.job?.issue ?? ''), FACTORY_OUT: path.join(dir, 'out') };
+          const env = { ...machines.env(o.agent, index), ...ctx.secretsFor(o.role), FACTORY_ROLE: o.role, FACTORY_ISSUE: String(o.job?.issue ?? ''), FACTORY_OUT: path.join(dir, 'out'), FACTORY_BRANCH: o.job?.branch ?? '' };
           const files = { system: path.join(dir, 'system.md'), settings: path.join(dir, 'settings.json'), mcp: path.join(dir, 'mcp.json') };
           fs.writeFileSync(files.system, rolePrompt(FACTORY, o.template, promptVars(o, cwd, index, env)) + (DRY && o.role === 'dev' ? '\n\nDRY RUN: open every pull request as a draft (gh pr create --draft).\n' : ''));
           // Claude Code reports each step to /api/hooks/<token>; the guard checks every tool call before it's approved.
@@ -693,14 +698,18 @@ export function createProject(initialDef, ctx) {
     move(job, 'plan-review', `plan v${version} ready${q ? `: ${q} open question${q > 1 ? 's' : ''}` : ''}`);
   }
 
-  /** You approved the plan: the text as it stands now (yours, if you edited it on GitHub) is what gets built. */
-  function approvePlan(job, how) {
+  /**
+   * You approved the plan: the text as it stands now (yours, if you edited it on GitHub) is what gets built. A plan of
+   * two or more phases is built together on a feature branch (`together`, the default) or each phase on its own.
+   */
+  function approvePlan(job, how, { together = true } = {}) {
     job.plan.text = currentPlanText(job) ?? job.plan.text;
     job.plan.approved = { at: Date.now(), how }; // what was approved is job.plan.text: an edit after this clears it
     const phases = planPhases(job.plan.text);
     if (phases.length > 1 && !DRY) {
       job.phases = phases.map(({ n, title, dependsOn }) => ({ n, title, dependsOn, issue: null }));
-      move(job, 'phases', `plan v${job.plan.version} approved ${how}: filing its ${phases.length} phases as issues`);
+      if (together) job.feature = { branch: featureBranch(job), at: Date.now(), repos: {} };
+      move(job, 'phases', `plan v${job.plan.version} approved ${how}: ${together ? `creating ${job.feature.branch}, then ` : ''}filing its ${phases.length} phases as issues`);
       return void splitPlan(job);
     }
     if (phases.length > 1) activity(`dry run: would file ${ref(job)}'s ${phases.length} phases as issues; it is built as one`);
@@ -716,12 +725,27 @@ export function createProject(initialDef, ctx) {
   const splitting = new Set(); // job ids whose phases are being filed right now
   const phaseJob = (j, p) => (p.issue ? state.jobs[jobId(def(), j.repo, p.issue)] ?? null : null);
   const parentOf = (j) => (j.part ? state.jobs[jobId(def(), j.repo, j.part.of)] ?? null : null);
+  /** The feature branch a phase builds on and lands on (its plan was approved together), or null. */
+  const featureOf = (j) => phaseFeature(j, parentOf(j));
+  /** The branch the job's work starts from and its PRs target in repo `r`. */
+  const baseOf = (j, r) => featureBaseOf(j, parentOf(j), r);
 
-  /** Files the phases not filed yet, in order (each names the issues of the phases it depends on). */
+  /**
+   * Files the phases not filed yet, in order (each names the issues of the phases it depends on). Built together, the
+   * feature branch comes first, in every repo: a failure waits for you, and Try again creates the rest.
+   */
   async function splitPlan(job) {
     if (splitting.has(job.id)) return;
     splitting.add(job.id);
     try {
+      if (job.feature) {
+        try {
+          await createFeatureBranches({ gh, repos: def().repos, feature: job.feature });
+        } catch (err) {
+          changed();
+          return needsYou(job, `could not create the feature branch ${job.feature.branch}: ${oneLine(err.message, 200)}. Try again creates the rest`);
+        }
+      }
       const phases = planPhases(job.plan.text);
       const total = job.phases.length;
       // what the plan's issue itself waits for ("Depends on #N" on it) holds its first phases back too
@@ -746,8 +770,11 @@ export function createProject(initialDef, ctx) {
         activity(`${ref(child)} filed: phase ${p.n} of ${total} of ${ref(job)}`);
       }
       const list = job.phases.map((p) => `- #${p.issue}: phase ${p.n}, ${p.title}`).join('\n');
-      gh.comment(job.repo, job.issue, `Plan v${job.plan.version} approved ${job.plan.approved.how}. It is built in ${total} phases, one issue each:\n\n${list}\n\nThis issue closes when all of them are merged.\n\n${footer('Posted')}`).catch((err) => activity(`${ref(job)}: could not post the phases: ${oneLine(err.message, 160)}`));
-      move(job, 'phases', `built in ${total} phases: ${job.phases.map((p) => `#${p.issue}`).join(', ')}`);
+      const how = job.feature
+        ? `Each phase is built from the feature branch \`${job.feature.branch}\` (in every repo) and lands there after its own QA, not on the default branch. When every phase has landed, the factory opens one pull request per changed repo from that branch, tests the whole feature once more, and it is merged on your approval. This issue closes then.`
+        : 'This issue closes when all of them are merged.';
+      gh.comment(job.repo, job.issue, `Plan v${job.plan.version} approved ${job.plan.approved.how}. It is built in ${total} phases, one issue each:\n\n${list}\n\n${how}\n\n${footer('Posted')}`).catch((err) => activity(`${ref(job)}: could not post the phases: ${oneLine(err.message, 160)}`));
+      move(job, 'phases', `built in ${total} phases${job.feature ? ` on ${job.feature.branch}` : ''}: ${job.phases.map((p) => `#${p.issue}`).join(', ')}`);
     } catch (err) {
       const filed = job.phases.filter((p) => p.issue).length;
       needsYou(job, `could not file the plan's phases as issues (${filed} of ${job.phases.length} filed): ${oneLine(err.message, 160)}. Try again files the rest`);
@@ -765,7 +792,17 @@ export function createProject(initialDef, ctx) {
     }
     const kids = j.phases.map((p) => [p, phaseJob(j, p)]);
     for (const [p, k] of kids) if (k?.column === 'merged') p.merged = true; // a merged phase leaves the board after a week
-    if (kids.every(([p]) => p.merged)) {
+    if (j.feature) {
+      // landed on the feature branch: the parent says how far it is, and opens the feature's PRs when all are in
+      const landed = j.phases.filter((p) => p.merged).length;
+      if (j.column === 'phases' && landed === j.phases.length) return void openFeature(j);
+      const status = `${landed} of ${j.phases.length} phases landed on ${j.feature.branch}`;
+      if (j.column === 'phases' && landed && j.why !== status) {
+        j.why = status;
+        changed();
+      }
+      if (landed === j.phases.length) return; // the feature's PRs are open: the parent is an ordinary job now
+    } else if (kids.every(([p]) => p.merged)) {
       const list = j.phases.map((p) => `#${p.issue}`).join(', ');
       return void whileEnding(j, () => finish(j, 'merged', `Closed by the software factory: every phase of the plan is merged (${list}).`, `every phase is merged: ${list}`)).catch((err) => activity(`${ref(j)}: could not close it: ${oneLine(err.message, 160)}`));
     }
@@ -775,6 +812,36 @@ export function createProject(initialDef, ctx) {
     // a phase built on it would build on code that never landed: it waits for you too ("Depends on" holds only while open)
     for (const [p, k] of kids) if (k && !k.run && ['ready', 'blocked'].includes(k.column) && p.dependsOn.includes(n)) needsYou(k, `phase ${n} (#${issue}), which it builds on, was closed without being merged`);
     if (j.column === 'phases') needsYou(j, `phase ${n} (#${issue}) was closed without being merged, so the plan can't finish: close this issue to end it here (its open phases close with it)`);
+  }
+
+  const opening = new Set(); // parents whose feature PRs are being opened right now
+
+  /**
+   * Every phase of a plan built together has landed: one PR per repo whose feature branch is ahead of its default
+   * branch (ones already open are found, not opened twice), and the parent becomes an ordinary job in QA: the whole
+   * feature tested once, then approved and merged like any issue.
+   */
+  async function openFeature(j) {
+    if (opening.has(j.id) || DRY) return;
+    opening.add(j.id);
+    try {
+      const phases = j.phases.map((p) => {
+        const k = phaseJob(j, p);
+        return { ...p, prs: k?.prs ?? [], summary: k?.devSummary ?? '' };
+      });
+      const prs = await openFeaturePrs({ gh, def: def(), parent: j, phases });
+      if (j.column !== 'phases') return; // closed or stopped meanwhile
+      const branch = j.feature.branch;
+      if (!prs.length) return needsYou(j, `every phase landed on ${branch}, but it has no commits ahead of the default branch in any repo: nothing to merge. Close this issue`);
+      Object.assign(j, { branch, prs, ...featureReport(phases), round: 0, qa: null, qaRetries: 0, reviewMissing: [], fixKind: null, assumptions: [], decisions: [], mergeOrder: null });
+      activity(`${ref(j)}: every phase landed on ${branch}; opened ${prs.map(refOf).join(', ')}`);
+      move(j, 'qa', `every phase landed on ${branch}: the whole feature waits for QA`);
+      startDigest(j);
+    } catch (err) {
+      if (j.column === 'phases') needsYou(j, `every phase landed on ${j.feature.branch}, but its pull requests could not be opened: ${oneLine(err.message, 200)}. Try again opens the rest`);
+    } finally {
+      opening.delete(j.id);
+    }
   }
 
   /**
@@ -799,18 +866,18 @@ export function createProject(initialDef, ctx) {
   // ---------- build ----------
 
   function startBuild(job, agent) {
-    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null });
+    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null, baseSentBack: false, landWait: null });
     move(job, 'building', `${agent} is building it`);
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job, parentOf(job)),
-      plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: base(r) }])),
+      plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: `origin/${baseOf(job, r)}` }])),
       after: (res, report) => afterDev(job, agent, res, report, 'build'),
     });
   }
 
   async function findPrs(job) {
     const lists = await Promise.all(def().repos.map((r) => gh.prsForBranch(r.github, job.branch)));
-    return def().repos.flatMap((r, i) => lists[i].filter((p) => p.state === 'OPEN' || p.state === 'MERGED').map((p) => ({ repo: r.github, number: p.number, url: p.url, isDraft: p.isDraft, state: p.state })));
+    return def().repos.flatMap((r, i) => lists[i].filter((p) => p.state === 'OPEN' || p.state === 'MERGED').map((p) => ({ repo: r.github, number: p.number, url: p.url, isDraft: p.isDraft, state: p.state, base: p.baseRefName })));
   }
 
   /** After a build or a fix: what did the developer leave behind? */
@@ -854,6 +921,15 @@ export function createProject(initialDef, ctx) {
     if (gate) job.reviewMissing = gate.missing;
     // a QA fix round isn't gated, but a check it reports is no longer missing
     else if (job.reviewMissing?.length) job.reviewMissing = job.reviewMissing.filter((m) => missingChecks(job.devReview).includes(m));
+    // A together-phase's PRs go to the feature branch: one aimed elsewhere goes back once (with the review's send-back,
+    // if it has one), then waits for you. It never reaches QA, which would land it on the wrong branch.
+    const feature = featureOf(job);
+    const based = feature ? baseCheck(job, feature) : null;
+    if (based?.needsYou) return needsYou(job, based.needsYou);
+    if (based?.sendBack) {
+      job.baseSentBack = true;
+      return sendToFix(job, joinLines([based.sendBack, ...(gate?.sendBack ? ['', reviewSendBack(gate.missing)] : [])]), 'review');
+    }
     if (gate?.sendBack) return sendToFix(job, reviewSendBack(gate.missing), 'review');
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you
@@ -1020,13 +1096,13 @@ export function createProject(initialDef, ctx) {
     const withPr = new Set(job.prs.map((p) => repoOf(p.repo)?.name));
     launch({
       kind: 'qa', role: 'qa', template: 'qa', agent, job, prompt: qaTask(job, parentOf(job)),
-      plan: Object.fromEntries(def().repos.map((r) => [r.name, withPr.has(r.name) ? { branch: `qa/${job.branch}`, from: `origin/${job.branch}` } : { detach: base(r) }])),
+      plan: Object.fromEntries(def().repos.map((r) => [r.name, withPr.has(r.name) ? { branch: `qa/${job.branch}`, from: `origin/${job.branch}` } : { detach: `origin/${baseOf(job, r)}` }])),
       // A PR that conflicts with its base goes back for a merge before anyone tests it.
       before: async (log) => {
         for (const p of job.prs) {
           const v = await gh.prView(p.repo, p.number);
           if (v.mergeable === 'CONFLICTING') {
-            const b = repoOf(p.repo)?.defaultBranch ?? 'main';
+            const b = v.baseRefName || baseOf(job, repoOf(p.repo) ?? { defaultBranch: 'main' });
             log.push('system', `${p.repo}#${p.number} conflicts with ${b}: back to the developer first`);
             sendToFix(job, `${p.repo}#${p.number} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve the conflicts, run the gates again and push.`);
             return true;
@@ -1076,6 +1152,11 @@ export function createProject(initialDef, ctx) {
     }
 
     if (verdict === 'pass') {
+      // a together-phase lands on its feature branch without you; the gates refuse it as they would a merge
+      if (featureOf(job) && !DRY) {
+        delete job.landWait; // a new pass waits its own 30 minutes for its checks
+        return landPhase(job);
+      }
       if (config.autoMerge && !DRY) return mergeAll(job);
       return needsYou(job, 'QA passed: approve to merge');
     }
@@ -1128,23 +1209,59 @@ export function createProject(initialDef, ctx) {
     const rest = job.prs.filter((p) => !named.includes(p)).sort((a, b) => order.indexOf(repoOf(a.repo)?.name) - order.indexOf(repoOf(b.repo)?.name));
     return [...named, ...rest];
   }
+  /**
+   * Merges the job's PRs in order, each only while still mergeable, unchanged since QA and green, then closes the issue.
+   * A together-phase's PRs are merged into the feature branch only (it *lands*): the default branch gets the feature
+   * as a whole, from the parent.
+   */
   async function mergeAll(job) {
+    const feature = featureOf(job);
     for (const p of mergePlan(job)) {
       const v = await gh.prView(p.repo, p.number);
       const key = `${p.repo}#${p.number}`;
       if (v.state === 'MERGED') continue;
       if (v.state !== 'OPEN') return needsYou(job, `${key} is ${v.state.toLowerCase()}`);
-      const b = repoOf(p.repo)?.defaultBranch ?? 'main';
+      if (feature && v.baseRefName !== feature) return needsYou(job, `${key} targets ${v.baseRefName}, not the feature branch ${feature}: retarget it on GitHub, then retry QA`);
+      const b = v.baseRefName || baseOf(job, repoOf(p.repo) ?? { defaultBranch: 'main' });
       if (v.mergeable === 'CONFLICTING') return sendToFix(job, `${key} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve, run the gates and push.`);
       if (job.qaHeads?.[key] && job.qaHeads[key] !== v.headRefOid) return needsYou(job, `${key} changed after QA tested it: retry QA`);
       const checks = checksState(v);
-      if (checks === 'pending') return needsYou(job, `checks still running on ${key}: approve again when they are green`);
+      if (checks === 'pending') return feature ? waitForChecks(job, key) : needsYou(job, `checks still running on ${key}: approve again when they are green`);
       if (checks === 'red') return needsYou(job, `checks failed on ${key}: send it back, or fix the checks`);
       if (DRY) return needsYou(job, `dry run: would merge ${key} now`);
       await gh.prMerge(p.repo, p.number);
-      activity(`merged ${key}`);
+      activity(`${feature ? `landed ${key} on ${feature}` : `merged ${key}`}`);
     }
-    await finish(job, 'merged', `Merged by the software factory after QA and the manager's approval: ${job.prs.map((p) => p.url).join(', ')}`, 'merged and closed');
+    const urls = job.prs.map((p) => p.url).join(', ');
+    if (!feature) return finish(job, 'merged', `Merged by the software factory after QA and the manager's approval: ${urls}`, 'merged and closed');
+    job.landed = { branch: feature, at: Date.now() };
+    delete job.landWait;
+    const parent = parentOf(job);
+    await finish(job, 'merged', `Landed on \`${feature}\` (not on the default branch yet) by the software factory after QA: ${urls}. The whole feature reaches the default branch with ${parent ? `#${parent.issue}` : 'its plan'}, once every phase has landed.`, `landed on ${feature}`);
+  }
+
+  /** A together-phase passed QA: it lands on the feature branch now, or waits where mergeAll's gates put it. */
+  function landPhase(job) {
+    return whileEnding(job, () => mergeAll(job));
+  }
+
+  /**
+   * A together-phase passed QA, but its checks still run: it lands on its own when they turn green (each poll tries
+   * again, see retryLandings), for up to 30 minutes; after that it waits for your Approve.
+   */
+  function waitForChecks(job, key) {
+    job.landWait ??= { since: Date.now() };
+    if (Date.now() - job.landWait.since < LAND_WAIT_MS) return needsYou(job, `checks still running on ${key}: it lands on ${featureOf(job)} on its own when they are green`);
+    delete job.landWait;
+    return needsYou(job, `checks still running on ${key} after 30 minutes: approve to land it when they are green`);
+  }
+
+  /** Each poll: together-phases waiting for their checks try to land again. */
+  function retryLandings() {
+    for (const j of Object.values(state.jobs)) {
+      if (!j.landWait || j.column !== 'needs-you' || j.qa?.verdict !== 'pass' || settled(j)) continue;
+      landPhase(j).catch((err) => activity(`${ref(j)}: could not land it: ${oneLine(err.message, 160)}`));
+    }
   }
 
   // ---------- finished branches ----------
@@ -1397,7 +1514,8 @@ export function createProject(initialDef, ctx) {
       project: { ...d, issueRepos: issueRepos(d), childRepos: childRepos(d).map((r) => r.name), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
-      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
+      // plan.phaseCount: the approve dialog offers "together" for a plan of 2+ phases, naming its featureBranch
+      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, ...(j.plan?.text && j.column === 'plan-review' && { plan: { ...j.plan, phaseCount: planPhases(j.plan.text).length, featureBranch: featureBranch(j) } }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
       chat: recentChat(state.chat, 40),
       audits: state.audits,
       activity: state.activity.slice(0, 60),
@@ -1471,10 +1589,13 @@ export function createProject(initialDef, ctx) {
       // A refused merge puts the card back where it was, often with the same reason: answer with it so the click shows.
       if (job.column !== 'merged') return { notice: `Merge stopped: ${job.why}${job.column === 'fixing' ? ' (sent back to the developer)' : ''}` };
     },
+    // together (a plan of 2+ phases): built on one feature branch and merged as one (true, the default), or each phase
+    // on its own (false)
     'POST /api/jobs/:n/approve-plan': (b, job) => {
+      const together = approveTogether(b);
       if (job.run || job.column !== 'plan-review') throw new Error('no plan waits for approval');
-      activity(`${ref(job)}: plan approved by you`);
-      approvePlan(job, 'on the dashboard');
+      activity(`${ref(job)}: plan approved by you${together ? '' : ', each phase on its own'}`);
+      approvePlan(job, 'on the dashboard', { together });
     },
     'POST /api/jobs/:n/revise-plan': (b, job) => {
       // Not once there are pull requests: a new plan would have them rebuilt from scratch on the same branch.
@@ -1550,6 +1671,8 @@ export function createProject(initialDef, ctx) {
     'POST /api/jobs/:n/retry': async (b, job) => {
       if (job.run) throw new Error('a session is running');
       if (job.phases) {
+        // the feature's PRs are open: they are what is tested (QA of the whole feature)
+        if (job.feature && job.prs.length) return move(job, 'qa', 'the whole feature again, at your request');
         // a plan built in phases is never built itself: filing the rest, or waiting for them again
         move(job, 'phases', 'its phases again, at your request');
         return followPhases(job);

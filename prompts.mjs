@@ -51,16 +51,28 @@ const planBlock = (job, parent) => {
   if (!p?.approved) return '';
   const images = p.images ?? [];
   const departures = 'where you have to depart from it, say so and why under "### Deviations from the approved plan" in each PR body. An open question it still lists was left to you by the approval: take its recommended option.';
+  const feature = part && parent.feature?.branch;
   return joinLines([
     part
       ? `This issue is phase ${part.n} of ${part.total} of the plan the manager approved on #${part.of} (v${p.version}), so the plan is the agreed design. This issue covers phase ${part.n} only ("${part.title}"): the other phases are their own issues, built before or after it. The whole plan follows for the design the phases share. Follow it for this phase; ${departures}`
       : `The approved plan (v${p.version}): the manager approved it on the issue, so it is the agreed design. Follow it, every phase of it; ${departures}`,
+    feature ? `The plan is built together on the feature branch ${feature}: this phase's pull requests target ${feature}, not the default branch, and the phases that landed before it are already in that branch. After its QA it lands there; the whole feature reaches the default branch later, as one.` : '',
     '',
     p.text,
     ...(images.length ? ['', 'Its images (look at each with the Read tool; a mockup shows layout and direction, not exact pixels or copy):', ...images.map((m) => `- ${m.caption || m.name}: ${m.file}`)] : []),
   ]);
 };
 const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).join('\n');
+
+/**
+ * A plan built together whose phases have all landed (its PRs bring the feature branch into the default branch): QA
+ * and fixes work on the whole feature. '' for any other issue.
+ */
+export function featureBlock(job) {
+  if (!job.feature?.branch || !job.phases || !job.prs?.length) return '';
+  const phases = job.phases.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
+  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases passed its own review and QA and landed on the feature branch ${job.feature.branch} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): there are no phase branches any more.`;
+}
 
 export function buildTask(job, parent) {
   const plan = planBlock(job, parent);
@@ -83,6 +95,8 @@ export function fixTask(job, why, resumed, parent) {
     resumed ? 'Your pull requests for this issue need another round.' : `You are taking over the pull requests for issue #${job.issue} from another agent. Read the issue, the PRs and their diffs first.`,
     '',
     why,
+    '',
+    featureBlock(job),
     '',
     resumed ? (commentsBlock(job) ? `The issue's comments now (decisions made here override the description):\n\n${commentsBlock(job)}` : '') : issueBlock(job),
     resumed ? '' : planBlock(job, parent),
@@ -123,6 +137,7 @@ export function qaTask(job, parent) {
   return [
     `QA for issue #${job.issue}, round ${job.round + 1}. Test the pull requests below as your instructions describe.`,
     '',
+    featureBlock(job) ? `${featureBlock(job)} Test the feature as a whole: every phase's acceptance criteria, and how the phases work together.\n` : '',
     issueBlock(job),
     '',
     'The pull requests (their code is checked out in your workspace):',

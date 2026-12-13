@@ -98,6 +98,19 @@ export function segments(command) {
     .filter((w) => w.length);
 }
 
+/**
+ * The feature branches (factory/feature-*) one simple command names, other than the session's own (FACTORY_BRANCH).
+ * Read from its words and from every variable the whole command sets, with quotes and escapes taken out, so a refspec
+ * (HEAD:refs/heads/…), another remote, a quoted name or a variable set earlier in the command all count. Another
+ * command beside it (gh pr create --base factory/feature-…) does not.
+ */
+function otherFeatureBranches(words, command, env) {
+  const assigned = command.match(/\b\w+=(?:"[^"]*"|'[^']*'|\S*)/g) ?? [];
+  const text = [...words, ...assigned].join(' ').replace(/["'\\]/g, '');
+  const named = [...text.matchAll(/factory\/feature-[^\s:;&|()`$<>]*/gi)].map((m) => m[0]);
+  return named.filter((b) => b !== env.FACTORY_BRANCH);
+}
+
 function checkBash(command, role, env) {
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
 
@@ -114,6 +127,9 @@ function checkBash(command, role, env) {
       if (sub === 'push') {
         if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--delete|-d)(\s|=|$)|\s\+\S/.test(rest)) return 'no force-push, mirror or branch deletion';
         if (/(^|[\s:/])(main|master)(\s|$)/.test(rest)) return 'never push to main';
+        // A feature branch takes phases only through their QA'd pull requests: only the fix session of the plan's own
+        // issue (whose branch it is) pushes to it.
+        if (otherFeatureBranches(w, command, env).length) return `only the plan's own fix session pushes to a feature branch (factory/feature-*); push your own branch${env.FACTORY_BRANCH ? ` (${env.FACTORY_BRANCH})` : ''} and open a pull request into it`;
       }
     }
 
@@ -123,6 +139,8 @@ function checkBash(command, role, env) {
       if (/^(pr merge|repo (delete|edit|archive|rename)|release|secret|variable|workflow (run|enable|disable)|auth|ssh-key|gpg-key)/.test(sub)) return `gh ${sub.trim()} is for the manager`;
       if (/^(issue (close|delete|edit|comment|lock|transfer)|pr (close|review|comment|ready))/.test(sub)) return 'the factory server posts to issues and PRs; put it in your final report';
       if (a === 'api' && /(-X|--method)\s*(DELETE|PUT|PATCH)/i.test(rest)) return 'no writes through gh api';
+      // the API's merges and refs would write to a feature branch past the push rule above
+      if (a === 'api' && otherFeatureBranches(w, command, env).length) return 'a feature branch (factory/feature-*) is not yours to change through gh api';
       if (role !== 'dev' && /^pr (create|edit)/.test(sub)) return `as ${role} you don't open or edit pull requests`;
     }
   }

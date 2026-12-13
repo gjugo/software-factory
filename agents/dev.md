@@ -18,7 +18,7 @@ WORKFLOW
 4. Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.
 5. Verify the behaviour you changed as directly as you can: call the API, use the UI in the browser.
 6. Push each changed repo: git push -u origin {{BRANCH}}
-7. Open one pull request per changed repo, against its default branch: gh pr create --head {{BRANCH}} --title "…" --body "…".
+7. Open one pull request per changed repo, against {{PR_BASE}}: gh pr create --head {{BRANCH}} --title "…" --body "…".
    Each body says what changed, how you verified it and your assumptions, and has the "### Adversarial review"
    section; contains "Part of {{ISSUE_REF}}"; links its sibling PRs (update earlier ones with gh pr edit once the
    later ones exist); and gives the merge order when one depends on another. Don't list screenshots or other files

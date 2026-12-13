@@ -3,7 +3,8 @@
 // Each project has a preview machine, projects/<slug>/machines/preview/, laid out like an agent's (clones, worktrees,
 // its own database when the project has one, copied afresh from yours on every start) on its own ports, so it never
 // touches your checkouts or a working agent. One preview at a time across all projects: starting another stops the
-// first. Start checks out the issue's PR branches (the default branch for repos without a PR), runs the project's
+// first. Start checks out the refs its caller names per repo (project.mjs → previewRefs: the issue's PR branches, or a
+// plan's feature branch; the default branch for any other repo), runs the project's
 // install steps and its start command (runtime.install, runtime.start), and opens the services marked "open" in your
 // browser once every service answers on its port. The services keep running until you stop the preview, the issue
 // merges or closes, or the factory stops.
@@ -17,7 +18,6 @@
 // waits for the rest before touching the machine.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { repoBy } from './projects.mjs';
 import { oneLine, run } from './util.mjs';
 
 const NAME = 'preview';
@@ -130,11 +130,14 @@ export function createPreview({ config, openLog, onChange, activity }) {
     endSession(wasRunning);
   }
 
-  /** Starts the preview of `job` in `project` ({ def, machines }), after stopping whatever ran before. Returns at once. */
-  function start(project, job) {
+  /**
+   * Starts the preview of `job` in `project` ({ def, machines }), after stopping whatever ran before. Returns at once.
+   * `refs`: what to check out per repo name ('origin/<branch>'; the default branch for a repo it leaves out). `about`:
+   * what the preview runs, in words, for its first log line.
+   */
+  function start(project, job, refs, about = '') {
     const rt = project.def.runtime;
     if (!rt?.start || !rt.services?.length) throw new Error(`${project.def.name} has no run setup yet: set it up in the project's settings`);
-    if (!job.branch || !job.prs?.length) throw new Error(`#${job.issue} has no pull request to preview yet`);
     if (['merged', 'closed'].includes(job.column)) throw new Error(`#${job.issue} is ${job.column}: preview its default branch from your own checkout`);
     const mine = ++gen;
     interrupt();
@@ -151,7 +154,7 @@ export function createPreview({ config, openLog, onChange, activity }) {
       set({ project: project.def.slug, job: job.id, issue: job.issue, status: 'preparing', step: '', error: '', startedAt: Date.now(), runId: s.id, up: {} });
       activity(`preview of #${job.issue} starting (${services().map((x) => url(x.key)).join(', ')})`);
       try {
-        await bringUp(job, mine, s.log);
+        await bringUp(job, refs, about, mine, s.log);
       } catch (err) {
         if (mine !== gen) return;
         s.log.push('error', `✗ ${err.message}`);
@@ -163,13 +166,12 @@ export function createPreview({ config, openLog, onChange, activity }) {
     });
   }
 
-  async function bringUp(job, mine, log) {
+  async function bringUp(job, refs, about, mine, log) {
     const { def, machines } = owner;
     const rt = def.runtime;
     const note = (t) => log.push('system', t);
-    const withPr = new Set(job.prs.map((p) => repoBy(def, p.repo)?.name).filter(Boolean));
-    const plan = Object.fromEntries(def.repos.map((r) => [r.name, { detach: withPr.has(r.name) ? `origin/${job.branch}` : `origin/${r.defaultBranch}` }]));
-    note(`── preview of #${job.issue}: ${[...withPr].map((r) => `${r} @ ${job.branch}`).join(', ')}; the rest @ their default branch`);
+    const plan = Object.fromEntries(def.repos.map((r) => [r.name, { detach: refs[r.name] ?? `origin/${r.defaultBranch}` }]));
+    note(`── preview of #${job.issue}${about ? ` (${about})` : ''}: ${def.repos.map((r) => `${r.name} @ ${plan[r.name].detach}`).join(', ')}`);
 
     // Every start begins from a fresh copy of your dev database: nothing one preview created or migrated leaks into the next.
     if (rt.db) {
@@ -178,7 +180,7 @@ export function createPreview({ config, openLog, onChange, activity }) {
       await machines.refreshDatabase(NAME);
       if (mine !== gen) return;
     }
-    set({ step: 'checking out the PR branches' });
+    set({ step: 'checking out the branches' });
     const work = await machines.prepare(NAME, plan, note);
     if (mine !== gen) return;
 

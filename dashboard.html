@@ -67,7 +67,6 @@
   .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .icon.sm { width: 14px; height: 14px; }
   .mono { font-family: var(--mono); font-size: var(--fs-sm); }
-  .wrap { overflow-wrap: anywhere; }
   .muted { color: var(--text-3); }
   .strong { font-weight: 600; } .normal { font-weight: 500; }
   .gap { margin-top: 8px; } .gap-lg { margin-top: 12px; } .gap-xs { margin: 2px 0 8px; } .gap-below { margin-bottom: 14px; }
@@ -368,6 +367,18 @@
   @media (max-width: 767px) { .pr-bar { bottom: -48px; margin: 20px -16px -48px; padding: 10px 16px 14px; } .pr-foot .hint { display: none; } .pr-list > li { grid-template-columns: 1fr auto; } .pr-list .badge { grid-column: 1; } .pr-quote, .pr-said { grid-column: 1; } .pr-row-acts { grid-column: 2; grid-row: 1 / span 3; } }
   .issue-body { margin: 0; font: var(--fs-base)/1.6 var(--sans); white-space: pre-wrap; word-break: break-word; color: var(--text-2); max-width: 80ch; }
   .preview-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  /* A plan built together: its feature branch, a row per repo, and a fix sent back from the preview. */
+  .fb-name { margin: 2px 0 0; color: var(--text-2); }
+  .fb-list .fb-repo { font-weight: 550; flex: 0 0 9ch; min-width: 0; overflow-wrap: anywhere; }
+  .fb-list .fb-state { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--fs-sm); }
+  .fb-list .fb-state.muted { color: var(--text-3); }
+  .fb-fix { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .fb-fix-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+  .fb-fix-row textarea { flex: 1; min-width: 0; }
+  @media (max-width: 767px) {
+    .fb-fix-row { flex-direction: column; align-items: stretch; }
+    .fb-fix-row .btn { justify-content: center; }
+  }
 
   .placeholder { display: grid; place-items: center; height: 100%; padding: 32px; text-align: center; color: var(--text-3); }
   .placeholder h2 { color: var(--text); font-size: var(--fs-xl); margin: 10px 0 4px; }
@@ -1222,7 +1233,7 @@ const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(
 /** The feature branch a phase of a plan built together goes to, or null. */
 const featureOfPart = (j) => (j.part ? issueOf(j.repo, j.part.of)?.feature?.branch ?? null : null);
 /** The repos' default branch by name when they share one ("main"), else in words. */
-const defaultBranch = (github) => { const b = [...new Set((S?.project?.repos || []).filter((r) => !github || r.github === github).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
+const defaultBranch = () => { const b = [...new Set((S?.project?.repos || []).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
 const run = (id) => S?.runs.find((r) => r.id === id);
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** A colour token as six-digit hex (Monaco takes nothing else). */
@@ -1447,7 +1458,7 @@ function renderTop() {
 // The decisions available on an issue, the same in the queue and in the detail pane.
 function actionButtons(j, { small = false, inSession = false } = {}) {
   const sz = small ? ' sm' : '';
-  const idle = !j.run, prs = j.prs.length > 0;
+  const idle = !j.run, prs = j.prs.length > 0, phased = featureOpen(j);
   const reroute = idle && !small && !prs && !j.plan?.approved && !j.part, planned = PLANNED.includes(j.column); // project.mjs canReroute
   return [
     j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button>` : '',
@@ -1460,8 +1471,9 @@ function actionButtons(j, { small = false, inSession = false } = {}) {
     // the routing is yours: skip a plan the CEO (or a label) asked for, or ask for one before it is built
     reroute && planned ? `<button class="btn${sz}" data-act="skip-plan" data-n="${esc(j.id)}">Build without plan</button>` : '',
     reroute && ['ready', 'blocked'].includes(j.column) ? `<button class="btn${sz}" data-act="plan-first" data-n="${esc(j.id)}">${icon('plan', 'sm')}Plan first</button>` : '',
-    idle && prs ? `<button class="btn${sz}" data-act="send-back-open" data-n="${esc(j.id)}" aria-expanded="${sendBackOpen === j.id}">${icon('undo', 'sm')}Send back</button>` : '',
-    idle && prs && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${esc(j.id)}">Retry QA</button>` : '',
+    // where the server takes it (feature.mjs sendBackRefusal); a plan In phases sends a fix back from its preview box
+    idle && prs && ['needs-you', 'qa', 'fixing'].includes(j.column) ? `<button class="btn${sz}" data-act="send-back-open" data-n="${esc(j.id)}" aria-expanded="${sendBackOpen === j.id}">${icon('undo', 'sm')}Send back</button>` : '',
+    idle && prs && !phased && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${esc(j.id)}">Retry QA</button>` : '',
     idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise plan</button>` : '',
     idle && j.column === 'needs-you' && !qaPassed(j) ? `<button class="btn${sz}" data-act="retry" data-n="${esc(j.id)}">Try again</button>` : '',
     idle && j.column === 'needs-you' && !small ? `<button class="btn${sz}" data-act="close" data-n="${esc(j.id)}">${icon('x', 'sm')}Close issue</button>` : '',
@@ -1597,7 +1609,8 @@ const shotsHtml = (issue, items, cls = '') => `<div class="shots${cls ? ` ${cls}
 }).join('')}</div>`;
 
 function overviewTab(j) {
-  const prs = j.prs.length ? `<section class="block"><h3>Pull requests <span class="muted">${j.prs.length}</span></h3>
+  // a plan built together lists its PRs in the Feature branch section
+  const prs = j.prs.length && !featureParent(j) ? `<section class="block"><h3>Pull requests <span class="muted">${j.prs.length}</span></h3>
     <ul class="linklist">${j.prs.map((p) => `<li>${icon('pr', 'sm muted')}<a class="grow" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(shortRepo(p.repo))} #${p.number}</a>${p.isDraft ? '<span class="badge">draft</span>' : ''}${p.state && p.state !== 'OPEN' ? `<span class="badge">${esc(p.state.toLowerCase())}</span>` : ''}</li>`).join('')}</ul></section>` : '';
   const sessions = (j.runs || []).slice().reverse();
   const runs = `<section class="block"><h3>Sessions <span class="muted">${sessions.length}</span></h3>${sessions.length ? `
@@ -1612,7 +1625,9 @@ function overviewTab(j) {
   const d = j.digest;
   const changes = j.prs.length ? `<section class="block"><h3>Changes ${d?.status === 'ready' ? `<span class="muted">${plural(d.groups, 'group')}</span>` : d?.status === 'running' ? '<span class="working">summarising…</span>' : ''}</h3>
     <p class="hint">The diff grouped by what each part does, with why and how, before you approve.</p><p class="gap"><button class="btn sm" data-act="tab" data-tab="changes">Read the changes ${icon('chev', 'sm')}</button></p></section>` : '';
-  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${featureSection(j)}${plan}${previewSection(j)}${prs}${runs}`;
+  // a plan built together: what landed, then trying it, before the plan itself
+  const tryIt = featureParent(j) ? `${featureSection(j)}${previewSection(j)}${plan}` : `${plan}${previewSection(j)}`;
+  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${tryIt}${prs}${runs}`;
 }
 
 // ---------- a plan built in phases: the plan's issue lists them, each phase names its plan ----------
@@ -1638,29 +1653,44 @@ function phasesSection(j) {
     <ul class="linklist gap">${items}</ul></section>`;
 }
 
-/**
- * A plan built together: its feature branch, a row per repo with its pull request (once open) and how it stands with
- * the default branch, which the factory merges in while it is open (every 10 minutes, and before each build and QA).
- */
+/** A plan built together (it has a feature branch and phases). */
+const featureParent = (j) => !!(j.feature?.branch && j.phases);
+/** …whose work is still its phases': one hasn't landed, or the feature's PRs are still drafts (the server's featureInPhases). */
+const featureOpen = (j) => !!j.inPhases;
+
+/** The feature branch of a plan built together: its name, and per repo its PR, commits ahead and when main came in. */
 function featureSection(j) {
+  if (!featureParent(j)) return '';
   const f = j.feature;
-  if (!f?.branch || !j.phases) return '';
-  const repos = Object.entries(f.repos || {});
-  if (!repos.length) return '';
-  const rows = repos.map(([github, x]) => {
-    const def = defaultBranch(github);
-    const pr = j.prs.find((p) => p.repo === github);
-    const sync = x.deleted ? '<span class="muted">deleted: no commits of its own</span>'
-      : x.conflict ? `<span class="bad">conflicts with ${esc(def)}${j.column === 'fixing' ? ': being fixed' : ''}</span>`
-      : x.syncError ? `<span class="warn" title="${esc(x.syncError)}">could not merge ${esc(def)} in</span>`
-      : x.syncedAt ? `<span class="muted" title="${esc(when(x.syncedAt))}">${esc(def)} merged ${ago(x.syncedAt)} ago</span>`
-      : `<span class="muted">${esc(def)} not merged in yet</span>`;
-    const link = pr ? `<a href="${esc(pr.url)}" target="_blank" rel="noopener">${pr.isDraft ? 'draft ' : ''}PR #${pr.number}</a>` : '';
-    return `<li><strong>${esc(shortRepo(github))}</strong><span class="grow">${sep([link, sync])}</span></li>`;
+  const rows = (S.project?.repos || []).map((r) => {
+    const info = f.repos?.[r.github];
+    const pr = j.prs.find((p) => p.repo === r.github);
+    const b = esc(r.defaultBranch);
+    // how it stands with the default branch, which the factory merges in while the feature is open
+    const sync = !info ? ''
+      : info.deleted ? 'deleted: no commits of its own'
+      : info.conflict ? `<span class="bad">conflicts with ${b}${j.column === 'fixing' ? ': being fixed' : ''}</span>`
+      : info.syncError ? `<span class="warn" title="${esc(info.syncError)}">could not merge ${b} in</span>`
+      : info.syncedAt ? `${b} merged ${ago(info.syncedAt)} ago` : '';
+    const state = pr
+      ? sep([
+        `<a href="${esc(pr.url)}" target="_blank" rel="noopener">${pr.isDraft ? 'draft PR' : 'PR'} #${esc(pr.number)}</a>`,
+        Number.isFinite(info?.ahead) && `${plural(info.ahead, 'commit')} ahead of ${b}`,
+        sync,
+      ])
+      : info?.created || !f.repos ? sep([info?.deleted ? '' : 'nothing landed yet', sync]) : 'no feature branch in this repo';
+    return `<li><span class="fb-repo">${esc(r.name)}</span><span class="fb-state${pr ? '' : ' muted'}">${state}</span></li>`;
   }).join('');
-  return `<section class="block"><h3>Feature branch</h3>
-    <p class="mono muted wrap" style="margin:0">${esc(f.branch)}</p>
-    <ul class="linklist gap">${rows}</ul></section>`;
+  return `<section class="block"><h3>Feature branch</h3><p class="mono fb-name">${esc(f.branch)}</p><ul class="linklist gap fb-list">${rows}</ul></section>`;
+}
+
+/** Under the preview of a plan In phases: a problem found in it goes back as a fix on its feature branch. */
+function featureFixBox(j) {
+  if (!featureParent(j) || j.column !== 'phases' || j.run || !j.prs.length) return '';
+  const id = `fix-${domId(j.id)}`;
+  return `<div class="fb-fix"><label class="strong" for="${id}">Found a problem in the preview?</label>
+    <p class="hint gap-xs">It goes back as a fix on the feature branch. Phases waiting to start wait for it; the whole feature's QA tests it at the end.</p>
+    <div class="fb-fix-row"><textarea id="${id}" rows="2" data-draft="${esc(j.id)}" placeholder="What’s wrong">${esc(drafts[j.id] || '')}</textarea><button class="btn" data-act="send-back" data-n="${esc(j.id)}" data-need="1">${icon('undo', 'sm')}Send back a fix</button></div></div>`;
 }
 
 function partSection(j) {
@@ -2004,9 +2034,13 @@ function planDiagram(src) {
 function previewSection(j) {
   const p = S.preview;
   const mine = p.project === S.current && p.job === j.id && p.status !== 'off';
-  const can = j.prs.length && !DONE.includes(j.column);
+  // a plan built together: once a phase has landed, its feature branch (every phase landed so far)
+  const feat = featureParent(j);
+  const landed = feat ? j.phases.filter((x) => x.merged).length : 0;
+  const can = (feat ? landed > 0 : j.prs.length) && !DONE.includes(j.column);
   if (!can && !mine) return '';
-  if (!S.project?.hasRuntime && !mine) return `<section class="block"><h3>Try it locally</h3><div class="box"><p class="hint">This project has no run setup yet, so it can't be previewed. ${onMac ? '<a href="#settings">Set it up</a> in the project settings.' : 'Set it up from the Mac.'}</p></div></section>`;
+  const fix = featureFixBox(j);
+  if (!S.project?.hasRuntime && !mine) return `<section class="block"><h3>Try it locally</h3><div class="box"><p class="hint">This project has no run setup yet, so it can't be previewed. ${onMac ? '<a href="#settings">Set it up</a> in the project settings.' : 'Set it up from the Mac.'}</p>${fix}</div></section>`;
   const busy = mine && PREVIEW_BUSY.includes(p.status);
   const status = mine ? `<div class="preview-status"><span class="badge ${PREVIEW_TONE(p.status)}">${busy ? '<span class="dot live"></span>' : ''}${esc(p.status)}</span>${p.step ? `<span class="muted">${esc(p.step)}</span>` : ''}${busy && p.startedAt ? `<span class="muted">${ago(p.startedAt)}</span>` : ''}</div>
     ${p.error ? `<p class="bad gap">${esc(p.error)}</p>` : ''}` : '';
@@ -2015,13 +2049,13 @@ function previewSection(j) {
     ${onMac ? '' : '<p class="hint gap">These links point at localhost, so they open on the Mac only.</p>'}` : '';
   const other = p.status !== 'off' && !mine ? `<p class="hint gap">Starting this stops the preview of ${p.project !== S.current ? `${esc(projectName(p.project))} ` : ''}#${p.issue}.</p>` : '';
   return `<section class="block"><h3>Try it locally</h3><div class="box">
-    <p class="hint">Runs this issue's PR branches on the preview machine${S.project?.runtime?.db ? ' with a fresh copy of your dev database' : ''}, and opens ${esc((S.project?.runtime?.services || []).filter((x) => x.open).map((x) => x.label || x.key).join(' and ') || 'the app')} when every service answers.</p>
+    <p class="hint">${feat ? `Runs every phase landed so far (${landed} of ${j.phases.length}) from each repo's feature branch` : "Runs this issue's PR branches"} on the preview machine${S.project?.runtime?.db ? ' with a fresh copy of your dev database' : ''}, and opens ${esc((S.project?.runtime?.services || []).filter((x) => x.open).map((x) => x.label || x.key).join(' and ') || 'the app')} when every service answers.</p>
     ${status}${links}${other}
     <div class="actions gap-lg">
       ${can && !busy ? `<button class="btn ${mine ? '' : 'primary'}" data-act="preview" data-n="${esc(j.id)}">${icon(mine ? 'refresh' : 'play', 'sm')}${mine ? 'Restart with latest pushes' : 'Start preview'}</button>` : ''}
       ${mine && p.status !== 'stopping' ? `<button class="btn danger" data-act="preview-stop">${icon('stop', 'sm')}Stop</button>` : ''}
       ${mine && p.runId ? `<button class="btn" data-act="run" data-id="${esc(p.runId)}">${icon('terminal', 'sm')}Output</button>` : ''}
-    </div></div></section>`;
+    </div>${fix}</div></section>`;
 }
 
 function findingHtml(f, key, extra = '', actionsHtml = '') {
@@ -2567,6 +2601,7 @@ const actions = {
   },
   'send-back': async (el, btn) => {
     const n = el.dataset.n;
+    if (el.dataset.need && !(drafts[n] || '').trim()) return toast('Say what is wrong first', 'error');
     if (await post(`/api/jobs/${n}/send-back`, { note: drafts[n] || '' }, btn)) { delete drafts[n]; sendBackOpen = null; toast(`#${n} sent back to the developer`); render(); }
   },
   'tab-open': (el) => openIssue(el.dataset.n, el.dataset.tab),

@@ -2,6 +2,7 @@
 // with {{VARS}} filled in); the task prompts below say what to do this time.
 import fs from 'node:fs';
 import path from 'node:path';
+import { allLanded, builtTogether } from './feature.mjs';
 import { layout, repoBy } from './projects.mjs';
 import { fill, joinLines } from './util.mjs';
 
@@ -69,14 +70,21 @@ const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).
  * and fixes work on the whole feature. '' for any other issue.
  */
 export function featureBlock(job) {
-  if (!job.feature?.branch || !job.phases) return '';
-  const f = job.feature.branch;
+  if (!builtTogether(job)) return '';
   if (!job.prs?.length) {
+    // before the first landing opened the drafts: the default branch merged in (a conflict)
     const landed = job.phases.filter((p) => p.merged).length;
-    return `This is the feature branch ${f} of the plan on this issue, while its phases are still being built: ${landed} of ${job.phases.length} have landed on it so far, each built and tested as its own issue. It has no pull requests yet: the factory opens them when every phase has landed. A fix commits on ${f} itself and pushes it (git push origin ${f}); it opens no pull request.`;
+    return `This is the feature branch ${job.feature.branch} of the plan on this issue, while its phases are still being built: ${landed} of ${job.phases.length} have landed on it so far, each built and tested as its own issue. It has no pull requests yet: the factory opens them. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}); it opens no pull request.`;
   }
-  const phases = job.phases.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
-  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases was built and tested as its own issue and landed on the feature branch ${f} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${f} itself and pushes it (git push origin ${f}): there are no phase branches any more.`;
+  const list = (ps) => ps.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
+  const phases = list(job.phases);
+  const open = job.phases.filter((p) => !p.merged);
+  if (open.length) {
+    // the manager tried what landed so far (Try it locally) and sent a problem back
+    const landed = job.phases.filter((p) => p.merged);
+    return `This is the feature branch of the plan on this issue while its phases are still being built: ${landed.length} of ${job.phases.length} phases have landed on ${job.feature.branch} (${list(landed)}); ${list(open)} ${open.length > 1 ? 'are' : 'is'} still open and will be built on top of what you push. The draft pull requests below bring that branch into each repo's default branch. Fix what you are asked to on what has landed, and leave the open phases' work to them. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): the landed phases' branches are gone. Open no pull request yourself, not even in a repo that has none: the factory opens a draft for every repo the branch changes. The whole feature is tested once every phase has landed.`;
+  }
+  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases was built and tested as its own issue and landed on the feature branch ${job.feature.branch} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): there are no phase branches any more.`;
 }
 
 export function buildTask(job, parent) {
@@ -112,6 +120,9 @@ export function fixTask(job, why, resumed, parent) {
     ...(bare ? [] : ['The pull requests:', prList(job), '']),
     bare
       ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. The step of your instructions that opens them does not apply here. Change only what the fix needs: the plan's phases are built as their own issues, so build none of them here. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
+      // a plan built together, its phases still open: the factory opens the feature's draft PRs, never the developer
+      : builtTogether(job) && !allLanded(job)
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`
       : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
   ]);
 }

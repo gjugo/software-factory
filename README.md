@@ -45,7 +45,9 @@ try a change on your own machine with **Try it locally** before approving.
         ├──► Needs info (the CEO's comment asks for what's missing)
         └──► Planning ──► Plan review ──approve──► Ready     (bigger issues: the CEO's call, or factory:plan)
                 ▲              │   └──approve, 2+ phases──► In phases (one issue per phase; closes when all merged)
-                └──reply/revise/discuss──┘
+                └──reply/revise/discuss──┘                     │ together (the default): each phase lands on
+                                                               │ factory/feature-N-… after its QA, then
+                                                               └──all landed──► QA of the whole feature ──► Needs you ──approve──► Merged
 ```
 
 ### Review a pull request before you approve
@@ -180,14 +182,27 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   is a new comment; the previous one is folded and linked. To approve: **Approve plan** on the dashboard, or add the
   `factory:plan-approved` label. What the comment says when you approve is what gets built; an edit after approval
   sends it back to Plan review. A plan with two or more phases (each a `#### Phase N: title` with a `Depends on:`
-  line) is filed on approval as one issue per phase ("Part of #N", "Depends on" the phases before it). Each is built,
-  tested and merged on its own, in parallel where nothing waits; its builder gets the whole plan and builds only its
-  phase. The plan's issue waits in *In phases* (label `factory:phases`) and closes when every phase is merged; a phase closed without a merge
+  line) is filed on approval as one issue per phase ("Part of #N", "Depends on" the phases before it), in parallel
+  where nothing waits; each phase's builder gets the whole plan and builds only its phase. **Approve plan** asks how
+  the phases reach the default branch (the label approves with the first):
+  - **Together on a feature branch** (the default): the factory first creates `factory/feature-<id>-<title>` in every
+    repo, from its default branch (a failure waits in Needs you; Try again creates the rest). Each phase is built from
+    that branch, its PRs target it (a PR aimed elsewhere goes back to its developer once, then waits for you), and
+    after a passing QA it *lands* there by itself: the same gates as a merge (mergeable, unchanged since QA, checks
+    green; checks still running are retried each poll for 30 minutes), squash-merged into the feature branch, the
+    phase's issue closed as **Landed**. A refused landing waits in Needs you, where Approve lands it. When every phase
+    has landed, the factory opens one PR per repo whose feature branch is ahead (feature branch into the default
+    branch, listing the phases and their PRs), and the plan's issue becomes an ordinary job in QA: one QA of the whole
+    feature, fixes on the feature branch (the guard lets only that issue's own fix session push it), then **Approve and
+    merge** squash-merges it all. Try again on it goes back to that QA.
+  - **Each phase on its own**: each phase opens PRs against the default branch and is tested and merged on its own.
+  The plan's issue waits in *In phases* (label `factory:phases`) and closes when every phase is merged; a phase closed without a merge
   puts it in Needs you. Closing the plan's issue (here or on GitHub) closes its open phases with it; their PRs stay open. A dry run builds a phased plan as one issue. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning
   sessions only (from the server's environment or `~/.software-factory/env.json`, chmod 600).
 - **Build** (`agents/dev.md`): one agent builds the whole issue across the project's repos in its own machine, runs
   the adversarial review (`review.md`: `/simplify`, `/code-review <level> --fix`, `/security-review`, then the tests;
-  a repo's own CLAUDE.md may add to it), and opens one PR per changed repo against its default branch ("Part of
+  a repo's own CLAUDE.md may add to it), and opens one PR per changed repo against its default branch (a phase of a
+  plan built together: against the feature branch, which it was built from) ("Part of
   owner/repo#N", sibling PRs, merge order).
   It reports the checks as `review` in its JSON. A build whose `review` leaves out `/simplify`, `/code-review`,
   `/security-review` (run, or skipped with a reason) or the tests goes back to the same developer once, naming what
@@ -369,8 +384,9 @@ as a read-only code explorer, for learning how the code works and how its langua
 
 - `bin/guard.mjs` is a PreToolUse hook on every session: no `.mcp.json` / DBHub configs, no test-accounts file, no
   factory state or project definitions, no cloud CLIs, ssh or deploy skills, no requests to cloud hosting or the
-  project's `forbiddenHosts`, no push to a default branch or force-push, no merging, edits only inside the agent's
-  worktree; QA, audit, setup and CEO change nothing.
+  project's `forbiddenHosts`, no push to a default branch or force-push, no push to (or `gh api` naming) a
+  `factory/feature-*` branch other than the session's own (`FACTORY_BRANCH`), no merging, edits only inside the
+  agent's worktree; QA, audit, setup and CEO change nothing.
 - Agents run unattended with broad tool permissions: the guard is the boundary, not a sandbox. Give the factory only
   repos and machines you would give a developer.
 - Agents get the Playwright browser only (`--strict-mcp-config`).

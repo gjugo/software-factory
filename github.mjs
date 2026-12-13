@@ -5,6 +5,8 @@ import path from 'node:path';
 import { must, run } from './util.mjs';
 
 export const EVIDENCE_BRANCH = 'factory-qa-evidence';
+/** Every feature branch's name starts with it (feature.mjs names them; bin/guard.mjs's push rule knows it too). */
+export const FEATURE_PREFIX = 'factory/feature-';
 
 /** Marks every comment the factory posts, so a reply from a person can be told apart (they share one gh login). */
 export const FACTORY_MARK = '<!-- software-factory -->';
@@ -46,6 +48,8 @@ export function createGithub({ label: labelOf }) {
   const L = () => (typeof labelOf === 'function' ? labelOf() : labelOf);
   const gh = (args, input) => must('gh', args, { input });
   const json = async (args) => JSON.parse(await gh(args));
+  /** The commit at the tip of `branch`. */
+  const tipSha = async (repo, branch) => (await json(['api', `repos/${repo}/git/ref/heads/${refName(branch)}`])).object.sha;
   const api = (method, path, body) => gh(['api', '-X', method, path, ...(body ? ['--input', '-'] : [])], body ? JSON.stringify(body) : undefined);
   const evidenceBranch = new Map(); // repo → its evidence branch's check, once per server run
 
@@ -119,15 +123,38 @@ export function createGithub({ label: labelOf }) {
      */
     async createBranch(repo, name, from) {
       refName(name);
-      const { object } = await json(['api', `repos/${repo}/git/ref/heads/${refName(from)}`]);
+      const sha = await tipSha(repo, from);
       try {
-        await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha: object.sha });
+        await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha });
       } catch (err) {
         if (!/Reference already exists/i.test(err.message)) throw err;
         const ahead = Number((await json(['api', `repos/${repo}/compare/${refName(from)}...${name}`])).ahead_by ?? 0);
         if (ahead > 0) throw new Error(`${name} exists already with ${ahead} commit${ahead > 1 ? 's' : ''} ${from} lacks: delete it on GitHub if it is left over, then Try again`);
       }
     },
+    /** The commit at the tip of `branch`. */
+    branchTip: (repo, branch) => tipSha(repo, branch),
+    /**
+     * Merges `head` into feature branch `base` on GitHub with a real merge commit (POST repos/{r}/merges): 'merged'
+     * (201), 'up-to-date' (204: base has it already) or 'conflict' (409). Anything else throws. Refuses any other `base`:
+     * the factory changes no other branch on GitHub itself.
+     */
+    async mergeInto(repo, base, head) {
+      const r = await run('gh', ['api', '-X', 'POST', '-i', `repos/${repo}/merges`, '-f', `base=${featureRef(base)}`, '-f', `head=${refName(head)}`]);
+      const status = Number(r.stdout.match(/^HTTP\/\S+ (\d{3})/)?.[1]);
+      const result = { 201: 'merged', 204: 'up-to-date', 409: 'conflict' }[status];
+      if (!result) throw new Error(`merge ${head} into ${base} in ${repo}: ${status || (r.stderr || r.stdout).trim().split('\n').pop()}`);
+      return result;
+    },
+    /**
+     * Moves feature branch `name` forward to the tip of `from` (never backwards: GitHub refuses a non-fast-forward
+     * without force). For a feature branch with nothing of its own, where a merge commit would be its only commit.
+     */
+    async fastForward(repo, name, from) {
+      await api('PATCH', `repos/${repo}/git/refs/heads/${featureRef(name)}`, { sha: await tipSha(repo, from), force: false });
+    },
+    /** Deletes a feature branch. Refuses any other name: this is the only branch the factory deletes on GitHub itself. */
+    deleteBranch: (repo, name) => api('DELETE', `repos/${repo}/git/refs/heads/${featureRef(name)}`),
     /** What a digest needs to know about a PR. */
     prInfo: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,title,body,author,state,headRefOid,headRefName']),
     /** The PR's whole unified diff (against the merge base, as GitHub shows it). */
@@ -208,6 +235,13 @@ export function createGithub({ label: labelOf }) {
 export function refName(name) {
   const s = String(name ?? '');
   if (!/^[\w][\w./-]*$/.test(s) || s.includes('..') || s.endsWith('/') || s.endsWith('.lock') || s.includes('//')) throw new Error(`not a branch name: ${s.slice(0, 80)}`);
+  return s;
+}
+
+/** A feature branch's name (factory/feature-…, feature.mjs) for a call that changes or deletes it; refused otherwise. */
+export function featureRef(name) {
+  const s = refName(name);
+  if (!s.startsWith(FEATURE_PREFIX) || s.length === FEATURE_PREFIX.length) throw new Error(`not a feature branch: ${s.slice(0, 80)}`);
   return s;
 }
 

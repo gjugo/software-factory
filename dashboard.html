@@ -1665,13 +1665,20 @@ function featureSection(j) {
   const rows = (S.project?.repos || []).map((r) => {
     const info = f.repos?.[r.github];
     const pr = j.prs.find((p) => p.repo === r.github);
+    const b = esc(r.defaultBranch);
+    // how it stands with the default branch, which the factory merges in while the feature is open
+    const sync = !info ? ''
+      : info.deleted ? 'deleted: no commits of its own'
+      : info.conflict ? `<span class="bad">conflicts with ${b}${j.column === 'fixing' ? ': being fixed' : ''}</span>`
+      : info.syncError ? `<span class="warn" title="${esc(info.syncError)}">could not merge ${b} in</span>`
+      : info.syncedAt ? `${b} merged ${ago(info.syncedAt)} ago` : '';
     const state = pr
       ? sep([
         `<a href="${esc(pr.url)}" target="_blank" rel="noopener">${pr.isDraft ? 'draft PR' : 'PR'} #${esc(pr.number)}</a>`,
-        Number.isFinite(info?.ahead) && `${plural(info.ahead, 'commit')} ahead of ${esc(r.defaultBranch)}`,
-        info?.syncedAt && `${esc(r.defaultBranch)} merged ${ago(info.syncedAt)} ago`,
+        Number.isFinite(info?.ahead) && `${plural(info.ahead, 'commit')} ahead of ${b}`,
+        sync,
       ])
-      : info?.created || !f.repos ? 'nothing landed yet' : 'no feature branch in this repo';
+      : info?.created || !f.repos ? sep([info?.deleted ? '' : 'nothing landed yet', sync]) : 'no feature branch in this repo';
     return `<li><span class="fb-repo">${esc(r.name)}</span><span class="fb-state${pr ? '' : ' muted'}">${state}</span></li>`;
   }).join('');
   return `<section class="block"><h3>Feature branch</h3><p class="mono fb-name">${esc(f.branch)}</p><ul class="linklist gap fb-list">${rows}</ul></section>`;

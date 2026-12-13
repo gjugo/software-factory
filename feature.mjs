@@ -2,10 +2,9 @@
 // reaches the default branch as one pull request per repo, tested and merged as one. project.mjs wires these in; what
 // talks to GitHub takes `gh` (github.mjs) as an argument, so the tests hand it a fake.
 import { refOf } from './family.mjs';
+import { FEATURE_PREFIX } from './github.mjs';
 import { mergeOrder, repoBy } from './projects.mjs';
 import { joinLines, oneLine, slug } from './util.mjs';
-
-const FEATURE_PREFIX = 'factory/feature-'; // bin/guard.mjs's push rule knows it too
 
 /** The feature branch of a plan's issue: factory/feature-<id>-<slug of its title>. */
 export const featureBranch = (job) => `${FEATURE_PREFIX}${job.id}-${slug(job.title)}`;
@@ -200,4 +199,68 @@ export function featureReport(phases) {
     devSummary: done.map((p) => `Phase ${p.n} (#${p.issue}): ${p.summary}`).join('\n'),
     devReview: [{ check: 'phases', result }],
   };
+}
+
+/**
+ * Keeps each repo's feature branch current with its default branch, on GitHub: a merge commit (gh.mergeInto), so the
+ * history stays whole and later merges stay clean. A branch with nothing of its own yet is moved to the default
+ * branch's tip instead (gh.fastForward): a merge commit would be its only commit, and it would count as ahead. Records
+ * feature.repos[r].syncedAt; a conflict sets .conflict ({ at }, kept until a merge goes through), a failure .syncError.
+ * Returns the repos that conflict. Only the repos the branch was created in.
+ */
+export async function syncFeatureBranches({ gh, repos, feature, now = Date.now() }) {
+  const conflicts = [];
+  for (const r of repos) {
+    const rec = feature.repos?.[r.github];
+    if (!rec?.created) continue;
+    delete rec.syncError;
+    try {
+      if ((await gh.compare(r.github, r.defaultBranch, feature.branch)) === 0) await gh.fastForward(r.github, feature.branch, r.defaultBranch);
+      else {
+        const merged = await gh.mergeInto(r.github, feature.branch, r.defaultBranch);
+        if (merged === 'conflict') {
+          rec.conflict ??= { at: now };
+          conflicts.push(r);
+          continue;
+        }
+        // the merge commit is one more ahead: a count kept from before (featureGrew, the dashboard) stays true
+        if (merged === 'merged' && Number.isFinite(rec.ahead)) rec.ahead += 1;
+      }
+      rec.syncedAt = now;
+      delete rec.conflict;
+    } catch (err) {
+      rec.syncError = oneLine(err.message, 200);
+    }
+  }
+  return conflicts;
+}
+
+/** What the fix session of a parent whose feature branch conflicts with the default branch in `repos` is told. */
+export const conflictFix = (feature, repos) => joinLines([
+  ...repos.map((r) => `${r.github}: ${feature.branch} conflicts with ${r.defaultBranch}. Merge origin/${r.defaultBranch} into ${feature.branch}, resolve, run the gates and push.`),
+  '',
+  `Merge, never rebase: git fetch origin, check out ${feature.branch} at origin/${feature.branch}, git merge origin/<default branch>, resolve, commit the merge, git push origin ${feature.branch}. A phase may land on ${feature.branch} meanwhile: if the push is refused, merge origin/${feature.branch} too and push again.`,
+]);
+
+/**
+ * After the feature merged into the default branch: deletes its feature branch in each repo where it is 0 commits ahead
+ * of the default branch (a repo no phase changed). Only `feature.branch`, only in the repos it was created in; a branch
+ * already gone (merged with --delete-branch) or one that can't be compared is left alone. Returns the repos it deleted
+ * it in, and the failures.
+ */
+export async function deleteEmptyFeatureBranches({ gh, repos, feature }) {
+  const deleted = [];
+  const failed = [];
+  for (const r of repos) {
+    if (!feature.repos?.[r.github]?.created) continue;
+    const ahead = await gh.compare(r.github, r.defaultBranch, feature.branch).catch(() => null);
+    if (ahead !== 0) continue;
+    try {
+      await gh.deleteBranch(r.github, feature.branch);
+      deleted.push(r.github);
+    } catch (err) {
+      failed.push(`${r.github}: ${oneLine(err.message, 160)}`);
+    }
+  }
+  return { deleted, failed };
 }

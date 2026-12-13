@@ -70,7 +70,12 @@ const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).
  * and fixes work on the whole feature. '' for any other issue.
  */
 export function featureBlock(job) {
-  if (!builtTogether(job) || !job.prs?.length) return '';
+  if (!builtTogether(job)) return '';
+  if (!job.prs?.length) {
+    // before the first landing opened the drafts: the default branch merged in (a conflict)
+    const landed = job.phases.filter((p) => p.merged).length;
+    return `This is the feature branch ${job.feature.branch} of the plan on this issue, while its phases are still being built: ${landed} of ${job.phases.length} have landed on it so far, each built and tested as its own issue. It has no pull requests yet: the factory opens them. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}); it opens no pull request.`;
+  }
   const list = (ps) => ps.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
   const phases = list(job.phases);
   const open = job.phases.filter((p) => !p.merged);
@@ -99,21 +104,24 @@ export function buildTask(job, parent) {
 
 /** Back to the developer: QA's findings, a merge conflict, or the manager's note. */
 export function fixTask(job, why, resumed, parent) {
+  // a plan's feature branch before its pull requests open: fixed on the branch itself, with no PR to update
+  const bare = !job.prs.length;
   return joinLines([
-    resumed ? 'Your pull requests for this issue need another round.' : `You are taking over the pull requests for issue #${job.issue} from another agent. Read the issue, the PRs and their diffs first.`,
+    bare ? `You are fixing the feature branch ${job.branch} of issue #${job.issue}.` : resumed ? 'Your pull requests for this issue need another round.' : `You are taking over the pull requests for issue #${job.issue} from another agent. Read the issue, the PRs and their diffs first.`,
     '',
     why,
     '',
     featureBlock(job),
     '',
     resumed ? (commentsBlock(job) ? `The issue's comments now (decisions made here override the description):\n\n${commentsBlock(job)}` : '') : issueBlock(job),
-    resumed ? '' : planBlock(job, parent),
+    // the plan is built by its phases' own issues: a fix of the bare branch builds none of it
+    resumed || bare ? '' : planBlock(job, parent),
     '',
-    'The pull requests:',
-    prList(job),
-    '',
-    // a plan built together, its phases still open: the factory opens the feature's draft PRs, never the developer
-    builtTogether(job) && !allLanded(job)
+    ...(bare ? [] : ['The pull requests:', prList(job), '']),
+    bare
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. The step of your instructions that opens them does not apply here. Change only what the fix needs: the plan's phases are built as their own issues, so build none of them here. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
+      // a plan built together, its phases still open: the factory opens the feature's draft PRs, never the developer
+      : builtTogether(job) && !allLanded(job)
       ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`
       : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
   ]);

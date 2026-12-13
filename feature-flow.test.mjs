@@ -215,10 +215,12 @@ test('from the first landing a draft feature PR per repo ahead; the last landing
   assert.equal(job(16).branch, FEATURE);
   assert.deepEqual(job(16).prs.map((x) => [`${x.repo}#${x.number}`, x.isDraft]), [['o/web#90', true]]);
   assert.deepEqual([job(16).feature.repos['o/web'].ahead, job(16).feature.repos['o/api'].ahead, job(16).feature.drafted], [2, 0, 1]);
-  // a poll with nothing new landed opens nothing and compares nothing again
+  // a poll with nothing new landed opens nothing and compares nothing again (beyond the main sync's own compare per
+  // repo, each followed by its merge or fast-forward)
   const compares = fake.called('compare').length;
   await p.poll();
-  assert.equal(fake.called('compare').length, compares);
+  await until(() => fake.called('mergeInto').length + fake.called('fastForward').length === 2);
+  assert.equal(fake.called('compare').length, compares + 2);
 
   landPhase18(p);
   await p.poll();
@@ -233,6 +235,131 @@ test('from the first landing a draft feature PR per repo ahead; the last landing
   Object.assign(p.routeContext('/api/jobs/:n', ['16'])[0], { column: 'needs-you' });
   await route('POST /api/jobs/:n/retry', 16);
   assert.equal(job(16).column, 'qa');
+});
+
+/** A together-plan with its phases filed; the phase builds stop before a session starts (no machine in a test). */
+async function building(answers) {
+  const s = setup(answers);
+  s.route('POST /api/jobs/:n/approve-plan', 16, {});
+  await until(() => s.job(18));
+  s.p.machines.prepare = async () => {
+    throw new Error('no machine in a test');
+  };
+  s.p.machines.release = async () => undefined;
+  s.p.machines.aheadOfMain = async () => [];
+  const raw = (n) => s.p.routeContext('/api/jobs/:n', [String(n)])[0];
+  return { ...s, raw };
+}
+
+test("before a phase builds, the default branch is merged into the feature branch; up to date or merged, it builds", async () => {
+  const { p, fake, job } = await building({ compare: () => 1, mergeInto: (repo) => (repo === 'o/web' ? 'merged' : 'up-to-date') });
+  p.pickWork('ana')();
+  await until(() => job(17).column === 'needs-you'); // went on to build (and stopped at the machine)
+  assert.deepEqual(fake.called('mergeInto').map((c) => c.slice(1)), [['o/api', FEATURE, 'main'], ['o/web', FEATURE, 'develop']]);
+  assert.ok(job(16).feature.repos['o/api'].syncedAt && job(16).feature.repos['o/web'].syncedAt);
+  assert.equal(job(16).column, 'phases');
+});
+
+test('a conflict with the default branch sends the plan to a fix on its feature branch, once; the phase waits', async () => {
+  const { p, fake, job, raw } = await building({ compare: () => 1, mergeInto: (repo) => (repo === 'o/api' ? 'conflict' : 'up-to-date') });
+  p.pickWork('ana')();
+  await until(() => job(16).column === 'fixing' && !job(17).run);
+  assert.equal(job(17).column, 'ready'); // its build waits for the fix instead
+  assert.equal(job(16).branch, FEATURE); // the fix session works on, and may push, the feature branch
+  assert.match(job(16).fixWhy, /o\/api: factory\/feature-16-gift-cards conflicts with main\. Merge origin\/main into factory\/feature-16-gift-cards, resolve, run the gates and push\./);
+  assert.ok(job(16).feature.repos['o/api'].conflict.sent);
+  // while the plan is being fixed (its session running), its phases in Ready are not started
+  raw(16).run = 'fix-session';
+  assert.equal(p.pickWork('ana'), null);
+  // the fix came back (afterDev: to its phases), and the default branch still conflicts: you, not a second fix
+  Object.assign(raw(16), { run: null, column: 'phases' });
+  p.pickWork('ana')();
+  await until(() => job(16).column === 'needs-you');
+  assert.match(job(16).why, /still conflicts with the default branch in o\/api, after a fix/);
+  assert.equal(fake.called('mergeInto').filter((c) => c[1] === 'o/api').length, 2);
+  // Try again: another fix on the next sync
+  await p.routes['POST /api/jobs/:n/retry']({}, raw(16));
+  await until(() => job(16).column === 'fixing');
+});
+
+test('a phase build waits for a sync already under way, and for the fix that sync sends the plan to', async () => {
+  let release;
+  const slow = new Promise((r) => {
+    release = r;
+  });
+  const { p, job, route } = await building({ compare: () => 1, mergeInto: async (repo) => (repo === 'o/api' ? slow.then(() => 'conflict') : 'up-to-date') });
+  await route('POST /api/jobs/:n/retry', 16); // its sync starts, and waits on GitHub
+  p.pickWork('ana')();
+  await new Promise((r) => setTimeout(r, 30));
+  release();
+  await until(() => job(16).column === 'fixing' && !job(17).run);
+  assert.equal(job(17).column, 'ready'); // it never built on the branch the sync was changing
+});
+
+test("a fix of the bare feature branch goes to anyone free while its last developer is busy: its phases wait on it", async () => {
+  const { p, ctx, job, raw } = await building({});
+  Object.assign(raw(16), { column: 'fixing', agent: 'ana', branch: FEATURE, fixWhy: 'o/api: it conflicts.' });
+  ctx.busy.ana = 'another-run'; // ana is working on something else
+  const work = p.pickWork('bruno');
+  assert.ok(work, 'bruno takes the fix rather than idling while #17 waits for it');
+  work();
+  assert.match(job(16).why, /bruno is fixing it/);
+  await until(() => !job(16).run);
+});
+
+/** The plan's issue with every phase landed and its feature PR open in o/web, in `column`. */
+const featureOpen = (raw, column) => Object.assign(raw(16), { column, branch: FEATURE, phases: raw(16).phases.map((x) => ({ ...x, merged: true })), prs: [{ repo: 'o/web', number: 90, url: 'https://github.com/o/web/pull/90', state: 'OPEN' }] });
+
+test('still conflicting after a fix when its QA starts, the whole feature waits for you: not tested, not sent to a second fix', async () => {
+  const { p, fake, job, raw } = await building({
+    compare: () => 1, mergeInto: (repo) => (repo === 'o/web' ? 'conflict' : 'up-to-date'),
+    prView: () => ({ state: 'OPEN', baseRefName: 'develop', mergeable: 'CONFLICTING', headRefOid: 'abc', statusCheckRollup: [] }),
+  });
+  featureOpen(raw, 'qa');
+  raw(16).feature.repos['o/web'].conflict = { at: 1, sent: 2 };
+  p.pickWork('bruno')();
+  await until(() => !job(16).run);
+  assert.equal(job(16).column, 'needs-you');
+  assert.match(job(16).why, /still conflicts with the default branch in o\/web, after a fix/);
+  assert.equal(fake.called('prView').length, 0);
+});
+
+test("QA of the whole feature records its branch's tip as the head it tested, not a PR head GitHub has yet to move", async () => {
+  const { p, job, raw } = await building({
+    compare: () => 1, mergeInto: () => 'merged', branchTip: () => 'merged-tip',
+    prView: () => ({ state: 'OPEN', baseRefName: 'develop', mergeable: 'UNKNOWN', headRefOid: 'before-the-merge', statusCheckRollup: [] }),
+  });
+  featureOpen(raw, 'qa');
+  p.pickWork('bruno')();
+  await until(() => !job(16).run);
+  assert.deepEqual(raw(16).qaHeads, { 'o/web#90': 'merged-tip' });
+});
+
+test('the feature branch is never synced while the plan waits for your approve after its QA passed', async () => {
+  const { p, fake, job, raw } = await building({ compare: () => 1, mergeInto: () => 'merged' });
+  Object.assign(raw(16), { column: 'needs-you', qa: { verdict: 'pass' }, branch: FEATURE, prs: [{ repo: 'o/web', number: 90, url: 'https://github.com/o/web/pull/90', state: 'OPEN' }] });
+  p.pickWork('ana')();
+  await until(() => job(17).column === 'needs-you');
+  await p.poll();
+  assert.equal(fake.called('mergeInto').length, 0);
+  assert.equal(job(16).column, 'needs-you');
+});
+
+test("approving the whole feature merges its PRs, then deletes its feature branch where it is 0 ahead, by its own name only", async () => {
+  const { fake, job, raw, route } = await building({
+    prView: () => ({ state: 'OPEN', baseRefName: 'develop', mergeable: 'MERGEABLE', headRefOid: 'abc', statusCheckRollup: [] }),
+    // o/web's branch went with its PR (--delete-branch); o/api's no phase changed
+    compare: (repo) => {
+      if (repo === 'o/web') throw new Error('HTTP 404');
+      return 0;
+    },
+  });
+  Object.assign(raw(16), { column: 'needs-you', qa: { verdict: 'pass' }, branch: FEATURE, qaHeads: { 'o/web#90': 'abc' }, prs: [{ repo: 'o/web', number: 90, url: 'https://github.com/o/web/pull/90', state: 'OPEN' }] });
+  await route('POST /api/jobs/:n/approve', 16);
+  assert.deepEqual(fake.called('prMerge').map((c) => c.slice(1)), [['o/web', 90]]);
+  assert.deepEqual(fake.called('deleteBranch').map((c) => c.slice(1)), [['o/api', FEATURE]]);
+  assert.ok(job(16).feature.repos['o/api'].deleted);
+  assert.equal(job(16).column, 'merged');
 });
 
 test('Try it locally on the plan runs its feature branch in every repo, naming the phases landed so far', async () => {

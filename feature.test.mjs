@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { approveTogether, baseCheck, baseOf, createFeatureBranches, featureBranch, featureInPhases, featurePrBody, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal } from './feature.mjs';
-import { refName } from './github.mjs';
+import { approveTogether, baseCheck, baseOf, conflictFix, createFeatureBranches, deleteEmptyFeatureBranches, featureBranch, featureInPhases, featurePrBody, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal, syncFeatureBranches } from './feature.mjs';
+import { featureRef, refName } from './github.mjs';
 import { fixTask, qaTask, rolePrompt } from './prompts.mjs';
 
 const def = {
@@ -29,7 +29,16 @@ function fakeGh(data = {}) {
     createBranch: rec('createBranch', (repo) => {
       if (data.failCreate?.includes(repo)) throw new Error('HTTP 403');
     }),
-    compare: rec('compare', (repo) => data.ahead?.[repo] ?? 0),
+    compare: rec('compare', (repo) => {
+      if (data.gone?.includes(repo)) throw new Error('HTTP 404');
+      return data.ahead?.[repo] ?? 0;
+    }),
+    mergeInto: rec('mergeInto', (repo) => {
+      if (data.failMerge?.includes(repo)) throw new Error('HTTP 502');
+      return data.merge?.[repo] ?? 'up-to-date';
+    }),
+    fastForward: rec('fastForward', () => undefined),
+    deleteBranch: rec('deleteBranch', (repo, name) => featureRef(name)),
     prsForBranch: rec('prsForBranch', (repo) => data.open?.[repo] ?? []),
     prCreate: rec('prCreate', (repo) => ({ number: 100 + calls.filter((c) => c[0] === 'prCreate').length, url: `https://github.com/${repo}/pull/1` })),
     prEdit: rec('prEdit', () => undefined),
@@ -180,6 +189,91 @@ test('a fork PR with the same head branch name is never taken for the feature PR
   const gh = fakeGh({ ahead: { 'o/api': 1 }, open: { 'o/api': [fork] } });
   const prs = await openFeaturePrs({ gh, def, parent, phases: [] });
   assert.deepEqual(prs.map((p) => [p.repo, p.number]), [['o/api', 101]]);
+});
+
+const fresh = () => ({ branch: FEATURE, at: 1, repos: { 'o/web': { created: 1 }, 'o/api': { created: 1 } } });
+
+test('syncing merges each default branch into the feature branch: merged and up to date both record the time', async () => {
+  const feature = fresh();
+  const gh = fakeGh({ ahead: { 'o/web': 2, 'o/api': 1 }, merge: { 'o/web': 'merged', 'o/api': 'up-to-date' } });
+  const conflicts = await syncFeatureBranches({ gh, repos: def.repos, feature, now: 5 });
+  assert.deepEqual(conflicts, []);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'mergeInto').map((c) => c.slice(1)), [['o/web', FEATURE, 'main'], ['o/api', FEATURE, 'develop']]);
+  assert.deepEqual([feature.repos['o/web'].syncedAt, feature.repos['o/api'].syncedAt], [5, 5]);
+});
+
+test('a conflict is recorded on its repo (kept, with its first time) and returned; a later clean merge clears it', async () => {
+  const feature = fresh();
+  const conflicting = fakeGh({ ahead: { 'o/web': 2, 'o/api': 1 }, merge: { 'o/api': 'conflict' } });
+  assert.deepEqual((await syncFeatureBranches({ gh: conflicting, repos: def.repos, feature, now: 5 })).map((r) => r.github), ['o/api']);
+  assert.deepEqual(feature.repos['o/api'].conflict, { at: 5 });
+  assert.equal(feature.repos['o/api'].syncedAt, undefined);
+  assert.equal(feature.repos['o/web'].syncedAt, 5);
+  await syncFeatureBranches({ gh: conflicting, repos: def.repos, feature, now: 9 });
+  assert.deepEqual(feature.repos['o/api'].conflict, { at: 5 });
+  await syncFeatureBranches({ gh: fakeGh({ ahead: { 'o/api': 1 }, merge: { 'o/api': 'merged' } }), repos: def.repos, feature, now: 12 });
+  assert.equal(feature.repos['o/api'].conflict, undefined);
+  assert.equal(feature.repos['o/api'].syncedAt, 12);
+});
+
+test('a feature branch with nothing of its own is fast-forwarded, never given a merge commit (it would count as ahead)', async () => {
+  const feature = fresh();
+  const gh = fakeGh({ ahead: { 'o/web': 0, 'o/api': 3 } });
+  await syncFeatureBranches({ gh, repos: def.repos, feature, now: 5 });
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'fastForward').map((c) => c.slice(1)), [['o/web', FEATURE, 'main']]);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'mergeInto').map((c) => c[1]), ['o/api']);
+  assert.equal(feature.repos['o/web'].syncedAt, 5);
+});
+
+test('a merge commit counts one more ahead where a count is kept, so featureGrew does not read it as a fix', async () => {
+  const feature = { branch: FEATURE, repos: { 'o/web': { created: 1, ahead: 2 }, 'o/api': { created: 1 } } };
+  await syncFeatureBranches({ gh: fakeGh({ ahead: { 'o/web': 2, 'o/api': 1 }, merge: { 'o/web': 'merged', 'o/api': 'merged' } }), repos: def.repos, feature, now: 5 });
+  assert.equal(feature.repos['o/web'].ahead, 3);
+  assert.equal(feature.repos['o/api'].ahead, undefined);
+  await syncFeatureBranches({ gh: fakeGh({ ahead: { 'o/web': 3 }, merge: { 'o/web': 'up-to-date' } }), repos: def.repos, feature, now: 6 });
+  assert.equal(feature.repos['o/web'].ahead, 3);
+});
+
+test('a repo that fails to sync keeps its error and does not stop the others; a repo without the branch is skipped', async () => {
+  const feature = { branch: FEATURE, repos: { 'o/web': { created: 1 } } };
+  const gh = fakeGh({ ahead: { 'o/web': 1 }, failMerge: ['o/web'] });
+  assert.deepEqual(await syncFeatureBranches({ gh, repos: def.repos, feature, now: 5 }), []);
+  assert.match(feature.repos['o/web'].syncError, /HTTP 502/);
+  assert.equal(gh.calls.filter((c) => c[1] === 'o/api').length, 0);
+});
+
+test("the conflict fix names each repo's merge, and says merge, never rebase", () => {
+  const text = conflictFix(fresh(), [def.repos[1]]);
+  assert.match(text, /o\/api: factory\/feature-16-gift-cards conflicts with develop\. Merge origin\/develop into factory\/feature-16-gift-cards, resolve, run the gates and push\./);
+  assert.match(text, /Merge, never rebase/);
+});
+
+test("after the merge, the feature branch goes only where it is 0 ahead, only by its own name; one already gone is left", async () => {
+  const feature = fresh();
+  const gh = fakeGh({ ahead: { 'o/web': 0 }, gone: ['o/api'] });
+  const { deleted, failed } = await deleteEmptyFeatureBranches({ gh, repos: def.repos, feature });
+  assert.deepEqual(deleted, ['o/web']);
+  assert.deepEqual(failed, []);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'deleteBranch').map((c) => c.slice(1)), [['o/web', FEATURE]]);
+
+  const ahead = fakeGh({ ahead: { 'o/web': 1, 'o/api': 4 } });
+  assert.deepEqual((await deleteEmptyFeatureBranches({ gh: ahead, repos: def.repos, feature })).deleted, []);
+  assert.equal(ahead.calls.filter((c) => c[0] === 'deleteBranch').length, 0);
+});
+
+test('gh changes or deletes a branch on GitHub only when it is a feature branch', () => {
+  assert.equal(featureRef(FEATURE), FEATURE);
+  for (const name of ['main', 'develop', 'factory/issue-17-api', 'factory/feature-', 'x/factory/feature-1', 'factory/feature-1/../../main', '-factory/feature-1']) assert.throws(() => featureRef(name), /not a (feature branch|branch name)/, name);
+});
+
+test('the fix of a feature branch whose PRs are not open yet works on the branch, opens no PR', () => {
+  const p = { ...parent, branch: FEATURE, prs: [], phases: [{ ...parent.phases[0], merged: true }, parent.phases[1]], plan: { version: 1, text: 'THE WHOLE PLAN', approved: { at: 1 } } };
+  const text = fixTask(p, 'Merge it.', false, null);
+  assert.doesNotMatch(text, /THE WHOLE PLAN/); // its phases build the plan, not this fix
+  assert.match(text, /You are fixing the feature branch factory\/feature-16-gift-cards of issue #16/);
+  assert.match(text, /1 of 2 have landed on it so far/);
+  assert.match(text, /git push origin factory\/feature-16-gift-cards\. Open no pull request\./);
+  assert.doesNotMatch(text, /The pull requests:/);
 });
 
 const landedOne = { ...parent, phases: [{ ...parent.phases[0], merged: true }, parent.phases[1]] };

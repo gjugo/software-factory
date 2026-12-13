@@ -362,6 +362,11 @@ issue's Overview opens
 with **Phase 2 of 3** and "Part of **#41 Title**" (an accent link to the plan's issue) and that it builds that phase
 only.
 
+The Feature branch rows' last part says how the repo stands with the default branch, which the factory merges in
+while the feature is open: "main merged 12m ago", "conflicts with main: being fixed" in red (without "being fixed"
+when no fix is under way), "could not merge main in" in amber (the error on hover), or "deleted: no commits of its own"
+after the merge; nothing before the first merge.
+
 ### Plan document
 The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section
 headings are 13px / 650. Task lists show a 13px square in the control edge colour (green with a white check when

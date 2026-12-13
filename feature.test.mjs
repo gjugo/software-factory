@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { approveTogether, baseCheck, baseOf, createFeatureBranches, featureBranch, featurePrBody, featureReport, openFeaturePrs, phaseFeature } from './feature.mjs';
+import { refName } from './github.mjs';
+import { fixTask, qaTask } from './prompts.mjs';
+
+const def = {
+  repos: [
+    { name: 'web', github: 'o/web', defaultBranch: 'main' },
+    { name: 'api', github: 'o/api', defaultBranch: 'develop' },
+  ],
+  mergeOrder: ['api'],
+};
+const FEATURE = 'factory/feature-16-gift-cards';
+const parent = { id: '16', repo: 'o/api', issue: 16, title: 'Gift cards', phases: [{ n: 1, title: 'API', issue: 17 }, { n: 2, title: 'UI', issue: 18 }], feature: { branch: FEATURE, at: 1, repos: {} } };
+const phase = { id: '17', repo: 'o/api', issue: 17, part: { of: 16, n: 1, total: 2, title: 'API' }, prs: [] };
+
+/** A gh that answers from `data` and records every call. */
+function fakeGh(data = {}) {
+  const calls = [];
+  const rec = (name, fn) => async (...args) => {
+    calls.push([name, ...args]);
+    return fn(...args);
+  };
+  return {
+    calls,
+    createBranch: rec('createBranch', (repo) => {
+      if (data.failCreate?.includes(repo)) throw new Error('HTTP 403');
+    }),
+    compare: rec('compare', (repo) => data.ahead?.[repo] ?? 0),
+    prsForBranch: rec('prsForBranch', (repo) => data.open?.[repo] ?? []),
+    prCreate: rec('prCreate', (repo) => ({ number: 100 + calls.filter((c) => c[0] === 'prCreate').length, url: `https://github.com/${repo}/pull/1` })),
+  };
+}
+
+test("the feature branch is named after the plan's issue: its id (a repo-number one in all mode) and title", () => {
+  assert.equal(featureBranch({ id: '16', title: 'Gift cards at checkout!' }), 'factory/feature-16-gift-cards-at-checkout');
+  assert.equal(featureBranch({ id: 'api-16', title: 'Phases on a feature branch' }), 'factory/feature-api-16-phases-on-a-feature-branch');
+  assert.equal(refName(featureBranch({ id: 'web-3', title: '../../etc; rm -rf /' })), 'factory/feature-web-3-etc-rm-rf');
+});
+
+test('a branch name reaches gh only as a plain ref name', () => {
+  for (const bad of ['-f', 'a..b', 'x y', 'a;b', 'a/', '$(id)', '', 'a//b']) assert.throws(() => refName(bad), /not a branch name/, bad);
+  assert.equal(refName('factory/feature-1-x'), 'factory/feature-1-x');
+});
+
+test("a phase of a together-plan builds on and targets the feature branch; anything else its repo's default", () => {
+  const [web, api] = def.repos;
+  assert.equal(baseOf(phase, parent, api), FEATURE);
+  assert.equal(baseOf(phase, parent, web), FEATURE);
+  assert.equal(baseOf(phase, { ...parent, feature: undefined }, api), 'develop'); // approved each on its own
+  assert.equal(baseOf({ ...phase, part: undefined }, parent, api), 'develop'); // not a phase
+  assert.equal(baseOf(parent, null, web), 'main'); // the parent itself: its PRs go to the default branch
+  assert.equal(phaseFeature(phase, null), null); // a phase whose parent left the board
+});
+
+test('approve-plan takes together as a boolean, true when left out, and refuses anything else', () => {
+  assert.equal(approveTogether({}), true);
+  assert.equal(approveTogether({ together: true }), true);
+  assert.equal(approveTogether({ together: false }), false);
+  for (const bad of ['yes', 'false', 1, 0, null, {}, []]) assert.throws(() => approveTogether({ together: bad }), /true or false/, String(bad));
+});
+
+test('the feature branch is created in every repo; after a failure only the rest are created', async () => {
+  const feature = { branch: FEATURE, repos: {} };
+  const gh = fakeGh({ failCreate: ['o/api'] });
+  await assert.rejects(createFeatureBranches({ gh, repos: def.repos, feature, now: 5 }), /o\/api: HTTP 403 \(1 of 2 repos have it\)/);
+  assert.deepEqual(feature.repos, { 'o/web': { created: 5 } });
+  const again = fakeGh();
+  await createFeatureBranches({ gh: again, repos: def.repos, feature, now: 6 });
+  assert.deepEqual(again.calls, [['createBranch', 'o/api', FEATURE, 'develop']]);
+  assert.deepEqual(feature.repos, { 'o/web': { created: 5 }, 'o/api': { created: 6 } });
+});
+
+test("a together-phase's PR aimed at the default branch goes back once, then waits for you; never to QA", () => {
+  const job = { ...phase, prs: [{ repo: 'o/api', number: 7, state: 'OPEN', base: 'develop' }, { repo: 'o/web', number: 8, state: 'OPEN', base: FEATURE }] };
+  const first = baseCheck(job, FEATURE);
+  assert.match(first.sendBack, /o\/api#7 targets develop/);
+  assert.match(first.sendBack, /gh pr edit 7 -R o\/api --base factory\/feature-16-gift-cards/);
+  assert.doesNotMatch(first.sendBack, /o\/web#8/);
+  assert.match(baseCheck({ ...job, baseSentBack: true }, FEATURE).needsYou, /even after it was sent back/);
+  assert.equal(baseCheck({ ...job, prs: [job.prs[1]] }, FEATURE), null);
+  assert.equal(baseCheck({ ...job, prs: [{ ...job.prs[0], state: 'MERGED' }] }, FEATURE), null);
+});
+
+test('when every phase has landed, one PR per repo that is ahead opens, feature into default, in merge order', async () => {
+  const gh = fakeGh({ ahead: { 'o/web': 3, 'o/api': 2 } });
+  const phases = [{ n: 1, title: 'API', issue: 17, prs: [{ repo: 'o/api', number: 7, url: 'https://github.com/o/api/pull/7' }] }, { n: 2, title: 'UI', issue: 18, prs: [{ repo: 'o/web', number: 8, url: 'https://github.com/o/web/pull/8' }] }];
+  const prs = await openFeaturePrs({ gh, def, parent, phases });
+  const created = gh.calls.filter((c) => c[0] === 'prCreate');
+  assert.deepEqual(created.map((c) => [c[1], c[2].base, c[2].head]), [['o/api', 'develop', FEATURE], ['o/web', 'main', FEATURE]]);
+  assert.deepEqual(prs.map((p) => [p.repo, p.number, p.base]), [['o/api', 101, 'develop'], ['o/web', 102, 'main']]);
+  const body = created[0][2].body;
+  assert.match(body, /Part of o\/api#16/);
+  assert.match(body, /- #17: phase 1, API \(https:\/\/github\.com\/o\/api\/pull\/7\)\n- #18: phase 2, UI\n/);
+  assert.match(body, /Merge order: o\/api, o\/web/);
+});
+
+test('a repo the phases never changed gets no PR', async () => {
+  const gh = fakeGh({ ahead: { 'o/web': 0, 'o/api': 4 } });
+  const prs = await openFeaturePrs({ gh, def, parent, phases: [] });
+  assert.deepEqual(prs.map((p) => p.repo), ['o/api']);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'prCreate').map((c) => c[1]), ['o/api']);
+  assert.doesNotMatch(gh.calls.find((c) => c[0] === 'prCreate')[2].body, /Merge order/);
+});
+
+test('opening the feature PRs again finds the ones already open instead of opening a second', async () => {
+  const gh = fakeGh({ ahead: { 'o/web': 1, 'o/api': 1 }, open: { 'o/api': [{ number: 55, url: 'https://github.com/o/api/pull/55', state: 'OPEN', baseRefName: 'develop' }], 'o/web': [{ number: 9, state: 'CLOSED', url: 'x' }] } });
+  const prs = await openFeaturePrs({ gh, def, parent, phases: [] });
+  assert.deepEqual(prs.map((p) => [p.repo, p.number]), [['o/api', 55], ['o/web', 101]]);
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'prCreate').map((c) => c[1]), ['o/web']);
+});
+
+test("the feature's QA hears the phases' summaries and that each passed its own review and QA", () => {
+  const r = featureReport([{ n: 1, issue: 17, summary: 'API built', prs: [{ url: 'https://github.com/o/api/pull/7' }] }, { n: 2, issue: 18, prs: [] }]);
+  assert.equal(r.devSummary, 'Phase 1 (#17): API built');
+  assert.match(r.devReview[0].result, /every phase passed its own adversarial review .* and QA before it landed: #17 \(https:\/\/github\.com\/o\/api\/pull\/7\); #18/);
+  assert.match(featurePrBody({ parent, phases: [], repo: 'o/api', order: ['o/api'] }), /landed on `factory\/feature-16-gift-cards`/);
+});
+
+test('QA and a fix of the whole feature are told it is the feature, on its branch', () => {
+  const job = { ...parent, branch: FEATURE, round: 0, prs: [{ repo: 'o/api', number: 55, url: 'u' }] };
+  for (const text of [qaTask(job, null), fixTask(job, 'QA failed', true, null)]) {
+    assert.match(text, /This is the whole feature of the plan on this issue, not one phase/);
+    assert.match(text, /landed on the feature branch factory\/feature-16-gift-cards \(#17 \(phase 1, API\), #18 \(phase 2, UI\)\)/);
+    assert.match(text, /git push origin factory\/feature-16-gift-cards/);
+  }
+  assert.doesNotMatch(qaTask({ ...job, prs: [] }, null), /whole feature/); // not before its PRs are open
+  assert.doesNotMatch(qaTask({ ...phase, round: 0, prs: [] }, parent), /whole feature of the plan/);
+});

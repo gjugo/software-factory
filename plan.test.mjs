@@ -299,3 +299,10 @@ test("a phase's sessions get the whole approved plan, scoped to their phase", ()
   assert.doesNotMatch(buildTask(child, { ...parent, plan: { ...parent.plan, approved: null } }), /Ratings everywhere/);
   assert.match(buildTask({ ...parent, title: 'Ratings', body: '', prs: [] }), /Follow it, every phase of it/);
 });
+
+test("a together-phase's sessions are told its PRs target the feature branch, with the earlier phases in it", () => {
+  const parent = { issue: 41, phases: [], feature: { branch: 'factory/feature-41-ratings' }, plan: { version: 3, text: '### Summary\nRatings.', approved: { at: 1 }, images: [] } };
+  const child = { issue: 43, title: 'Rating UI', body: '', prs: [], round: 0, part: { of: 41, n: 2, total: 3, title: 'Rating UI' } };
+  assert.match(buildTask(child, parent), /pull requests target factory\/feature-41-ratings, not the default branch, and the phases that landed before it are already in that branch/);
+  assert.doesNotMatch(buildTask(child, { ...parent, feature: undefined }), /feature branch/);
+});

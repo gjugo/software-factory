@@ -1,0 +1,176 @@
+// A plan approved "together", end to end through project.mjs with a fake gh: the feature branch, the phases' build
+// plans, a phase landing on the feature branch, and the feature's PRs once every phase has landed.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createProject } from './project.mjs';
+
+const FACTORY = path.dirname(fileURLToPath(import.meta.url));
+const FEATURE = 'factory/feature-16-gift-cards';
+const PLAN = ['### Summary', 'Gift cards.', '', '### Phases', '#### Phase 1: API', 'Goal: store them.', 'Depends on: none', '', '#### Phase 2: UI', 'Goal: show them.', 'Depends on: Phase 1', ''].join('\n');
+
+/** A gh that records every call; `answers[name]` (a function or a value) says what a call returns. */
+function fakeGh(answers) {
+  const calls = [];
+  const gh = new Proxy({}, {
+    get: (_, name) => async (...args) => {
+      calls.push([name, ...args]);
+      const a = answers[name];
+      return typeof a === 'function' ? a(...args) : a;
+    },
+  });
+  return { gh, calls, called: (name) => calls.filter((c) => c[0] === name) };
+}
+
+/** Waits for the factory's background work (filing phases, opening PRs) until `ok()` holds. */
+async function until(ok) {
+  for (let i = 0; i < 100 && !ok(); i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(ok(), 'timed out waiting');
+}
+
+function setup(answers = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-feature-'));
+  const dir = path.join(home, 'projects', 'shop');
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Date.now();
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+    jobs: { 16: { id: '16', repo: 'o/api', issue: 16, title: 'Gift cards', body: 'Sell them.', column: 'plan-review', repos: [], prs: [], runs: [], round: 0, createdAt: now, updatedAt: now, ghLabels: ['factory'], plan: { version: 1, text: PLAN, approved: null } } },
+  }));
+  let issue = 16;
+  const fake = fakeGh({
+    createIssue: () => (issue += 1),
+    openIssues: () => [{ number: 16, title: 'Gift cards', body: 'Sell them.', labels: [{ name: 'factory' }, { name: 'factory:phases' }], comments: [] }],
+    openIssueNumbers: () => new Set([16]),
+    prsForBranch: () => [],
+    openPrs: () => [],
+    prState: () => 'OPEN',
+    comment: () => 'https://github.com/o/api/issues/16#issuecomment-1',
+    prCreate: (repo) => ({ number: 90, url: `https://github.com/${repo}/pull/90` }),
+    ...answers,
+  });
+  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }, { name: 'web', github: 'o/web', defaultBranch: 'develop' }] };
+  const dirs = { logs: path.join(home, 'logs'), runs: path.join(home, 'runs') };
+  for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
+  const ctx = {
+    config: { agents: ['ana', 'bruno'], port: 1, sessionMinutes: {}, maxFixRounds: 3, autoMerge: false, explore: {}, digest: {}, claude: 'false', model: '' },
+    FACTORY, HOME: home, DRY: false, dirs, redact: (s) => s, IMPECCABLE: '', health: { tools: [] }, MAX_WORKERS: 4, runs: new Map(), busy: {},
+    preview: { current: () => null, stop: async () => undefined, index: 19 },
+    stopping: () => false, activeAgents: () => ['ana', 'bruno'], agentIndex: () => 1, changed: () => undefined, scheduleTick: () => undefined,
+    trimRuns: () => undefined, secretsFor: () => ({}), takenBases: () => new Set(), setWorkers: () => undefined,
+    gh: fake.gh,
+  };
+  const p = createProject(def, ctx);
+  const jobs = () => p.snapshot().jobs;
+  const job = (n) => jobs().find((j) => j.issue === n);
+  const route = (name, n, body = {}) => p.routes[name](body, p.routeContext('/api/jobs/:n', [String(n)])[0]);
+  return { p, fake, job, route, ctx };
+}
+
+test('a 2-phase plan approved together: the feature branch in every repo, then its phases, each built from it', async (t) => {
+  const { p, fake, job, route } = setup();
+  assert.equal(job(16).plan.phaseCount, 2); // the approve dialog offers the choice
+  assert.throws(() => route('POST /api/jobs/:n/approve-plan', 16, { together: 'yes' }), /true or false/);
+  assert.equal(job(16).column, 'plan-review');
+  route('POST /api/jobs/:n/approve-plan', 16, {});
+  await until(() => job(18));
+  assert.equal(job(16).feature.branch, FEATURE);
+  assert.deepEqual(fake.called('createBranch').map((c) => c.slice(1)), [['o/api', FEATURE, 'main'], ['o/web', FEATURE, 'develop']]);
+  assert.deepEqual(Object.keys(job(16).feature.repos), ['o/api', 'o/web']);
+  assert.match(fake.called('comment').at(-1)[3], /built from the feature branch `factory\/feature-16-gift-cards`/);
+  assert.equal(job(16).column, 'phases');
+  assert.deepEqual([job(17).column, job(18).column], ['ready', 'blocked']);
+
+  // the phase's build checks out the feature branch in every repo (the session itself is stopped before it starts)
+  let plan = null;
+  p.machines.prepare = async (agent, pl) => {
+    plan = pl;
+    throw new Error('no machine in a test');
+  };
+  p.machines.release = async () => undefined;
+  p.machines.aheadOfMain = async () => [];
+  p.pickWork('ana')();
+  await until(() => job(17).column === 'needs-you');
+  t.diagnostic(job(17).why);
+  assert.deepEqual(plan, { api: { branch: job(17).branch, from: `origin/${FEATURE}` }, web: { branch: job(17).branch, from: `origin/${FEATURE}` } });
+});
+
+test('each phase on its own: no feature branch, built from the default branch as before', async () => {
+  const { fake, job, route } = setup();
+  route('POST /api/jobs/:n/approve-plan', 16, { together: false });
+  await until(() => job(18));
+  assert.equal(job(16).feature, undefined);
+  assert.equal(fake.called('createBranch').length, 0);
+});
+
+test('creating the feature branch fails: the plan waits for you, and Try again creates the rest', async () => {
+  let fail = true;
+  const { fake, job, route } = setup({ createBranch: (repo) => { if (fail && repo === 'o/web') throw new Error('HTTP 403'); } });
+  route('POST /api/jobs/:n/approve-plan', 16, {});
+  await until(() => job(16).column === 'needs-you');
+  assert.match(job(16).why, /could not create the feature branch factory\/feature-16-gift-cards: o\/web: HTTP 403 \(1 of 2 repos have it\)\. Try again creates the rest/);
+  assert.equal(fake.called('createIssue').length, 0);
+  fail = false;
+  await route('POST /api/jobs/:n/retry', 16);
+  await until(() => job(18));
+  assert.deepEqual(fake.called('createBranch').map((c) => c[1]), ['o/api', 'o/web', 'o/web']);
+});
+
+/** A together-plan with both phases filed; phase 17 passed QA with PR o/api#7 and waits to land. */
+async function filed(answers) {
+  const s = setup(answers);
+  s.route('POST /api/jobs/:n/approve-plan', 16, {});
+  await until(() => s.job(18));
+  const raw = s.p.routeContext('/api/jobs/:n', ['17'])[0];
+  Object.assign(raw, { column: 'needs-you', branch: 'factory/issue-17-api', qa: { verdict: 'pass' }, prs: [{ repo: 'o/api', number: 7, url: 'https://github.com/o/api/pull/7', state: 'OPEN' }], qaHeads: { 'o/api#7': 'abc' }, devSummary: 'The API.' });
+  return { ...s, raw };
+}
+const view = (over = {}) => () => ({ state: 'OPEN', baseRefName: FEATURE, mergeable: 'MERGEABLE', headRefOid: 'abc', statusCheckRollup: [], ...over });
+
+test('a phase that passed QA lands on the feature branch, not on main, and its issue closes as landed', async () => {
+  const { fake, job, route } = await filed({ prView: view() });
+  await route('POST /api/jobs/:n/approve', 17);
+  assert.deepEqual(fake.called('prMerge').map((c) => c.slice(1)), [['o/api', 7]]);
+  assert.equal(job(17).column, 'merged');
+  assert.equal(job(17).landed.branch, FEATURE);
+  const [, repo, n, comment] = fake.called('closeIssue').at(-1);
+  assert.deepEqual([repo, n], ['o/api', 17]);
+  assert.match(comment, /Landed on `factory\/feature-16-gift-cards` \(not on the default branch yet\)/);
+});
+
+test('a phase landing is refused as a merge would be: wrong base, a conflict, still-running checks', async () => {
+  let s = await filed({ prView: view({ baseRefName: 'main' }) });
+  await s.route('POST /api/jobs/:n/approve', 17);
+  assert.equal(s.fake.called('prMerge').length, 0);
+  assert.match(s.job(17).why, /targets main, not the feature branch/);
+
+  s = await filed({ prView: view({ mergeable: 'CONFLICTING' }) });
+  await s.route('POST /api/jobs/:n/approve', 17);
+  assert.equal(s.job(17).column, 'fixing');
+  assert.match(s.job(17).fixWhy, /conflicts with factory\/feature-16-gift-cards\. Merge origin\/factory\/feature-16-gift-cards into factory\/issue-17-api/);
+
+  s = await filed({ prView: view({ statusCheckRollup: [{ __typename: 'CheckRun', status: 'IN_PROGRESS' }] }) });
+  await s.route('POST /api/jobs/:n/approve', 17);
+  assert.equal(s.job(17).column, 'needs-you');
+  assert.match(s.job(17).why, /lands on factory\/feature-16-gift-cards on its own when they are green/);
+  assert.ok(s.job(17).landWait.since);
+});
+
+test('when the last phase lands, one PR per changed repo opens and the plan goes to QA as the whole feature', async () => {
+  const { p, fake, job, route } = await filed({ prView: view(), compare: (repo) => (repo === 'o/web' ? 2 : 0) });
+  await route('POST /api/jobs/:n/approve', 17);
+  Object.assign(p.routeContext('/api/jobs/:n', ['18'])[0], { column: 'merged', landed: { branch: FEATURE, at: 1 }, prs: [] });
+  await p.poll();
+  await until(() => job(16).column === 'qa');
+  assert.deepEqual(fake.called('prCreate').map((c) => [c[1], c[2].base, c[2].head]), [['o/web', 'develop', FEATURE]]);
+  assert.equal(job(16).branch, FEATURE);
+  assert.deepEqual(job(16).prs.map((x) => `${x.repo}#${x.number}`), ['o/web#90']);
+  assert.match(job(16).devSummary, /Phase 1 \(#17\): The API\./);
+  assert.match(job(16).devReview[0].result, /every phase passed its own adversarial review/);
+  // Try again on the whole feature goes back to its QA, not to the phases
+  Object.assign(p.routeContext('/api/jobs/:n', ['16'])[0], { column: 'needs-you' });
+  await route('POST /api/jobs/:n/retry', 16);
+  assert.equal(job(16).column, 'qa');
+});

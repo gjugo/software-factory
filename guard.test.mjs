@@ -116,6 +116,10 @@ test("a session with a branch of its own pushes only that branch, by name, howev
   // a force push however it is written: a quoted +, a cluster, an abbreviated long option
   for (const cmd of ['git push origin "+factory/issue-17-phase-one"', 'git push -uf origin factory/issue-17-phase-one', 'git push --forc origin factory/issue-17-phase-one', 'git push --force-with-lease=x origin factory/issue-17-phase-one'])
     assert.match(bash(cmd, phase) ?? '', /force-push/, cmd);
+  // a redirection is not a refspec
+  for (const cmd of ['git push -u origin factory/issue-17-phase-one 2>&1 | tail -3', 'git push -u origin factory/issue-17-phase-one > /tmp/o.log', 'git push origin factory/issue-17-phase-one>log', 'git push origin factory/issue-17-phase-one 2> err.txt'])
+    assert.equal(bash(cmd, phase), null, cmd);
+  assert.match(bash('git push origin HEAD 2>&1', phase) ?? '', /own branch/);
   // and git's other commands stay free: a commit message may say push, or main
   assert.equal(bash('git commit -m "push the cart to main"', phase), null);
   assert.equal(bash('git commit -m "$(cat <<\'EOF\'\nfix: push\nEOF\n)"', phase), null);

@@ -120,7 +120,8 @@ const dropPrefixes = (w) => {
 
 /**
  * A command's words as the shell reads them: split on unquoted blanks, quotes and backslashes taken out, so `"push"`,
- * `pu\sh` and `-C "my dir"` read as push and as one word. A substitution stays in its word, unexpanded.
+ * `pu\sh` and `-C "my dir"` read as push and as one word; redirections left out. A substitution stays in its word,
+ * unexpanded.
  */
 export function shellWords(text) {
   const out = [];
@@ -141,6 +142,14 @@ export function shellWords(text) {
       word = true;
     } else if (/\s/.test(c)) {
       if (word) out.push(cur);
+      cur = '';
+      word = false;
+    } else if (c === '>' || c === '<') {
+      // a redirection (2>&1, > log, < in) and its target are not words of the command; an fd number before it goes too
+      if (word && !/^\d+$/.test(cur)) out.push(cur);
+      while (/[<>&|]/.test(text[i + 1] ?? '')) i += 1;
+      while (/\s/.test(text[i + 1] ?? '')) i += 1;
+      while (i + 1 < text.length && !/[\s;&|<>]/.test(text[i + 1])) i += 1; // its target (quoted targets end at a blank too)
       cur = '';
       word = false;
     } else {

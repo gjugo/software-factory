@@ -25,6 +25,17 @@ export const phaseFeature = (job, parent) => (job.part && parent?.feature?.branc
 export const baseOf = (job, parent, repo) => phaseFeature(job, parent) ?? repo.defaultBranch;
 
 /**
+ * The role prompts' vars that depend on the feature branch a session's phase is built on (`feature`, or null): where
+ * its PRs go (dev.md), what QA diffs against (qa.md), and the range the developer's review skills take (dev.md: they
+ * diff against the default branch otherwise, so they would review, and --fix, the phases that landed before it).
+ */
+export const featureVars = (feature) => ({
+  PR_BASE: feature ? `the feature branch ${feature}, never the default branch (gh pr create --base ${feature})` : 'its default branch',
+  DIFF_BASE: feature ? `origin/${feature}` : 'origin/<default branch>',
+  REVIEW_SCOPE: feature ? ` Your branch starts from the feature branch ${feature}, which already holds the phases that landed before this one: run each check on this phase's changes only, naming origin/${feature}...HEAD as its target (for example /code-review high --fix origin/${feature}...HEAD), and change nothing outside them.` : '',
+});
+
+/**
  * Creates the feature branch in every repo that doesn't have it yet (recorded in feature.repos), from its default
  * branch. Throws on the first failure with how far it got; the repos created so far stay recorded, so a retry creates
  * only the rest.
@@ -56,16 +67,27 @@ export function baseCheck(job, feature) {
   return { sendBack: `This issue is a phase of a plan built on the feature branch ${feature}, so every pull request must target it, not the default branch: ${list}. Retarget each one (${cmds}), check that its diff against ${feature} is only this phase, and update its body if it says otherwise.` };
 }
 
+/**
+ * What the phases' own checks left undone, one line each: a review still missing checks at QA (`reviewMissing`), or a
+ * phase merged on GitHub by hand (`byHand`) rather than landed by the factory after QA.
+ */
+const phaseGaps = (phases) => phases.flatMap((p) => [
+  ...(p.reviewMissing?.length ? [`#${p.issue} reached QA with its adversarial review missing ${p.reviewMissing.join(', ')}`] : []),
+  ...(p.byHand ? [`#${p.issue} was merged on GitHub by hand, not landed by the factory after its QA`] : []),
+]);
+
 /** The body of the feature's PR in one repo: the phases and their PRs, the plan's issue, the merge order. */
 export function featurePrBody({ parent, phases, repo, order }) {
   const lines = phases.map((p) => {
     const prs = (p.prs ?? []).filter((x) => x.repo === repo).map((x) => x.url).join(', ');
     return `- #${p.issue}: phase ${p.n}, ${p.title}${prs ? ` (${prs})` : ''}`;
   });
+  const gaps = phaseGaps(phases);
   return joinLines([
-    `The whole of ${parent.repo}#${parent.issue}, built in ${phases.length} phases. Each phase passed its own adversarial review and QA, then landed on \`${parent.feature.branch}\`:`,
+    `The whole of ${parent.repo}#${parent.issue}, built in ${phases.length} phases. ${gaps.length ? 'Each phase went through its own adversarial review and QA (see below for what was left undone)' : 'Each phase passed its own adversarial review and QA'}, then landed on \`${parent.feature.branch}\`:`,
     '',
     ...lines,
+    ...(gaps.length ? ['', 'Left undone in the phases:', ...gaps.map((g) => `- ${g}`)] : []),
     '',
     `Part of ${parent.repo}#${parent.issue}`,
     order.length > 1 ? `\nMerge order: ${order.join(', ')}` : '',
@@ -82,7 +104,9 @@ export function featurePrBody({ parent, phases, repo, order }) {
 export async function openFeaturePrs({ gh, def, parent, phases }) {
   const branch = parent.feature.branch;
   const ahead = [];
-  for (const r of def.repos) if ((await gh.compare(r.github, r.defaultBranch, branch)) > 0) ahead.push(r);
+  // only the repos it was created in: one added to the project since has no feature branch to compare (a 404)
+  const has = (r) => !parent.feature.repos || parent.feature.repos[r.github]?.created;
+  for (const r of def.repos) if (has(r) && (await gh.compare(r.github, r.defaultBranch, branch)) > 0) ahead.push(r);
   const repos = mergeOrder(def).map((n) => repoBy(def, n)).filter((r) => ahead.includes(r));
   const order = repos.map((r) => r.github);
   const prs = [];
@@ -97,12 +121,19 @@ export async function openFeaturePrs({ gh, def, parent, phases }) {
   return prs;
 }
 
-/** What the feature's QA is told the developers reported: the phases' summaries, and one line for their reviews. */
+/**
+ * What the feature's QA is told the developers reported: the phases' summaries, and one line for their reviews (what
+ * a phase left undone named, never claimed as passed).
+ */
 export function featureReport(phases) {
   const done = phases.filter((p) => p.summary);
   const links = phases.map((p) => `#${p.issue}${p.prs?.length ? ` (${p.prs.map((x) => x.url).join(', ')})` : ''}`).join('; ');
+  const gaps = phaseGaps(phases);
+  const result = gaps.length
+    ? `each phase went through its own adversarial review (/simplify, /code-review, /security-review, tests) and QA, except: ${gaps.join('; ')}. The phases: ${links}`
+    : `every phase passed its own adversarial review (/simplify, /code-review, /security-review, tests) and QA before it landed: ${links}`;
   return {
     devSummary: done.map((p) => `Phase ${p.n} (#${p.issue}): ${p.summary}`).join('\n'),
-    devReview: [{ check: 'phases', result: `every phase passed its own adversarial review (/simplify, /code-review, /security-review, tests) and QA before it landed: ${links}` }],
+    devReview: [{ check: 'phases', result }],
   };
 }

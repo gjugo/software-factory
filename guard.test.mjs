@@ -68,3 +68,29 @@ test("a feature branch takes pushes only from the plan's own fix session (FACTOR
   // a force push stays refused, own branch or not
   assert.match(bash('git push origin +factory/feature-16-feature-branches', own), /force-push/);
 });
+
+test('the push rules hold through git -C, a $(…) or `…` in the push, and a :branch deletion', () => {
+  const own = { FACTORY_BRANCH: 'factory/feature-16-feature-branches' };
+  const phase = { FACTORY_BRANCH: 'factory/issue-17-phase-one' };
+  // git -C <repo> push is a push: every push rule applies to it
+  assert.match(bash('git -C api push origin HEAD:factory/feature-16-feature-branches', phase) ?? '', /feature branch/);
+  assert.match(bash('git -C api push origin main', phase) ?? '', /never push to main/);
+  assert.match(bash('git -c push.default=current -C web push --force origin x', phase) ?? '', /force-push/);
+  assert.match(bash('git -C api push origin x', { ...phase, FACTORY_ROLE: 'qa' }) ?? '', /don't commit or push/);
+  assert.equal(bash('git -C api push -u origin factory/issue-17-phase-one', phase), null);
+  // a name a command substitution makes is unknown until it runs
+  assert.match(bash('git push origin "HEAD:$(echo factory/feature-16-feature-branches)"', phase) ?? '', /spell out the repo and branch/);
+  assert.match(bash('git -C api push origin HEAD:`echo factory/feature-16-feature-branches`', phase) ?? '', /spell out the repo and branch/);
+  // the simple commands split at $(: the push after one would not be seen as a push at all
+  assert.match(bash('git -C "$(pwd)/api" push origin HEAD:factory/feature-16-feature-branches', phase) ?? '', /spell out the repo and branch/);
+  assert.equal(bash('git -C api push -u origin factory/issue-17-phase-one && gh pr create --body "$(cat b.md)"', phase), null);
+  assert.equal(bash('git commit -m "push $(date)" && git push -u origin factory/issue-17-phase-one', phase), null);
+  // ":branch" deletes it, even the session's own feature branch; ":" alone pushes every matching branch
+  assert.match(bash('git push origin :factory/feature-16-feature-branches', own) ?? '', /branch deletion/);
+  assert.match(bash("git push origin ':factory/issue-17-phase-one'", phase) ?? '', /branch deletion/);
+  assert.match(bash('git push origin :', phase) ?? '', /branch deletion/);
+  assert.equal(bash('git push origin HEAD:factory/issue-17-phase-one', phase), null);
+  // gh api's writes, with --method=PUT spelled with an equals sign too
+  assert.match(bash('gh api --method=PUT repos/o/r/pulls/7/merge', phase) ?? '', /no writes through gh api/);
+  assert.match(bash('gh api -X=PATCH repos/o/r/git/refs/heads/x', phase) ?? '', /no writes through gh api/);
+});

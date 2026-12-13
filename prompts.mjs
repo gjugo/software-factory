@@ -71,7 +71,7 @@ const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).
 export function featureBlock(job) {
   if (!job.feature?.branch || !job.phases || !job.prs?.length) return '';
   const phases = job.phases.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
-  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases passed its own review and QA and landed on the feature branch ${job.feature.branch} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): there are no phase branches any more.`;
+  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases was built and tested as its own issue and landed on the feature branch ${job.feature.branch} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): there are no phase branches any more.`;
 }
 
 export function buildTask(job, parent) {
@@ -118,10 +118,12 @@ export const reviewSendBack = (missing) =>
 
 /** Back to the developer whose build ended without a pull request but left commits on their machine. */
 export function continueTask(job, why, resumed, parent) {
+  // a together-phase starts from its feature branch, which already holds the phases that landed before it
+  const feature = job.part && parent?.phases && parent.feature?.branch;
   return joinLines([
     resumed
       ? 'Your session ended before you opened a pull request, so the build is not finished.'
-      : `You are finishing the build of issue #${job.issue}. The previous session ended before opening a pull request. Its commits are on ${job.branch}, checked out in your workspace: read the issue, then run git log origin/<default branch>..HEAD in each repo to see what was done.`,
+      : `You are finishing the build of issue #${job.issue}. The previous session ended before opening a pull request. Its commits are on ${job.branch}, checked out in your workspace: read the issue, then run git log ${feature ? `origin/${feature}` : 'origin/<default branch>'}..HEAD in each repo to see what was done.`,
     '',
     why,
     '',

@@ -14,7 +14,7 @@ RUNNING THE PROJECT
 WORKFLOW
 1. Read the issue and explore the code before changing anything. Decide which repos the change needs.
 2. Implement it with focused commits in each repo you change (commit inside that repo; never from one repo into another).
-3. Run the adversarial review below, in its order.
+3. Run the adversarial review below, in its order.{{REVIEW_SCOPE}}
 4. Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.
 5. Verify the behaviour you changed as directly as you can: call the API, use the UI in the browser.
 6. Push each changed repo: git push -u origin {{BRANCH}}

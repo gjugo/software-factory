@@ -1218,9 +1218,9 @@ const pstore = {
 const job = (n) => S?.jobs.find((j) => j.id === String(n));
 /** How an issue is named: #12, or web#12 when the project reads issues from all its repos. */
 const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(j.repo)}#${j.issue}` : `#${j.issue}`);
-/** The repos' default branch by name when they share one ("main"), else in words. */
 /** The feature branch a phase of a plan built together goes to, or null. */
 const featureOfPart = (j) => (j.part ? issueOf(j.repo, j.part.of)?.feature?.branch ?? null : null);
+/** The repos' default branch by name when they share one ("main"), else in words. */
 const defaultBranch = () => { const b = [...new Set((S?.project?.repos || []).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
 const run = (id) => S?.runs.find((r) => r.id === id);
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1836,15 +1836,15 @@ function questionRow(j, q, i) {
   return questionField(q, i, { name: `pq-${domId(j.id)}-${q.id}`, pick: pqPick(j, q), act: 'pq-pick', data: `data-n="${esc(j.id)}" data-q="${esc(q.id)}"`, text: drafts[d] || '', textAttrs: `data-draft="${esc(d)}"` });
 }
 
-/**
- * One question answered in place, for the Plan tab and the plan-mode wizard: its options as radios (`act` on each, with
- * `data`), "Let the planner decide", and a box for your own words (`textAttrs` on it).
- */
 /** One option as a radio row (open questions, the approve dialog's choice). label and detailHtml are markup. */
 const choiceRow = ({ name, val, label, detailHtml, rec, checked, attrs = '' }) => `<label class="pq-choice">
       <input type="radio" name="${name}" value="${val}" ${attrs}${checked ? ' checked' : ''}>
       <span class="grow"><span class="pq-label">${label}</span>${detailHtml ? `<span class="pq-detail">${detailHtml}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
 
+/**
+ * One question answered in place, for the Plan tab and the plan-mode wizard: its options as radios (`act` on each, with
+ * `data`), "Let the planner decide", and a box for your own words (`textAttrs` on it).
+ */
 function questionField(q, i, { name, pick, act, data, text, textAttrs }) {
   const choice = (val, label, detail, rec) => choiceRow({ name, val, label, detailHtml: detail ? esc(detail) : '', rec, checked: pick === val, attrs: `data-act-input="${act}" ${data}` });
   const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, the recommendation` : 'It makes the call and says why in the plan';

@@ -107,14 +107,20 @@ export function createGithub({ label: labelOf }) {
     prReady: (repo, n) => gh(['pr', 'ready', String(n), '-R', repo]),
     /** How many commits `head` has that `base` lacks. */
     compare: async (repo, base, head) => Number((await json(['api', `repos/${repo}/compare/${refName(base)}...${refName(head)}`])).ahead_by ?? 0),
-    /** Creates branch `name` at the tip of `from`; a branch that exists already is left as it is. */
+    /**
+     * Creates branch `name` at the tip of `from`. One that exists already is left as it is while it has nothing `from`
+     * lacks (made meanwhile: as good as made here); one with commits of its own (left from an earlier attempt) is
+     * refused, not built on.
+     */
     async createBranch(repo, name, from) {
       refName(name);
       const { object } = await json(['api', `repos/${repo}/git/ref/heads/${refName(from)}`]);
       try {
         await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha: object.sha });
       } catch (err) {
-        if (!/Reference already exists/i.test(err.message)) throw err; // made meanwhile: as good as made here
+        if (!/Reference already exists/i.test(err.message)) throw err;
+        const ahead = Number((await json(['api', `repos/${repo}/compare/${refName(from)}...${name}`])).ahead_by ?? 0);
+        if (ahead > 0) throw new Error(`${name} exists already with ${ahead} commit${ahead > 1 ? 's' : ''} ${from} lacks: delete it on GitHub if it is left over, then Try again`);
       }
     },
     /** What a digest needs to know about a PR. */

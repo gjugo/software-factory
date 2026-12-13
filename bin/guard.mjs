@@ -111,8 +111,25 @@ function otherFeatureBranches(words, command, env) {
   return named.filter((b) => b !== env.FACTORY_BRANCH);
 }
 
+/** git's global options that take the next word as their value (`git -C api push …`: the subcommand is push). */
+const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
+/** The git subcommand of one simple command: its first word after git's global options and their values. */
+function gitSub(w) {
+  for (let i = 1; i < w.length; i += 1) {
+    if (GIT_VALUE_OPTS.has(w[i])) i += 1;
+    else if (!w[i].startsWith('-')) return w[i];
+  }
+  return undefined;
+}
+
+/** A git push in the command whose own text has a $(…) or `…`: what it pushes, and where, is known only once it runs. */
+const GIT_PUSH = /\bgit(\s+(-C|-c|--git-dir|--work-tree|--namespace)\s+("[^"]*"|'[^']*'|\S+)|\s+-\S+)*\s+push\b/;
+const substitutedPush = (command) => command.split(/\|\||&&|[;|\n&]/).some((s) => GIT_PUSH.test(s) && /\$\(|`/.test(s));
+
 function checkBash(command, role, env) {
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
+  // segments() splits at $( and `, which would hide such a push's branch (or the push itself) from the rules below
+  if (substitutedPush(command)) return 'spell out the repo and branch you push: no $(…) or `…` in a git push';
 
   for (const w of segments(command)) {
     const cmd = path.basename(w[0]);
@@ -122,10 +139,11 @@ function checkBash(command, role, env) {
     if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the shared Docker containers are not yours to change';
 
     if (cmd === 'git') {
-      const sub = w.find((x, i) => i > 0 && !x.startsWith('-'));
+      const sub = gitSub(w);
       if (role !== 'dev' && ['commit', 'push', 'merge', 'rebase', 'tag'].includes(sub)) return `as ${role} you don't commit or push`;
       if (sub === 'push') {
-        if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--delete|-d)(\s|=|$)|\s\+\S/.test(rest)) return 'no force-push, mirror or branch deletion';
+        // ":branch" deletes the branch, the same as --delete; ":" alone pushes every matching branch, like --mirror
+        if (/(^|\s)(-f|--force|--force-with-lease|--mirror|--delete|-d)(\s|=|$)|\s\+\S|(^|\s)["']?:/.test(rest)) return 'no force-push, mirror or branch deletion';
         if (/(^|[\s:/])(main|master)(\s|$)/.test(rest)) return 'never push to main';
         // A feature branch takes phases only through their QA'd pull requests: only the fix session of the plan's own
         // issue (whose branch it is) pushes to it.
@@ -138,7 +156,7 @@ function checkBash(command, role, env) {
       const sub = `${a} ${b}`;
       if (/^(pr merge|repo (delete|edit|archive|rename)|release|secret|variable|workflow (run|enable|disable)|auth|ssh-key|gpg-key)/.test(sub)) return `gh ${sub.trim()} is for the manager`;
       if (/^(issue (close|delete|edit|comment|lock|transfer)|pr (close|review|comment|ready))/.test(sub)) return 'the factory server posts to issues and PRs; put it in your final report';
-      if (a === 'api' && /(-X|--method)\s*(DELETE|PUT|PATCH)/i.test(rest)) return 'no writes through gh api';
+      if (a === 'api' && /(-X|--method)[\s=]*["']?(DELETE|PUT|PATCH)/i.test(rest)) return 'no writes through gh api';
       // the API's merges and refs would write to a feature branch past the push rule above
       if (a === 'api' && otherFeatureBranches(w, command, env).length) return 'a feature branch (factory/feature-*) is not yours to change through gh api';
       if (role !== 'dev' && /^pr (create|edit)/.test(sub)) return `as ${role} you don't open or edit pull requests`;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
-import { approveTogether, baseCheck, baseOf, createFeatureBranches, featureBranch, featurePrBody, featureReport, openFeaturePrs, phaseFeature } from './feature.mjs';
+import { fileURLToPath } from 'node:url';
+import { approveTogether, baseCheck, baseOf, createFeatureBranches, featureBranch, featurePrBody, featureReport, featureVars, openFeaturePrs, phaseFeature } from './feature.mjs';
 import { refName } from './github.mjs';
-import { fixTask, qaTask } from './prompts.mjs';
+import { fixTask, qaTask, rolePrompt } from './prompts.mjs';
 
 const def = {
   repos: [
@@ -12,7 +14,7 @@ const def = {
   mergeOrder: ['api'],
 };
 const FEATURE = 'factory/feature-16-gift-cards';
-const parent = { id: '16', repo: 'o/api', issue: 16, title: 'Gift cards', phases: [{ n: 1, title: 'API', issue: 17 }, { n: 2, title: 'UI', issue: 18 }], feature: { branch: FEATURE, at: 1, repos: {} } };
+const parent = { id: '16', repo: 'o/api', issue: 16, title: 'Gift cards', phases: [{ n: 1, title: 'API', issue: 17 }, { n: 2, title: 'UI', issue: 18 }], feature: { branch: FEATURE, at: 1, repos: { 'o/web': { created: 1 }, 'o/api': { created: 1 } } } };
 const phase = { id: '17', repo: 'o/api', issue: 17, part: { of: 16, n: 1, total: 2, title: 'API' }, prs: [] };
 
 /** A gh that answers from `data` and records every call. */
@@ -116,6 +118,39 @@ test("the feature's QA hears the phases' summaries and that each passed its own 
   assert.equal(r.devSummary, 'Phase 1 (#17): API built');
   assert.match(r.devReview[0].result, /every phase passed its own adversarial review .* and QA before it landed: #17 \(https:\/\/github\.com\/o\/api\/pull\/7\); #18/);
   assert.match(featurePrBody({ parent, phases: [], repo: 'o/api', order: ['o/api'] }), /landed on `factory\/feature-16-gift-cards`/);
+});
+
+test("the feature's report and PR name what a phase left undone instead of claiming every phase passed", () => {
+  const phases = [{ n: 1, issue: 17, summary: 'API', prs: [], reviewMissing: ['/security-review (run, or skipped with a reason)'] }, { n: 2, issue: 18, prs: [], byHand: true }];
+  const { result } = featureReport(phases).devReview[0];
+  assert.doesNotMatch(result, /every phase passed/);
+  assert.match(result, /#17 reached QA with its adversarial review missing \/security-review/);
+  assert.match(result, /#18 was merged on GitHub by hand/);
+  const body = featurePrBody({ parent, phases, repo: 'o/api', order: ['o/api'] });
+  assert.doesNotMatch(body, /Each phase passed/);
+  assert.match(body, /Left undone in the phases:\n- #17 reached QA/);
+});
+
+test('a repo the feature branch was never created in (added to the project since) is not compared', async () => {
+  const gh = fakeGh({ ahead: { 'o/api': 2 } });
+  const only = { ...parent, feature: { ...parent.feature, repos: { 'o/api': { created: 1 } } } };
+  const prs = await openFeaturePrs({ gh, def, parent: only, phases: [] });
+  assert.deepEqual(gh.calls.filter((c) => c[0] === 'compare').map((c) => c[1]), ['o/api']);
+  assert.deepEqual(prs.map((p) => p.repo), ['o/api']);
+});
+
+test("a together-phase's developer reviews, and QA diffs, against the feature branch, not the default branch", () => {
+  const FACTORY = path.dirname(fileURLToPath(import.meta.url));
+  const dev = rolePrompt(FACTORY, 'dev', featureVars(FEATURE));
+  assert.match(dev, /3\. Run the adversarial review below, in its order\. Your branch starts from the feature branch factory\/feature-16-gift-cards/);
+  assert.match(dev, /\/code-review high --fix origin\/factory\/feature-16-gift-cards\.\.\.HEAD/);
+  assert.match(dev, /against the feature branch factory\/feature-16-gift-cards, never the default branch/);
+  const qa = rolePrompt(FACTORY, 'qa', featureVars(FEATURE));
+  assert.match(qa, /git -C <repo> diff origin\/factory\/feature-16-gift-cards\.\.\.HEAD/);
+  assert.match(qa, /--log-opts="origin\/factory\/feature-16-gift-cards\.\.HEAD"/);
+  // any other session: the default branch, and no review range of its own
+  assert.match(rolePrompt(FACTORY, 'dev', featureVars(null)), /3\. Run the adversarial review below, in its order\.\n/);
+  assert.match(rolePrompt(FACTORY, 'qa', featureVars(null)), /diff origin\/<default branch>\.\.\.HEAD/);
 });
 
 test('QA and a fix of the whole feature are told it is the feature, on its branch', () => {

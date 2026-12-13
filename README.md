@@ -384,9 +384,10 @@ as a read-only code explorer, for learning how the code works and how its langua
 
 - `bin/guard.mjs` is a PreToolUse hook on every session: no `.mcp.json` / DBHub configs, no test-accounts file, no
   factory state or project definitions, no cloud CLIs, ssh or deploy skills, no requests to cloud hosting or the
-  project's `forbiddenHosts`, no push to a default branch or force-push, no push to (or `gh api` naming) a
-  `factory/feature-*` branch other than the session's own (`FACTORY_BRANCH`), no merging, edits only inside the
-  agent's worktree; QA, audit, setup and CEO change nothing.
+  project's `forbiddenHosts`, no push to a default branch, force-push or branch deletion (`git -C <repo> push` included;
+  a push with a `$(…)` or backticks in it is refused, since its branch is unknown until it runs), no push to (or
+  `gh api` naming) a `factory/feature-*` branch other than the session's own (`FACTORY_BRANCH`), no merging, edits only
+  inside the agent's worktree; QA, audit, setup and CEO change nothing.
 - Agents run unattended with broad tool permissions: the guard is the boundary, not a sandbox. Give the factory only
   repos and machines you would give a developer.
 - Agents get the Playwright browser only (`--strict-mcp-config`).

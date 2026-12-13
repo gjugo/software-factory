@@ -90,11 +90,17 @@ test('a 2-phase plan approved together: the feature branch in every repo, then i
     throw new Error('no machine in a test');
   };
   p.machines.release = async () => undefined;
-  p.machines.aheadOfMain = async () => [];
+  // work left without a PR is counted from where the build started: the feature branch holds the earlier phases
+  let bases = null;
+  p.machines.aheadOfMain = async (agent, branch, baseOf) => {
+    bases = p.def.repos.map((r) => baseOf?.(r) ?? 'origin/<default>');
+    return [];
+  };
   p.pickWork('ana')();
   await until(() => job(17).column === 'needs-you');
   t.diagnostic(job(17).why);
   assert.deepEqual(plan, { api: { branch: job(17).branch, from: `origin/${FEATURE}` }, web: { branch: job(17).branch, from: `origin/${FEATURE}` } });
+  assert.deepEqual(bases, [`origin/${FEATURE}`, `origin/${FEATURE}`]);
 });
 
 test('each phase on its own: no feature branch, built from the default branch as before', async () => {
@@ -156,6 +162,26 @@ test('a phase landing is refused as a merge would be: wrong base, a conflict, st
   assert.equal(s.job(17).column, 'needs-you');
   assert.match(s.job(17).why, /lands on factory\/feature-16-gift-cards on its own when they are green/);
   assert.ok(s.job(17).landWait.since);
+});
+
+test('a landing waits for its checks only while they run: a red check, or a send-back, ends the wait', async () => {
+  const RUNNING = [{ __typename: 'CheckRun', status: 'IN_PROGRESS' }];
+  let rollup = RUNNING;
+  let s = await filed({ prView: () => view({ statusCheckRollup: rollup })() });
+  await s.route('POST /api/jobs/:n/approve', 17);
+  assert.ok(s.job(17).landWait.since);
+  rollup = [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE' }];
+  await s.route('POST /api/jobs/:n/approve', 17);
+  assert.match(s.job(17).why, /checks failed/);
+  assert.equal(s.job(17).landWait, undefined); // no poll retries it (and lands it unasked once the checks are re-run)
+
+  rollup = RUNNING;
+  s = await filed({ prView: () => view({ statusCheckRollup: rollup })() });
+  await s.route('POST /api/jobs/:n/approve', 17);
+  assert.ok(s.job(17).landWait.since);
+  s.route('POST /api/jobs/:n/send-back', 17, { note: 'not like this' });
+  assert.equal(s.job(17).column, 'fixing');
+  assert.equal(s.job(17).landWait, undefined); // back in Needs you with the old pass, it must not land on its own
 });
 
 test('when the last phase lands, one PR per changed repo opens and the plan goes to QA as the whole feature', async () => {

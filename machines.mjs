@@ -182,14 +182,16 @@ export function createMachines({ project, home, factoryDir }) {
 
   /**
    * The work a session left in this machine's clones on `branch`: [{ repo, commits }] for each repo whose local branch
-   * has commits its default branch lacks. Read-only, so it is safe while the machine is busy.
+   * has commits its base lacks: `baseOf(repo)`, the ref it was started from (its default branch unless said otherwise).
+   * Read-only, so it is safe while the machine is busy.
    */
-  async function aheadOfMain(name, branch) {
+  async function aheadOfMain(name, branch, baseOf = base) {
     const out = [];
     for (const repo of def().repos) {
       const dir = repoWork(name, repo);
       if (!fs.existsSync(path.join(dir, '.git')) || !(await refExists(dir, `refs/heads/${branch}`))) continue;
-      const n = await countBetween(dir, base(repo), `refs/heads/${branch}`);
+      const from = (await refExists(dir, baseOf(repo))) ? baseOf(repo) : base(repo);
+      const n = await countBetween(dir, from, `refs/heads/${branch}`);
       if (n) out.push({ repo: repo.github, commits: n });
     }
     return out;

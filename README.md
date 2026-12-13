@@ -386,10 +386,15 @@ as a read-only code explorer, for learning how the code works and how its langua
   factory state or project definitions, no cloud CLIs, ssh or deploy skills, no requests to cloud hosting or the
   project's `forbiddenHosts`, no push to a default branch, force-push or branch deletion; a session with a branch of
   its own (`FACTORY_BRANCH`) pushes only that branch, named on the command line (no bare push, `HEAD`, globs, `--all`,
-  or a `$(…)`/variable in the push); git commands are read as the shell reads them (quotes, `git -C`, `sh -c`, `eval`
-  and substitutions included); no `gh api` call to merges, refs or a PR's merge, nor one naming a `factory/feature-*`
-  branch other than the session's own; no merging, edits only
-  inside the agent's worktree; QA, audit, setup and CEO change nothing.
+  or a `$(…)`/variable in the push); git commands are read as the shell reads them (quotes, line continuations,
+  redirections, here-documents, `do`/`then`, `env`/`timeout`-style wrappers, `git -C`, `sh -c`, `eval` and
+  substitutions included); no git config that renames a command or remaps a push (`alias.*`, `include.*`,
+  `remote.*.push`, `GIT_CONFIG_*`), no `gh alias set` or `gh extension install`; no write through `gh api` (a POST
+  included), no call to merges, refs, renames or a PR's merge, no GraphQL mutation, nor one naming a
+  `factory/feature-*` branch other than the session's own; no merging, edits only inside the agent's worktree; QA,
+  audit, setup and CEO change nothing. A command line in any tool (Monitor too) is checked like Bash's, and a call the
+  guard cannot read is blocked. It reads command lines, not scripts: a script file it never sees, or a hand-edited
+  `.git/config`, is outside it.
 - Agents run unattended with broad tool permissions: the guard is the boundary, not a sandbox. Give the factory only
   repos and machines you would give a developer.
 - Agents get the Playwright browser only (`--strict-mcp-config`).

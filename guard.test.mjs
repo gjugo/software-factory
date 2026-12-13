@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { check } from './bin/guard.mjs';
 
 const bash = (command, env = {}) => check({ tool_name: 'Bash', tool_input: { command } }, { FACTORY_ROLE: 'dev', FACTORY_WORKDIR: '/w', ...env });
@@ -123,4 +125,101 @@ test("a session with a branch of its own pushes only that branch, by name, howev
   // and git's other commands stay free: a commit message may say push, or main
   assert.equal(bash('git commit -m "push the cart to main"', phase), null);
   assert.equal(bash('git commit -m "$(cat <<\'EOF\'\nfix: push\nEOF\n)"', phase), null);
+});
+
+test('the guard splits a command line where the shell does, and finds the command after its lead-in', () => {
+  const own = 'factory/issue-17-phase-one';
+  const phase = { FACTORY_BRANCH: own };
+  // a shell run on a script has no command line to check, and must not crash the guard (a crash lets the line run)
+  assert.equal(bash('bash "$FACTORY_BIN/e2e.sh" run npm test', phase), null);
+  for (const cmd of [
+    'bash x.sh; git push --force origin main',
+    'bash -lc "git push origin HEAD:main"',
+    // a separator inside quotes or a substitution, a line continuation, &> and >& redirections, a here-document
+    'git -c "x.y=a;b" push origin HEAD:main',
+    'git \\\npush origin HEAD:main',
+    `git push origin ${own} &>log HEAD:main`,
+    `git push origin ${own} >& log HEAD:main`,
+    'git -C $(cd api; pwd) push origin HEAD:main',
+    "cat <<'EOF'\ndon't\nEOF\ngit -c \"x.y=a;b\" push origin HEAD:main",
+    // a quoted redirection target with a blank in it
+    `git push origin ${own} >"a b" "HEAD:main" ":${own}"`,
+    // the shell's own words, and commands that run another after options of their own
+    'for d in api web; do git -C $d push --force origin main; done',
+    'if true; then git push --force origin main; fi',
+    'function f { git push origin HEAD:main; }; f',
+    '/usr/bin/env git push origin HEAD:main',
+    'env -u X git push origin HEAD:main',
+    'timeout 60 git push origin HEAD:main',
+    "$'\\x67it' push origin HEAD:main",
+    // git's --attr-source takes a value, like -C
+    'git --attr-source HEAD push origin HEAD:main',
+    // a quote in a comment or in a here-document inside $(…) opens nothing
+    'git status # it\'s fine\ngit -c "a;b" push --force origin main',
+    'git commit -m "$(cat <<\'EOF\'\nfix: don\'t\nEOF\n)" && git -c "a;b" push --force origin main',
+    'x=$(echo # (\n); git -c "a;b" push --force origin main',
+    // zsh's precommand words, and commands that run another
+    'noglob git push origin HEAD:main',
+    'arch -arm64 git push origin HEAD:main',
+    'find . -maxdepth 0 -exec git push origin HEAD:main \\;',
+    // git's own program for the subcommand
+    '/opt/homebrew/opt/git/libexec/git-core/git-push origin HEAD:main',
+    '"$(git --exec-path)/git-push" origin HEAD:main',
+  ]) assert.match(bash(cmd, phase) ?? '', /force-push|never push to main/, cmd);
+  // a comment is not part of the command, and looking a command up runs nothing
+  assert.equal(bash(`git push -u origin ${own}  # push my branch`, phase), null);
+  assert.equal(bash('command -v ssh', phase), null);
+  for (const cmd of ['G=git; $G push origin HEAD:main', '$(which git) push origin HEAD:main']) assert.match(bash(cmd, phase) ?? '', /spell out git/, cmd);
+  // a redirection's target is a file however it is quoted, not a refspec
+  for (const cmd of [`git push origin ${own} 2>"err log"`, `git push origin ${own} > /tmp/a\\ b`]) assert.equal(bash(cmd, phase), null, cmd);
+});
+
+test('git config that renames a command or remaps a push is refused, on the line or in the environment', () => {
+  const own = 'factory/issue-17-phase-one';
+  const phase = { FACTORY_BRANCH: own };
+  // remote.origin.push maps a refspec without a :dst, so "git push origin <own>" would update main
+  for (const cmd of [
+    `git -c remote.origin.push=refs/heads/${own}:refs/heads/main push origin ${own}`,
+    `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/${own}:refs/heads/main git push origin ${own}`,
+    'git -c alias.p=push p origin HEAD:main',
+    'git -c include.path=/tmp/x.cfg push origin HEAD',
+    'git config alias.p push',
+    'git config remote.origin.push refs/heads/x:refs/heads/main',
+  ]) assert.match(bash(cmd, phase) ?? '', /renames a command or remaps a push/, cmd);
+  assert.equal(bash('git -c user.name=x commit -m y', phase), null);
+  assert.equal(bash('git config user.email x@y', phase), null);
+});
+
+test("gh api changes no branch: a GraphQL mutation, a rename, or gh's name in quotes", () => {
+  const phase = { FACTORY_BRANCH: 'factory/issue-17-phase-one' };
+  for (const cmd of [
+    `gh api graphql -f query='mutation{mergeBranch(input:{repositoryId:"x",base:"main",head:"y"}){clientMutationId}}'`,
+    'gh api graphql -F query=@q.graphql',
+    'gh api -X POST repos/o/r/branches/main/rename -f new_name=old',
+    'gh api -X POST repos/o/r/merge-upstream -f branch=main',
+    '"gh" api repos/o/r/merges -f base=main -f head=x',
+  ]) assert.match(bash(cmd, phase) ?? '', /never through gh api/, cmd);
+  assert.equal(bash(`gh api graphql -f query='query($o: String!) { repository(owner: $o, name: "r") { id } }' -f o=o`, phase), null);
+  // gh POSTs once a field is given: a workflow run, a comment, a release, as the gh commands for them are refused
+  for (const cmd of ['gh api repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main', 'gh api repos/o/r/issues/7/comments -f body=hi', 'gh api -X POST repos/o/r/releases -F tag_name=v1'])
+    assert.match(bash(cmd, phase) ?? '', /no writes through gh api/, cmd);
+  for (const cmd of ['gh api --method GET search/issues -f q=repo:o/r', 'gh api repos/o/r/pulls/7']) assert.equal(bash(cmd, phase), null, cmd);
+  // an alias or extension runs a gh call (or a shell line) these rules never see
+  for (const cmd of ["gh alias set m 'pr merge'", "gh alias set --shell p 'git push --force origin main'", 'gh extension install o/gh-x'])
+    assert.match(bash(cmd, phase) ?? '', /is for the manager/, cmd);
+});
+
+test('a command line in another tool than Bash is checked as one (Monitor)', () => {
+  const env = { FACTORY_ROLE: 'dev', FACTORY_WORKDIR: '/w', FACTORY_BRANCH: 'factory/issue-17-phase-one', FACTORY_FORBIDDEN_HOSTS: 'staging\\.shop' };
+  const monitor = (input) => check({ tool_name: 'Monitor', tool_input: { description: 'x', timeout_ms: 1000, ...input } }, env);
+  assert.match(monitor({ command: 'git push --force origin main' }) ?? '', /force-push/);
+  assert.match(monitor({ ws: { url: 'wss://staging.shop.io/events' } }) ?? '', /local stack/);
+  assert.equal(monitor({ command: 'tail -f /tmp/dev.log | grep --line-buffered ERROR' }), null);
+});
+
+test('the guard fails closed: a call it cannot read is blocked, not let through', () => {
+  const guard = fileURLToPath(new URL('./bin/guard.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [guard], { input: 'null', encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /could not read this call/);
 });

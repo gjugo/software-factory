@@ -348,7 +348,16 @@ progress. Its Overview opens with a **Phases** block: "1 of 3 merged" in ink 3 b
 the heading, a hint that each phase is its own issue and that this one closes when all are merged (closed before
 that, its open phases close with it), then a linklist row per phase (its number in ink 3, the title, `#N` in ink 3,
 the phase issue's state badge; the row opens that issue). Its **Close issue** confirm adds a paragraph naming the open
-phases that close with it. Its Plan tab's status says "Built in 3 phases, one issue each: see Overview." A phase
+phases that close with it. Its Plan tab's status says "Built in 3 phases, one issue each: see Overview."
+A plan built together adds, under Phases, a **Feature branch** block (no Pull requests block: it lists them): the
+branch in mono (ink 2, wrapping anywhere), then a linklist row per repo with the repo name (550 weight, a 9ch column)
+and, in 13px ink 2, the PR link ("draft PR #102" until every phase has landed), its commits ahead of the default
+branch and when the default branch was last merged in, separated by dots; a repo with nothing landed reads "nothing
+landed yet" in ink 3. **Try it locally** follows (before the Plan block) once a phase has landed, its hint "Runs every
+phase landed so far (1 of 3) from each repo's feature branch…". While the plan is In phases, the preview box ends,
+under a hairline, with **Found a problem in the preview?** (strong label, a hint that it goes back as a fix on the
+feature branch), a two-row textarea and a **Send back a fix** button beside it (stacked full width on phones); an empty
+note is refused with a toast. The header has no Send back or Retry QA for it meanwhile. A phase
 issue's Overview opens
 with **Phase 2 of 3** and "Part of **#41 Title**" (an accent link to the plan's issue) and that it builds that phase
 only.

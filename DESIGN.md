@@ -348,10 +348,24 @@ progress. Its Overview opens with a **Phases** block: "1 of 3 merged" in ink 3 b
 the heading, a hint that each phase is its own issue and that this one closes when all are merged (closed before
 that, its open phases close with it), then a linklist row per phase (its number in ink 3, the title, `#N` in ink 3,
 the phase issue's state badge; the row opens that issue). Its **Close issue** confirm adds a paragraph naming the open
-phases that close with it. Its Plan tab's status says "Built in 3 phases, one issue each: see Overview." A phase
+phases that close with it. Its Plan tab's status says "Built in 3 phases, one issue each: see Overview."
+A plan built together adds, under Phases, a **Feature branch** block (no Pull requests block: it lists them): the
+branch in mono (ink 2, wrapping anywhere), then a linklist row per repo with the repo name (550 weight, a 9ch column)
+and, in 13px ink 2, the PR link ("draft PR #102" until every phase has landed), its commits ahead of the default
+branch and when the default branch was last merged in, separated by dots; a repo with nothing landed reads "nothing
+landed yet" in ink 3. **Try it locally** follows (before the Plan block) once a phase has landed, its hint "Runs every
+phase landed so far (1 of 3) from each repo's feature branch…". While the plan is In phases, the preview box ends,
+under a hairline, with **Found a problem in the preview?** (strong label, a hint that it goes back as a fix on the
+feature branch), a two-row textarea and a **Send back a fix** button beside it (stacked full width on phones); an empty
+note is refused with a toast. The header has no Send back or Retry QA for it meanwhile. A phase
 issue's Overview opens
 with **Phase 2 of 3** and "Part of **#41 Title**" (an accent link to the plan's issue) and that it builds that phase
 only.
+
+The Feature branch rows' last part says how the repo stands with the default branch, which the factory merges in
+while the feature is open: "main merged 12m ago", "conflicts with main: being fixed" in red (without "being fixed"
+when no fix is under way), "could not merge main in" in amber (the error on hover), or "deleted: no commits of its own"
+after the merge; nothing before the first merge.
 
 ### Plan document
 The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section
@@ -447,7 +461,7 @@ list of each question with its answer in ink 2 and a ghost **Change**, an option
 Textarea, select and text fields share the button's radius on the surface, with the `line-control` border; focus turns the border accent with a 3px teal-wash halo.
 
 ### Menu, confirm dialog, toasts
-The overflow menu is a native popover anchored under the top bar: 8px radius, 4px padding, float shadow, full-width 13px items with icons. The confirm dialog is a native `dialog` (max 440px, 10px radius, 20px padding, 15px title, actions right-aligned with the primary last) over a 40% dark backdrop. Toasts stack bottom-centre (max 480px) as inverted ink-on-page cards that rise 8px in 200ms.
+The overflow menu is a native popover anchored under the top bar: 8px radius, 4px padding, float shadow, full-width 13px items with icons. The confirm dialog is a native `dialog` (max 440px, 10px radius, 20px padding, 15px title, actions right-aligned with the primary last) over a 40% dark backdrop. A confirm with a choice to make (Approve plan for a plan of two or more phases: **Together on a feature branch**, recommended and preselected, or **Each phase on its own**) widens to 540px and shows the choices as option cards: the open questions' radio rows (strong hairline, 6px radius, 12px × 14px padding, a 550-weight label with an accent `recommended` badge, a 13px muted detail naming the feature branch in mono), the picked one in accent-soft with an accent border. On phones that dialog is a bottom sheet (full width, top corners rounded, safe-area padding) with full-width stacked buttons, the primary on top. Toasts stack bottom-centre (max 480px) as inverted ink-on-page cards that rise 8px in 200ms.
 
 ### Motion
 State only: button colour 150ms (`--dur-1`), chevron 150ms, side sheet 200ms (`--dur-2`), phone detail slide 220ms (`--dur-3`), the walkthrough progress bar 300ms (`--dur-4`), all on `--ease` (`cubic-bezier(.2, .8, .2, 1)`). The live dot pulses on 1.8s. While a model reads, answers or draws, its wait shows the typing indicator: three 6px violet dots fading in turn over 1.2s (`.dot.typing`); the factory's own lookups (listing files, finding uses) keep the teal pulse (`.cg-a.wait.own`), and its own status text stays teal (`.working.own`). Under `prefers-reduced-motion` all transitions, the pulse and the typing dots stop.

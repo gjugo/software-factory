@@ -2,6 +2,7 @@
 // with {{VARS}} filled in); the task prompts below say what to do this time.
 import fs from 'node:fs';
 import path from 'node:path';
+import { allLanded, builtTogether } from './feature.mjs';
 import { layout, repoBy } from './projects.mjs';
 import { fill, joinLines } from './util.mjs';
 
@@ -51,16 +52,40 @@ const planBlock = (job, parent) => {
   if (!p?.approved) return '';
   const images = p.images ?? [];
   const departures = 'where you have to depart from it, say so and why under "### Deviations from the approved plan" in each PR body. An open question it still lists was left to you by the approval: take its recommended option.';
+  const feature = part && parent.feature?.branch;
   return joinLines([
     part
       ? `This issue is phase ${part.n} of ${part.total} of the plan the manager approved on #${part.of} (v${p.version}), so the plan is the agreed design. This issue covers phase ${part.n} only ("${part.title}"): the other phases are their own issues, built before or after it. The whole plan follows for the design the phases share. Follow it for this phase; ${departures}`
       : `The approved plan (v${p.version}): the manager approved it on the issue, so it is the agreed design. Follow it, every phase of it; ${departures}`,
+    feature ? `The plan is built together on the feature branch ${feature}: this phase's pull requests target ${feature}, not the default branch, and the phases that landed before it are already in that branch. After its QA it lands there; the whole feature reaches the default branch later, as one.` : '',
     '',
     p.text,
     ...(images.length ? ['', 'Its images (look at each with the Read tool; a mockup shows layout and direction, not exact pixels or copy):', ...images.map((m) => `- ${m.caption || m.name}: ${m.file}`)] : []),
   ]);
 };
 const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).join('\n');
+
+/**
+ * A plan built together whose phases have all landed (its PRs bring the feature branch into the default branch): QA
+ * and fixes work on the whole feature. '' for any other issue.
+ */
+export function featureBlock(job) {
+  if (!builtTogether(job)) return '';
+  if (!job.prs?.length) {
+    // before the first landing opened the drafts: the default branch merged in (a conflict)
+    const landed = job.phases.filter((p) => p.merged).length;
+    return `This is the feature branch ${job.feature.branch} of the plan on this issue, while its phases are still being built: ${landed} of ${job.phases.length} have landed on it so far, each built and tested as its own issue. It has no pull requests yet: the factory opens them. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}); it opens no pull request.`;
+  }
+  const list = (ps) => ps.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
+  const phases = list(job.phases);
+  const open = job.phases.filter((p) => !p.merged);
+  if (open.length) {
+    // the manager tried what landed so far (Try it locally) and sent a problem back
+    const landed = job.phases.filter((p) => p.merged);
+    return `This is the feature branch of the plan on this issue while its phases are still being built: ${landed.length} of ${job.phases.length} phases have landed on ${job.feature.branch} (${list(landed)}); ${list(open)} ${open.length > 1 ? 'are' : 'is'} still open and will be built on top of what you push. The draft pull requests below bring that branch into each repo's default branch. Fix what you are asked to on what has landed, and leave the open phases' work to them. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): the landed phases' branches are gone. Open no pull request yourself, not even in a repo that has none: the factory opens a draft for every repo the branch changes. The whole feature is tested once every phase has landed.`;
+  }
+  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases was built and tested as its own issue and landed on the feature branch ${job.feature.branch} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): there are no phase branches any more.`;
+}
 
 export function buildTask(job, parent) {
   const plan = planBlock(job, parent);
@@ -79,18 +104,26 @@ export function buildTask(job, parent) {
 
 /** Back to the developer: QA's findings, a merge conflict, or the manager's note. */
 export function fixTask(job, why, resumed, parent) {
+  // a plan's feature branch before its pull requests open: fixed on the branch itself, with no PR to update
+  const bare = !job.prs.length;
   return joinLines([
-    resumed ? 'Your pull requests for this issue need another round.' : `You are taking over the pull requests for issue #${job.issue} from another agent. Read the issue, the PRs and their diffs first.`,
+    bare ? `You are fixing the feature branch ${job.branch} of issue #${job.issue}.` : resumed ? 'Your pull requests for this issue need another round.' : `You are taking over the pull requests for issue #${job.issue} from another agent. Read the issue, the PRs and their diffs first.`,
     '',
     why,
     '',
+    featureBlock(job),
+    '',
     resumed ? (commentsBlock(job) ? `The issue's comments now (decisions made here override the description):\n\n${commentsBlock(job)}` : '') : issueBlock(job),
-    resumed ? '' : planBlock(job, parent),
+    // the plan is built by its phases' own issues: a fix of the bare branch builds none of it
+    resumed || bare ? '' : planBlock(job, parent),
     '',
-    'The pull requests:',
-    prList(job),
-    '',
-    `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
+    ...(bare ? [] : ['The pull requests:', prList(job), '']),
+    bare
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. The step of your instructions that opens them does not apply here. Change only what the fix needs: the plan's phases are built as their own issues, so build none of them here. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
+      // a plan built together, its phases still open: the factory opens the feature's draft PRs, never the developer
+      : builtTogether(job) && !allLanded(job)
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`
+      : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
   ]);
 }
 
@@ -104,10 +137,12 @@ export const reviewSendBack = (missing) =>
 
 /** Back to the developer whose build ended without a pull request but left commits on their machine. */
 export function continueTask(job, why, resumed, parent) {
+  // a together-phase starts from its feature branch, which already holds the phases that landed before it
+  const feature = job.part && parent?.phases && parent.feature?.branch;
   return joinLines([
     resumed
       ? 'Your session ended before you opened a pull request, so the build is not finished.'
-      : `You are finishing the build of issue #${job.issue}. The previous session ended before opening a pull request. Its commits are on ${job.branch}, checked out in your workspace: read the issue, then run git log origin/<default branch>..HEAD in each repo to see what was done.`,
+      : `You are finishing the build of issue #${job.issue}. The previous session ended before opening a pull request. Its commits are on ${job.branch}, checked out in your workspace: read the issue, then run git log ${feature ? `origin/${feature}` : 'origin/<default branch>'}..HEAD in each repo to see what was done.`,
     '',
     why,
     '',
@@ -120,9 +155,11 @@ export function continueTask(job, why, resumed, parent) {
 
 export function qaTask(job, parent) {
   const plan = planBlock(job, parent);
+  const feature = featureBlock(job);
   return [
     `QA for issue #${job.issue}, round ${job.round + 1}. Test the pull requests below as your instructions describe.`,
     '',
+    feature ? `${feature} Test the feature as a whole: every phase's acceptance criteria, and how the phases work together.\n` : '',
     issueBlock(job),
     '',
     'The pull requests (their code is checked out in your workspace):',

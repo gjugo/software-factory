@@ -10,7 +10,7 @@ import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
 import { createExplorer } from './explore.mjs';
-import { approveTogether, baseCheck, baseOf as featureBaseOf, createFeatureBranches, featureBranch, featureReport, featureVars, openFeaturePrs, phaseFeature } from './feature.mjs';
+import { allLanded, approveTogether, baseCheck, baseOf as featureBaseOf, createFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
@@ -390,7 +390,9 @@ export function createProject(initialDef, ctx) {
     // 4. New work: issues others wait for first, then the oldest.
     const waitedOn = (j) => Object.values(state.jobs).filter((o) => o.repo === j.repo && o.waitsFor?.includes(j.issue)).length;
     // An issue that asks for a plan is never built without an approved one, whichever way it reached Ready.
-    const ready = jobs.filter((j) => j.column === 'ready' && (!wantsPlan(j) || j.plan?.approved)).sort((a, b) => waitedOn(b) - waitedOn(a) || a.createdAt - b.createdAt || a.issue - b.issue)[0];
+    // A together-phase waits while its plan's feature branch is being fixed: it would build on a branch about to change.
+    const parentFixing = (j) => !!featureOf(j) && parentOf(j)?.column === 'fixing';
+    const ready = jobs.filter((j) => j.column === 'ready' && (!wantsPlan(j) || j.plan?.approved) && !parentFixing(j)).sort((a, b) => waitedOn(b) - waitedOn(a) || a.createdAt - b.createdAt || a.issue - b.issue)[0];
     if (ready) return () => startBuild(ready, agent);
     return null;
   }
@@ -804,6 +806,8 @@ export function createProject(initialDef, ctx) {
         j.why = status;
         changed();
       }
+      // a phase landed since the drafts were last opened: a draft feature PR in each repo now ahead (or kept up to date)
+      if (j.column === 'phases' && landed > (j.feature.drafted ?? 0)) void openFeature(j, { draft: true });
     } else if (kids.every(([p]) => p.merged)) {
       const list = j.phases.map((p) => `#${p.issue}`).join(', ');
       return void whileEnding(j, () => finish(j, 'merged', `Closed by the software factory: every phase of the plan is merged (${list}).`, `every phase is merged: ${list}`)).catch((err) => activity(`${ref(j)}: could not close it: ${oneLine(err.message, 160)}`));
@@ -819,28 +823,49 @@ export function createProject(initialDef, ctx) {
   const opening = new Set(); // parents whose feature PRs are being opened right now
 
   /**
-   * Every phase of a plan built together has landed: one PR per repo whose feature branch is ahead of its default
-   * branch (ones already open are found, not opened twice), and the parent becomes an ordinary job in QA: the whole
-   * feature tested once, then approved and merged like any issue.
+   * A phase of a plan built together has landed (`draft`): a draft PR per repo whose feature branch is ahead of its
+   * default branch, so the Changes tab and Try it locally show the feature so far; the parent stays In phases. Every
+   * phase has landed: the drafts are marked ready (and one opens for a repo that has none), and the parent becomes an
+   * ordinary job in QA: the whole feature tested once, then approved and merged like any issue. PRs already open are
+   * found, never opened twice.
    */
-  async function openFeature(j) {
+  async function openFeature(j, { draft = false } = {}) {
     if (opening.has(j.id) || DRY) return;
     opening.add(j.id);
     try {
       const phases = j.phases.map((p) => {
         const k = phaseJob(j, p);
         // reviewMissing: what its adversarial review still left out at QA; byHand: merged on GitHub, not landed after QA
-        return { ...p, prs: k?.prs ?? [], summary: k?.devSummary ?? '', reviewMissing: k?.reviewMissing ?? [], byHand: !!k && !k.landed };
+        return { ...p, prs: k?.prs ?? [], summary: k?.devSummary ?? '', reviewMissing: k?.reviewMissing ?? [], byHand: !!k && k.column === 'merged' && !k.landed };
       });
+      const landed = phases.filter((p) => p.merged).length;
+      const branch = j.feature.branch;
+      if (draft) {
+        const before = new Set(j.prs.map(refOf));
+        const prs = await openFeaturePrs({ gh, def: def(), parent: j, phases, draft: true });
+        if (done(j)) return;
+        Object.assign(j, { branch, prs });
+        j.feature.drafted = landed;
+        delete j.feature.draftError;
+        const added = prs.filter((p) => !before.has(refOf(p)));
+        if (added.length) activity(`${ref(j)}: ${landed} of ${j.phases.length} phases landed on ${branch}; draft ${added.map(refOf).join(', ')} opened`);
+        return changed();
+      }
       const prs = await openFeaturePrs({ gh, def: def(), parent: j, phases });
       if (j.column !== 'phases') return; // closed or stopped meanwhile
-      const branch = j.feature.branch;
       if (!prs.length) return needsYou(j, `every phase landed on ${branch}, but it has no commits ahead of the default branch in any repo: nothing to merge. Close this issue`);
       Object.assign(j, { branch, prs, ...featureReport(phases), round: 0, qa: null, qaRetries: 0, reviewMissing: [], fixKind: null, assumptions: [], decisions: [], mergeOrder: null });
       activity(`${ref(j)}: every phase landed on ${branch}; opened ${prs.map(refOf).join(', ')}`);
       move(j, 'qa', `every phase landed on ${branch}: the whole feature waits for QA`);
       startDigest(j);
     } catch (err) {
+      // a draft that failed is tried again on the next poll (said once, not every minute); the phases go on meanwhile
+      if (draft) {
+        const why = oneLine(err.message, 200);
+        if (j.feature.draftError !== why) activity(`${ref(j)}: could not open the feature's draft pull requests: ${why}`);
+        j.feature.draftError = why;
+        return;
+      }
       if (j.column === 'phases') needsYou(j, `every phase landed on ${j.feature.branch}, but its pull requests could not be opened: ${oneLine(err.message, 200)}. Try again opens the rest`);
     } finally {
       opening.delete(j.id);
@@ -917,7 +942,9 @@ export function createProject(initialDef, ctx) {
       job.continues = continues + 1;
       return sendToFix(job, `The session ended${ended} before opening a pull request: ${what}.`, 'continue');
     }
-    if (!DRY && (report?.done === false || job.prs.some((p) => p.isDraft))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
+    // a plan built together, its phases still open: its PRs are the factory's drafts, and the fix goes back to In phases
+    const inPhases = featureInPhases(job);
+    if (!DRY && (report?.done === false || (!inPhases && job.prs.some((p) => p.isDraft)))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
     // a review send-back may only have run checks that changed nothing
     if (kind === 'fix' && !pushed && job.fixKind !== 'review') return needsYou(job, 'the fix session pushed nothing');
     // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
@@ -935,8 +962,24 @@ export function createProject(initialDef, ctx) {
       return sendToFix(job, joinLines([based.sendBack, ...(gate?.sendBack ? ['', reviewSendBack(gate.missing)] : [])]), 'review');
     }
     if (gate?.sendBack) return sendToFix(job, reviewSendBack(gate.missing), 'review');
+    if (inPhases) return fixedInPhases(job);
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you
+  }
+
+  /**
+   * The feature branch of a plan built together was fixed while its phases were still being built: back to In phases,
+   * with no QA now (the feature's QA tests the fix with the rest at the end; Try it locally shows it at once). With every
+   * phase landed by now, its drafts are marked ready and it moves to QA.
+   */
+  function fixedInPhases(j) {
+    const b = j.feature.branch;
+    if (allLanded(j)) {
+      move(j, 'phases', `fixed on ${b}, and every phase has landed: the whole feature goes to QA`);
+      return void openFeature(j); // not followPhases: it waits while the fix session is still on the job
+    }
+    move(j, 'phases', `fixed on ${b}; the open phases build on it, and the feature's QA tests it at the end`);
+    void openFeature(j, { draft: true }); // a repo the fix changed for the first time gets its draft too
   }
 
   // ---------- the Changes view (digest.mjs) ----------
@@ -1250,6 +1293,7 @@ export function createProject(initialDef, ctx) {
     job.landed = { branch: feature, at: Date.now() };
     const parent = parentOf(job);
     await finish(job, 'merged', `Landed on \`${feature}\` (not on the default branch yet) by the software factory after QA: ${urls}. The whole feature reaches the default branch with ${parent ? `#${parent.issue}` : 'its plan'}, once every phase has landed.`, `landed on ${feature}`);
+    if (parent) followPhases(parent); // its draft PRs (or, with the last phase, the feature's QA) now, not at the next poll
   }
 
   /** A together-phase passed QA: it lands on the feature branch now, or waits where mergeAll's gates put it. */
@@ -1673,13 +1717,16 @@ export function createProject(initialDef, ctx) {
       job.planRequest = { discuss: true };
       move(job, 'planning', 'waiting for a free agent to talk the plan through with you');
     },
+    // also a plan built together while In phases, once a phase has landed: a fix on its feature branch
     'POST /api/jobs/:n/send-back': (b, job) => {
-      if (job.run || !job.prs.length) throw new Error('nothing to send back');
+      const refused = sendBackRefusal(job);
+      if (refused) throw new Error(refused);
       const last = job.qa?.report?.problems?.map((p) => `- ${p.repo ?? ''}: ${p.what}`).join('\n');
       sendToFix(job, `The manager's note: ${b.note || '(none)'}${last ? `\n\nQA's last problems:\n${last}` : ''}`);
     },
     'POST /api/jobs/:n/retry-qa': (b, job) => {
       if (job.run || !job.prs.length) throw new Error('nothing to test');
+      if (featureInPhases(job)) throw new Error('its phases are still being built: the whole feature is tested once every phase has landed');
       job.qaRetries = 0;
       move(job, 'qa', 'QA again, at your request');
     },
@@ -1687,7 +1734,7 @@ export function createProject(initialDef, ctx) {
       if (job.run) throw new Error('a session is running');
       if (job.phases) {
         // the feature's PRs are open: they are what is tested (QA of the whole feature)
-        if (job.feature && job.prs.length) return move(job, 'qa', 'the whole feature again, at your request');
+        if (job.feature && job.prs.length && !featureInPhases(job)) return move(job, 'qa', 'the whole feature again, at your request');
         // a plan built in phases is never built itself: filing the rest, or waiting for them again
         move(job, 'phases', 'its phases again, at your request');
         return followPhases(job);
@@ -1715,7 +1762,8 @@ export function createProject(initialDef, ctx) {
     },
     'POST /api/audits/:id/:fid/file': async (b, audit, f) => fileFinding(audit, f, !!b.factory),
     'POST /api/audits/:id/:fid/accept': (b, audit, f) => acceptFinding(f),
-    'POST /api/jobs/:n/preview': (b, job) => ctx.preview.start(api, job),
+    // the PR branches, or for a plan built together every phase landed so far (its feature branch)
+    'POST /api/jobs/:n/preview': (b, job) => ctx.preview.start(api, job, previewRefs(job, def().repos), previewAbout(job)),
     'POST /api/digest': async (b) => {
       const { job, target, refs, grouped } = await prTarget(b);
       digests.start(target, refs, job ? digestContext(job) : {}, { force: !!b.force, grouped });

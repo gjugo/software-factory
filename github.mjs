@@ -106,6 +106,8 @@ export function createGithub({ label: labelOf }) {
       const url = (await gh(['pr', 'create', '-R', repo, '--base', refName(base), '--head', refName(head), '--title', title, '--body-file', '-', ...(draft ? ['--draft'] : [])], body)).trim().split('\n').pop();
       return { number: Number(url.split('/').pop()), url };
     },
+    /** Replaces a pull request's body. */
+    prEdit: (repo, n, body) => gh(['pr', 'edit', String(n), '-R', repo, '--body-file', '-'], body),
     /** Marks a draft pull request ready for review. */
     prReady: (repo, n) => gh(['pr', 'ready', String(n), '-R', repo]),
     /** How many commits `head` has that `base` lacks. */

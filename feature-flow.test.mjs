@@ -184,19 +184,128 @@ test('a landing waits for its checks only while they run: a red check, or a send
   assert.equal(s.job(17).landWait, undefined); // back in Needs you with the old pass, it must not land on its own
 });
 
-test('when the last phase lands, one PR per changed repo opens and the plan goes to QA as the whole feature', async () => {
-  const { p, fake, job, route } = await filed({ prView: view(), compare: (repo) => (repo === 'o/web' ? 2 : 0) });
+/** GitHub's pull requests as the fake gh keeps them: prCreate opens one, prsForBranch finds it, prReady readies it. */
+function prBook() {
+  const prs = [];
+  return {
+    prs,
+    answers: {
+      prCreate: (repo, o) => {
+        const pr = { repo, head: o.head, number: 90 + prs.length, url: `https://github.com/${repo}/pull/${90 + prs.length}`, state: 'OPEN', isDraft: !!o.draft, baseRefName: o.base };
+        prs.push(pr);
+        return { number: pr.number, url: pr.url };
+      },
+      prsForBranch: (repo, head) => prs.filter((p) => p.repo === repo && p.head === head),
+      prReady: (repo, n) => {
+        prs.find((p) => p.repo === repo && p.number === n).isDraft = false;
+      },
+    },
+  };
+}
+const landPhase18 = (p) => Object.assign(p.routeContext('/api/jobs/:n', ['18'])[0], { column: 'merged', landed: { branch: FEATURE, at: 1 }, prs: [] });
+
+test('from the first landing a draft feature PR per repo ahead; the last landing marks it ready and the plan goes to QA', async () => {
+  const book = prBook();
+  const { p, fake, job, route } = await filed({ prView: view(), compare: (repo) => (repo === 'o/web' ? 2 : 0), ...book.answers });
   await route('POST /api/jobs/:n/approve', 17);
-  Object.assign(p.routeContext('/api/jobs/:n', ['18'])[0], { column: 'merged', landed: { branch: FEATURE, at: 1 }, prs: [] });
+  await until(() => job(16).prs.length);
+  assert.deepEqual(fake.called('prCreate').map((c) => [c[1], c[2].base, c[2].head, c[2].draft]), [['o/web', 'develop', FEATURE, true]]);
+  assert.match(fake.called('prCreate')[0][2].body, /1 of 2 phases have landed on `factory\/feature-16-gift-cards`[^]*- #18: phase 2, UI \(not landed yet\)/);
+  assert.equal(job(16).column, 'phases'); // still building its phases: no QA yet
+  assert.equal(job(16).branch, FEATURE);
+  assert.deepEqual(job(16).prs.map((x) => [`${x.repo}#${x.number}`, x.isDraft]), [['o/web#90', true]]);
+  assert.deepEqual([job(16).feature.repos['o/web'].ahead, job(16).feature.repos['o/api'].ahead, job(16).feature.drafted], [2, 0, 1]);
+  // a poll with nothing new landed opens nothing and compares nothing again
+  const compares = fake.called('compare').length;
+  await p.poll();
+  assert.equal(fake.called('compare').length, compares);
+
+  landPhase18(p);
   await p.poll();
   await until(() => job(16).column === 'qa');
-  assert.deepEqual(fake.called('prCreate').map((c) => [c[1], c[2].base, c[2].head]), [['o/web', 'develop', FEATURE]]);
-  assert.equal(job(16).branch, FEATURE);
-  assert.deepEqual(job(16).prs.map((x) => `${x.repo}#${x.number}`), ['o/web#90']);
+  assert.equal(fake.called('prCreate').length, 1); // the draft is marked ready, not opened anew
+  assert.deepEqual(fake.called('prReady').map((c) => c.slice(1)), [['o/web', 90]]);
+  assert.doesNotMatch(fake.called('prEdit').at(-1)[3], /not landed yet|draft/);
+  assert.deepEqual(job(16).prs.map((x) => [`${x.repo}#${x.number}`, x.isDraft]), [['o/web#90', false]]);
   assert.match(job(16).devSummary, /Phase 1 \(#17\): The API\./);
   assert.match(job(16).devReview[0].result, /every phase passed its own adversarial review/);
   // Try again on the whole feature goes back to its QA, not to the phases
   Object.assign(p.routeContext('/api/jobs/:n', ['16'])[0], { column: 'needs-you' });
   await route('POST /api/jobs/:n/retry', 16);
   assert.equal(job(16).column, 'qa');
+});
+
+test('Try it locally on the plan runs its feature branch in every repo, naming the phases landed so far', async () => {
+  const book = prBook();
+  const { ctx, job, route } = await filed({ prView: view(), compare: (repo) => (repo === 'o/web' ? 2 : 0), ...book.answers });
+  let started = null;
+  ctx.preview.start = (project, j, refs, about) => {
+    started = { issue: j.issue, refs, about };
+  };
+  assert.throws(() => route('POST /api/jobs/:n/preview', 16), /no phase has landed on factory\/feature-16-gift-cards yet/);
+  await route('POST /api/jobs/:n/approve', 17);
+  await until(() => job(16).prs.length);
+  route('POST /api/jobs/:n/preview', 16);
+  assert.deepEqual(started, { issue: 16, refs: { api: `origin/${FEATURE}`, web: `origin/${FEATURE}` }, about: 'phases landed so far: #17 (1 of 2)' });
+});
+
+test('a problem found in the preview goes back as a fix on the feature branch, and back to In phases after it', async () => {
+  const book = prBook();
+  let head = 0;
+  const { p, fake, job, route } = await filed({ prView: (repo, n) => (n === 7 ? view()() : { headRefOid: `h${(head += 1)}` }), compare: (repo) => (repo === 'o/web' ? 2 : 0), ...book.answers });
+  await route('POST /api/jobs/:n/approve', 17);
+  await until(() => job(16).prs.length);
+  assert.throws(() => route('POST /api/jobs/:n/retry-qa', 16), /still being built/);
+  const raw = p.routeContext('/api/jobs/:n', ['16'])[0];
+  Object.assign(p.routeContext('/api/jobs/:n', ['18'])[0], { column: 'ready' });
+
+  route('POST /api/jobs/:n/send-back', 16, { note: 'The cart badge overlaps the logo' });
+  assert.equal(job(16).column, 'fixing');
+  assert.match(job(16).fixWhy, /The manager's note: The cart badge overlaps the logo/);
+  // while its feature branch is being fixed, the phase waiting in Ready waits on
+  raw.run = 'elsewhere';
+  assert.equal(p.pickWork('ana'), null);
+  raw.run = null;
+
+  let plan = null;
+  p.machines.prepare = async (agent, pl) => {
+    plan = pl;
+    throw new Error('no machine in a test');
+  };
+  p.machines.release = async () => undefined;
+  const edits = fake.called('prEdit').length;
+  p.pickWork('ana')(); // the fix comes first
+  await until(() => job(16).column === 'phases' && !job(16).run);
+  assert.deepEqual(plan.web, { branch: FEATURE, from: `origin/${FEATURE}`, keep: false, owner: undefined });
+  assert.equal(plan.api.from, `origin/${FEATURE}`);
+  assert.match(job(16).why, /fixed on factory\/feature-16-gift-cards; the open phases build on it/);
+  await until(() => fake.called('prEdit').length > edits); // its drafts brought up to date
+  assert.equal(fake.called('prCreate').length, 1);
+  // and now the phase is picked up
+  assert.equal(typeof p.pickWork('ana'), 'function');
+});
+
+test('send-back on the plan is refused before anything has landed', async () => {
+  const { route } = await filed({ prView: view() });
+  assert.throws(() => route('POST /api/jobs/:n/send-back', 16, { note: 'x' }), /nothing to send back/);
+});
+
+test('a fix sent back while the last phase was landing goes to QA with the whole feature, its drafts marked ready', async () => {
+  const book = prBook();
+  let head = 0;
+  const { p, fake, job, route } = await filed({ prView: (repo, n) => (n === 7 ? view()() : { headRefOid: `h${(head += 1)}` }), compare: (repo) => (repo === 'o/web' ? 2 : 0), ...book.answers });
+  await route('POST /api/jobs/:n/approve', 17);
+  await until(() => job(16).prs.length);
+  route('POST /api/jobs/:n/send-back', 16, { note: 'fix it' });
+  landPhase18(p);
+  await p.poll();
+  assert.equal(job(16).column, 'fixing'); // the feature's PRs wait for the fix
+  assert.equal(fake.called('prReady').length, 0);
+  p.machines.prepare = async () => {
+    throw new Error('no machine in a test');
+  };
+  p.machines.release = async () => undefined;
+  p.pickWork('ana')();
+  await until(() => job(16).column === 'qa');
+  assert.deepEqual(fake.called('prReady').map((c) => c.slice(1)), [['o/web', 90]]);
 });

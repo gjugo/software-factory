@@ -2,6 +2,7 @@
 // with {{VARS}} filled in); the task prompts below say what to do this time.
 import fs from 'node:fs';
 import path from 'node:path';
+import { allLanded, builtTogether } from './feature.mjs';
 import { layout, repoBy } from './projects.mjs';
 import { fill, joinLines } from './util.mjs';
 
@@ -69,7 +70,7 @@ const prList = (job) => job.prs.map((p) => `- ${p.repo}#${p.number}: ${p.url}`).
  * and fixes work on the whole feature. '' for any other issue.
  */
 export function featureBlock(job) {
-  if (!job.feature?.branch || !job.phases || !job.prs?.length) return '';
+  if (!builtTogether(job) || !job.prs?.length) return '';
   const list = (ps) => ps.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
   const phases = list(job.phases);
   const open = job.phases.filter((p) => !p.merged);
@@ -112,7 +113,7 @@ export function fixTask(job, why, resumed, parent) {
     prList(job),
     '',
     // a plan built together, its phases still open: the factory opens the feature's draft PRs, never the developer
-    job.feature?.branch && job.phases?.some((p) => !p.merged)
+    builtTogether(job) && !allLanded(job)
       ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`
       : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
   ]);

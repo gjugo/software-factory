@@ -806,8 +806,9 @@ export function createProject(initialDef, ctx) {
         j.why = status;
         changed();
       }
-      // a phase landed since the drafts were last opened: a draft feature PR in each repo now ahead (or kept up to date)
-      if (j.column === 'phases' && landed > (j.feature.drafted ?? 0)) void openFeature(j, { draft: true });
+      // a phase landed since the drafts were last opened: a draft feature PR in each repo now ahead (or kept up to date);
+      // after a failure, not before draftRetryAt
+      if (j.column === 'phases' && landed > (j.feature.drafted ?? 0) && !(j.feature.draftRetryAt > Date.now())) void openFeature(j);
     } else if (kids.every(([p]) => p.merged)) {
       const list = j.phases.map((p) => `#${p.issue}`).join(', ');
       return void whileEnding(j, () => finish(j, 'merged', `Closed by the software factory: every phase of the plan is merged (${list}).`, `every phase is merged: ${list}`)).catch((err) => activity(`${ref(j)}: could not close it: ${oneLine(err.message, 160)}`));
@@ -821,16 +822,18 @@ export function createProject(initialDef, ctx) {
   }
 
   const opening = new Set(); // parents whose feature PRs are being opened right now
+  const DRAFT_RETRY_MS = 10 * 60_000; // a failed draft is tried again after this, not on every poll
 
   /**
-   * A phase of a plan built together has landed (`draft`): a draft PR per repo whose feature branch is ahead of its
+   * A phase of a plan built together has landed, and some are still open: a draft PR per repo whose feature branch is ahead of its
    * default branch, so the Changes tab and Try it locally show the feature so far; the parent stays In phases. Every
    * phase has landed: the drafts are marked ready (and one opens for a repo that has none), and the parent becomes an
    * ordinary job in QA: the whole feature tested once, then approved and merged like any issue. PRs already open are
    * found, never opened twice.
    */
-  async function openFeature(j, { draft = false } = {}) {
+  async function openFeature(j) {
     if (opening.has(j.id) || DRY) return;
+    const draft = !allLanded(j);
     opening.add(j.id);
     try {
       const phases = j.phases.map((p) => {
@@ -847,6 +850,7 @@ export function createProject(initialDef, ctx) {
         Object.assign(j, { branch, prs });
         j.feature.drafted = landed;
         delete j.feature.draftError;
+        delete j.feature.draftRetryAt;
         const added = prs.filter((p) => !before.has(refOf(p)));
         if (added.length) activity(`${ref(j)}: ${landed} of ${j.phases.length} phases landed on ${branch}; draft ${added.map(refOf).join(', ')} opened`);
         return changed();
@@ -864,6 +868,7 @@ export function createProject(initialDef, ctx) {
         const why = oneLine(err.message, 200);
         if (j.feature.draftError !== why) activity(`${ref(j)}: could not open the feature's draft pull requests: ${why}`);
         j.feature.draftError = why;
+        j.feature.draftRetryAt = Date.now() + DRAFT_RETRY_MS;
         return;
       }
       if (j.column === 'phases') needsYou(j, `every phase landed on ${j.feature.branch}, but its pull requests could not be opened: ${oneLine(err.message, 200)}. Try again opens the rest`);
@@ -974,12 +979,9 @@ export function createProject(initialDef, ctx) {
    */
   function fixedInPhases(j) {
     const b = j.feature.branch;
-    if (allLanded(j)) {
-      move(j, 'phases', `fixed on ${b}, and every phase has landed: the whole feature goes to QA`);
-      return void openFeature(j); // not followPhases: it waits while the fix session is still on the job
-    }
-    move(j, 'phases', `fixed on ${b}; the open phases build on it, and the feature's QA tests it at the end`);
-    void openFeature(j, { draft: true }); // a repo the fix changed for the first time gets its draft too
+    move(j, 'phases', allLanded(j) ? `fixed on ${b}, and every phase has landed: the whole feature goes to QA` : `fixed on ${b}; the open phases build on it, and the feature's QA tests it at the end`);
+    // not followPhases: it waits while the fix session is still on the job. A repo the fix changed first gets its draft.
+    void openFeature(j);
   }
 
   // ---------- the Changes view (digest.mjs) ----------
@@ -1574,7 +1576,7 @@ export function createProject(initialDef, ctx) {
       repos: d.repos.map((r) => r.github),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
       // plan.phaseCount: the approve dialog offers "together" for a plan of 2+ phases, naming its featureBranch
-      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, ...(j.plan?.text && j.column === 'plan-review' && { plan: { ...j.plan, phaseCount: planPhases(j.plan.text).length, featureBranch: featureBranch(j) } }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
+      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, ...(j.plan?.text && j.column === 'plan-review' && { plan: { ...j.plan, phaseCount: planPhases(j.plan.text).length, featureBranch: featureBranch(j) } }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), inPhases: featureInPhases(j), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
       chat: recentChat(state.chat, 40),
       audits: state.audits,
       activity: state.activity.slice(0, 60),

@@ -1654,8 +1654,8 @@ function phasesSection(j) {
 
 /** A plan built together (it has a feature branch and phases). */
 const featureParent = (j) => !!(j.feature?.branch && j.phases);
-/** …whose work is still its phases': one hasn't landed, or the feature's PRs are still drafts (feature.mjs → featureInPhases). */
-const featureOpen = (j) => featureParent(j) && (j.phases.some((p) => !p.merged) || j.prs.some((p) => p.isDraft));
+/** …whose work is still its phases': one hasn't landed, or the feature's PRs are still drafts (the server's featureInPhases). */
+const featureOpen = (j) => !!j.inPhases;
 
 /** The feature branch of a plan built together: its name, and per repo its PR, commits ahead and when main came in. */
 function featureSection(j) {

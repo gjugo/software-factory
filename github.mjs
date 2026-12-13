@@ -97,7 +97,7 @@ export function createGithub({ label: labelOf }) {
      * Pull requests (any state) whose head is `branch` in `repo` itself: `--head` matches a fork's branch of the same
      * name too, and a fork's PR is never the factory's.
      */
-    prsForBranch: async (repo, branch) => (await json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft,baseRefName,isCrossRepository'])).filter((p) => !p.isCrossRepository),
+    prsForBranch: async (repo, branch) => (await json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft,baseRefName,isCrossRepository,body'])).filter((p) => !p.isCrossRepository),
     /** OPEN, CLOSED or MERGED. */
     prState: async (repo, n) => (await json(['pr', 'view', String(n), '-R', repo, '--json', 'state'])).state,
     prView: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,statusCheckRollup,title']),

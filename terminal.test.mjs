@@ -81,3 +81,33 @@ test('a permission question nobody can answer is refused with a way round', () =
   assert.match(bash.decision.message, /POSIX sh/);
   assert.match(refusal('Edit').hookSpecificOutput.decision.message, /another way/);
 });
+
+test('a final message whose JSON report doesn’t parse is sent back to fix it, twice at most', async (t) => {
+  const { startSession } = await import('./terminal.mjs');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-term-'));
+  const claude = path.join(dir, 'claude');
+  fs.writeFileSync(claude, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+  const lines = [];
+  const s = startSession({
+    claude, cwd: dir, prompt: 'p', systemFile: 's', settingsFile: 's', token: 'bounce-test',
+    log: { push: (kind, text) => lines.push([kind, text]) }, terminal: new AgentTerminal(),
+  });
+  t.after(() => {
+    s.kill('test over');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  // The QA report of collie#134, both runs: one brace too many after notTested.
+  const broken = 'QA fails.\n```json\n{"verdict":"fail","security":{"findings":[],"notTested":["x"]}}}\n```\nMore prose.';
+  const stop = (text) => handleHook('bounce-test', { hook_event_name: 'Stop', last_assistant_message: text });
+  const first = stop(broken);
+  assert.equal(first.decision, 'block');
+  assert.match(first.reason, /can't be read: the report's JSON doesn't parse: .*position/);
+  assert.ok(lines.some(([k, l]) => k === 'error' && /sent back to fix it/.test(l)));
+  assert.equal(stop(broken).decision, 'block');
+  assert.deepEqual(stop(broken), {}, 'a third broken report ends the session as before');
+  assert.deepEqual(stop('Done.\n```json\n{"verdict":"pass"}\n```'), {});
+  assert.deepEqual(stop('No report at all.'), {}, 'a message with no report is not sent back');
+});

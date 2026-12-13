@@ -299,3 +299,16 @@ test("a phase's sessions get the whole approved plan, scoped to their phase", ()
   assert.doesNotMatch(buildTask(child, { ...parent, plan: { ...parent.plan, approved: null } }), /Ratings everywhere/);
   assert.match(buildTask({ ...parent, title: 'Ratings', body: '', prs: [] }), /Follow it, every phase of it/);
 });
+
+test('a report written wrong says why it can’t be read; one left out says nothing', async () => {
+  const { readReport } = await import('./util.mjs');
+  const r = readReport('Fails.\n```json\n{"verdict":"fail","security":{"notTested":["x"]}}}\n```\nTest results: …');
+  assert.equal(r.report, null);
+  assert.match(r.error, /^the report's JSON doesn't parse: Unexpected non-whitespace character after JSON/);
+  assert.deepEqual(readReport('```json\n{"a":1}\n```'), { report: { a: 1 }, error: null });
+  assert.deepEqual(readReport('No report.'), { report: null, error: null });
+  const { whyNoReport } = await import('./project.mjs');
+  assert.equal(whyNoReport({ error: '', reportError: r.error }), r.error);
+  assert.equal(whyNoReport({ error: 'timeout', reportError: r.error }), 'timeout');
+  assert.equal(whyNoReport({ error: '' }), 'no JSON');
+});

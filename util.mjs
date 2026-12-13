@@ -82,22 +82,29 @@ export const oneLine = (s, n = 200) => {
 };
 
 /** The JSON report an agent ends its final message with (the last ```json block), or null. */
-export function parseReport(text) {
+export const parseReport = (text) => readReport(text).report;
+
+/**
+ * { report, error }: the report as parseReport reads it, or null with why. error is set only when there is a ```json
+ * block and none of them parses (a report written wrong, not one left out): the parser's message, for the agent or you.
+ */
+export function readReport(text) {
   // The block ends at a fence that starts a line: one inside a JSON string (a plan's ```mermaid) never does, its
   // newlines being escaped. A block closed on its last line (…}```) is still read, after those.
   const s = String(text ?? '');
   const blocks = [...s.matchAll(/```json[ \t]*\n([\s\S]*?)```/g), ...s.matchAll(/```json[ \t]*\n([\s\S]*?)\n[ \t]*```/g)];
+  let error = null;
   for (const m of blocks.reverse()) {
     try {
-      return JSON.parse(m[1]);
-    } catch {
-      // try the one before
+      return { report: JSON.parse(m[1]), error: null };
+    } catch (err) {
+      error ??= `the report's JSON doesn't parse: ${err.message}`; // the last block's: the one that reads as the report
     }
   }
   try {
-    return JSON.parse(text);
+    return { report: JSON.parse(text), error: null };
   } catch {
-    return null;
+    return { report: null, error };
   }
 }
 

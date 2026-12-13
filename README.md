@@ -248,7 +248,9 @@ Every agent session is the interactive `claude` running in a pseudo-terminal. An
 - **Activity**: what Claude Code's hooks reported: each tool call and its result, each finished turn, what you typed.
 
 The same hooks set the **doing now** line. A session ends when Claude Code has ended its turn and stays idle for 3 s;
-if you typed in its terminal in the last 3 minutes it waits for you instead. **Finder / Terminal app** on the termbar
+if you typed in its terminal in the last 3 minutes it waits for you instead. A turn that ends with a ```json report
+that doesn't parse (a brace too many) is sent back to the agent with the parser's error, up to twice, so a typo
+doesn't throw away the run; if it still can't be read, Needs you names that error instead of "no JSON". **Finder / Terminal app** on the termbar
 open the agent's work folder on the Mac (`config.json` → `terminalApp`).
 
 ## Changes: reading a PR before you approve

@@ -29,9 +29,11 @@ test('a run setup’s gates: a repo of the project, a command, a folder inside t
       { repo: 'api', name: 'empty', run: '  ' },
       { repo: 'api', name: 'odd', run: 'npm test', shell: 'zsh' },
       { repo: 'api', name: 'up', run: 'npm test' },
+      { repo: 'o/api', name: 'slug', run: 'npm test' },
     ],
   }, def).join('\n');
   assert.match(e, /web is not one of the repositories/);
+  assert.match(e, /o\/api is not one of the repositories/, 'by name: a gate named by its GitHub repo would never run');
   assert.match(e, /cwd "\.\.\/elsewhere" must be a path inside the repo/);
   assert.match(e, /cwd "\/etc" must be a path inside the repo/);
   assert.match(e, /minutes between 1 and 120/);
@@ -53,6 +55,12 @@ test('a command’s exit code and the end of its output; a timeout kills it', as
   assert.ok(slow.timedOut && slow.code !== 0 && slow.ms < 3000);
 });
 
+test('what a command leaves running goes with it, and the result doesn’t wait for it', async () => {
+  const r = await runCommand('sleep 30 & echo started', { timeoutMs: 15_000 });
+  assert.deepEqual([r.code, r.tail, r.timedOut], [0, 'started', false]);
+  assert.ok(r.ms < 10_000, `took ${r.ms} ms`);
+});
+
 test('install first, then each gate in its repo’s folder; a gate failing once only is flaky', async (t) => {
   const work = tmp(t);
   fs.mkdirSync(path.join(work, 'web', 'app'), { recursive: true });
@@ -62,8 +70,10 @@ test('install first, then each gate in its repo’s folder; a gate failing once 
     { repo: 'web', name: 'flaky', cwd: 'app', run: 'if [ -f once ]; then exit 0; fi; touch once; exit 1' },
   ];
   const notes = [];
-  const run = await runGates({ rt, gates, work, rel: { api: '', web: 'web' }, env: process.env, note: (l) => notes.push(l) });
+  const pids = [];
+  const run = await runGates({ rt, gates, work, rel: { api: '', web: 'web' }, env: process.env, note: (l) => notes.push(l), onSpawn: (pid) => pids.push(pid) });
   assert.equal(run.ok, true);
+  assert.equal(pids.filter(Number.isInteger).length, 4, 'every command’s process group is reported: install, where, flaky twice');
   assert.deepEqual(run.results.map((x) => [x.name, x.ok, x.flaky]), [['where', true, false], ['flaky', true, true]]);
   assert.ok(notes.some((l) => /web · flaky: passed on a second run \(flaky\) in \d+s/.test(l)));
 
@@ -91,7 +101,7 @@ test('a stopped run kills the gate at once and says so', async (t) => {
 });
 
 test('a gate gets no credential the factory holds, and the machine’s own variables', () => {
-  const env = gateEnv({ PATH: '/bin', JAVA_HOME: '/jdk', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', AWS_SECRET_ACCESS_KEY: 's', NPM_TOKEN: 'n', DB_PASSWORD: 'p' }, { FACTORY_TEST_DB: 'shop-test-ana' });
+  const env = gateEnv({ PATH: '/bin', JAVA_HOME: '/jdk', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', AWS_SECRET_ACCESS_KEY: 's', NPM_TOKEN: 'n', DB_PASSWORD: 'p', SSH_AUTH_SOCK: '/agent', GIT_ASKPASS: '/ask', SSH_ASKPASS: '/ask' }, { FACTORY_TEST_DB: 'shop-test-ana' });
   assert.deepEqual(env, { PATH: '/bin', JAVA_HOME: '/jdk', FACTORY_TEST_DB: 'shop-test-ana', CI: 'true' });
 });
 
@@ -115,7 +125,7 @@ test('with gates, neither QA nor the developer is told to run them in full; with
 
 // ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
 
-function qaSetup(t, gateRun) {
+function qaSetup(t, gateRun, { job: extra = {}, prepare, install } = {}) {
   const home = tmp(t);
   const work = path.join(home, 'work');
   fs.mkdirSync(path.join(work, 'api'), { recursive: true }); // repos side by side: api/ in the work folder
@@ -123,7 +133,7 @@ function qaSetup(t, gateRun) {
   fs.mkdirSync(dir, { recursive: true });
   const now = Date.now();
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
-    jobs: { 7: { id: '7', repo: 'o/api', issue: 7, title: 'Gift cards', body: 'Sell them.', column: 'qa', branch: 'factory/issue-7-gift-cards', agent: 'ana', repos: ['api'], prs: [{ repo: 'o/api', number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN' }], runs: [], round: 0, createdAt: now, updatedAt: now, ghLabels: ['factory'] } },
+    jobs: { 7: { id: '7', repo: 'o/api', issue: 7, title: 'Gift cards', body: 'Sell them.', column: 'qa', branch: 'factory/issue-7-gift-cards', agent: 'ana', repos: ['api'], prs: [{ repo: 'o/api', number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN' }], runs: [], round: 0, createdAt: now, updatedAt: now, ghLabels: ['factory'], ...extra } },
   }));
   // claude: writes down that it ran, with its prompt, and exits (no report: QA tries again)
   const claude = path.join(home, 'claude');
@@ -136,7 +146,7 @@ function qaSetup(t, gateRun) {
     if (['downloadAttachments', 'openIssues', 'prsForBranch', 'openPrs'].includes(name)) return [];
     return undefined;
   } });
-  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }] } };
+  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }], ...(install && { install }) } };
   const dirs = { logs: path.join(home, 'logs'), runs: path.join(home, 'runs'), evidence: path.join(home, 'evidence') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const ctx = {
@@ -147,7 +157,7 @@ function qaSetup(t, gateRun) {
     trimRuns: () => undefined, secretsFor: () => ({}), takenBases: () => new Set(), setWorkers: () => undefined, gh,
   };
   const p = createProject(def, ctx);
-  Object.assign(p.machines, { prepare: async () => work, release: async () => undefined, env: () => ({}) });
+  Object.assign(p.machines, { prepare: async () => (prepare?.(p), work), release: async () => undefined, env: () => ({}) });
   const job = () => p.snapshot().jobs.find((j) => j.issue === 7);
   return { p, job, ran, work, ctx };
 }
@@ -165,6 +175,40 @@ test('a red gate sends the change back to the developer with its output, and no 
   assert.equal(job().round, 1, 'a red gate counts as a failed round');
   assert.equal(job().gates.ok, false);
   assert.deepEqual(job().gates.heads, { 'o/api#9': 'abc' });
+  assert.equal(fs.existsSync(ran), false, 'claude never started');
+});
+
+test('a red gate after an earlier pass leaves nothing to approve: that pass was for other commits', async (t) => {
+  const { p, job } = qaSetup(t, 'exit 1', { job: { qa: { verdict: 'pass', round: 1, agent: 'ana', summary: 'fine', report: {} }, qaHeads: { 'o/api#9': 'old' } } });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.equal(job().qa, null);
+  const [real] = p.routeContext('/api/jobs/:n/approve', ['7']);
+  real.column = 'needs-you';
+  await assert.rejects(p.routes['POST /api/jobs/:n/approve']({}, real), /only a job that passed QA can be approved/);
+});
+
+test('an install step that fails tested nothing: it is yours, and costs the developer no round', async (t) => {
+  const { p, job, ran, work } = qaSetup(t, 'echo run >> gate-runs', { install: [{ run: 'echo 401 from the registry; exit 1' }] });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'needs-you' && !job().run);
+  assert.match(job().why, /^the gates couldn't run: the install step "echo 401 from the registry; exit 1" failed \(exit 1\)/);
+  assert.equal(job().round, 0);
+  assert.match(job().gates.tail, /401 from the registry/);
+  assert.equal(fs.existsSync(path.join(work, 'api', 'gate-runs')), false, 'no gate ran');
+  assert.equal(fs.existsSync(ran), false, 'claude never started');
+});
+
+test('stopped while its machine was prepared: no gate runs and the job stays where you put it', async (t) => {
+  const stopIt = (p) => {
+    const [real] = p.routeContext('/api/jobs/:n/stop', ['7']);
+    p.routes['POST /api/jobs/:n/stop']({}, real);
+  };
+  const { p, job, ran, work } = qaSetup(t, 'echo run >> gate-runs; exit 1', { prepare: stopIt });
+  p.pickWork('bruno')();
+  await until(() => !job().run);
+  assert.deepEqual([job().column, job().why, job().round], ['needs-you', 'stopped by you', 0]);
+  assert.equal(fs.existsSync(path.join(work, 'api', 'gate-runs')), false, 'the gate never ran');
   assert.equal(fs.existsSync(ran), false, 'claude never started');
 });
 

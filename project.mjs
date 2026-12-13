@@ -513,9 +513,15 @@ export function createProject(initialDef, ctx) {
               changed(false);
             };
             const out = (t) => r.term.write(t.replace(/\r?\n/g, '\r\n'));
+            // its commands run in their own process groups: kept with the session's, so a restart after a crash stops them
+            const onSpawn = (pid) => {
+              state.pids[id] = pid;
+              changed();
+            };
             try {
-              pre = await o.prepared({ cwd, index, log, note, out, signal: stop.signal });
+              pre = await o.prepared({ cwd, index, log, note, out, onSpawn, signal: stop.signal });
             } finally {
+              delete state.pids[id];
               r.handle = null;
               r.now = null;
             }
@@ -1315,7 +1321,11 @@ export function createProject(initialDef, ctx) {
    * Red: back to the developer with the output, and no QA session (true ends the run). Green: their results for QA's
    * task. The same commits as a green run before (a QA retry) aren't run again.
    */
-  async function qaGates(job, agent, { cwd, index, log, note, out, signal }) {
+  async function qaGates(job, agent, { cwd, index, log, note, out, onSpawn, signal }) {
+    // stopped, closed or taken off the factory while its machine was prepared (nothing to kill then): it stays where
+    // whoever did that put it, as after a session (launch → after)
+    const moved = () => job.column !== 'qa' || removed || ctx.stopping();
+    if (moved()) return true;
     const rt = def().runtime;
     const gates = gatesFor(rt, new Set(job.prs.map((p) => repoOf(p.repo)?.name)));
     if (!gates.length) return '';
@@ -1324,12 +1334,18 @@ export function createProject(initialDef, ctx) {
       return gatesBlock(job.gates, true);
     }
     job.why = `the factory is running the gates, then ${agent} tests it`;
-    const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, signal, out, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
-    if (run.stopped) return true; // whoever stopped it has moved the job
+    const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
+    if (run.stopped || moved()) return true; // whoever stopped it has moved the job
     job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map((x) => ({ ...x, tail: redact(x.tail) })) };
     if (run.ok) return gatesBlock(job.gates, false);
     activity(`the gates failed on ${ref(job)}: ${run.error ?? run.results.filter((x) => !x.ok).map((x) => `${x.repo} · ${x.name}`).join(', ')}`);
-    failedRound(job, 'the gates failed', gateFailure(job.gates));
+    // an earlier round's pass was for other commits: left standing, Approve (or a landing waiting for its checks) would
+    // merge these, which failed their gates and were never tested
+    if (job.qa?.verdict === 'pass') job.qa = null;
+    // an install step that failed tested nothing: most often the machine (a registry it can't reach, a token gates
+    // don't get), which the developer can't fix from their session, so it is yours and costs them no round
+    if (run.error) needsYou(job, `the gates couldn't run: ${job.gates.error}`);
+    else failedRound(job, 'the gates failed', gateFailure(job.gates));
     return true;
   }
 

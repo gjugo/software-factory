@@ -190,7 +190,8 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
   const gateNames = new Set();
   for (const g of rt.gates ?? []) {
     const what = `gates: ${g.repo ?? '?'} · ${g.name ?? '?'}`;
-    if (def && !repoBy(def, g.repo)) e.push(`gates: ${g.repo} is not one of the repositories`);
+    // by name only: the factory picks a change's gates, and their folder, by the repo's name (gatesFor, layout)
+    if (def && !def.repos.some((r) => r.name === g.repo)) e.push(`gates: ${g.repo} is not one of the repositories (by name)`);
     if (!isStr(g.name, 40) || !g.name.trim()) e.push('gates: each gate needs a name (up to 40 characters)');
     else if (gateNames.has(`${g.repo}/${g.name}`)) e.push(`${what}: two gates have this name`);
     gateNames.add(`${g.repo}/${g.name}`);

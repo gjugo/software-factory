@@ -14,14 +14,16 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 /**
  * Runs `command` with bash in its own process group. Resolves { code, tail, ms, timedOut, stopped }: tail is the last
- * lines of its output (stdout and stderr together). `signal` stops it at once (the whole group).
+ * lines of its output (stdout and stderr together). `signal` stops it at once (the whole group). onSpawn(pid): the
+ * group's id, for whoever has to stop it after a crash of the factory.
  */
-export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_000, onOutput = () => {}, signal } = {}) {
+export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_000, onOutput = () => {}, onSpawn = () => {}, signal } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     let buf = ''; // the end of the output: only its last lines are kept
     let timedOut = false;
     const p = spawn('bash', ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (p.pid) onSpawn(p.pid);
     const kill = () => {
       try {
         process.kill(-p.pid, 'SIGKILL');
@@ -43,10 +45,12 @@ export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_00
       s.on('data', take);
     }
     let settled = false;
+    let drain = null;
     const done = (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(drain);
       signal?.removeEventListener('abort', kill);
       const tail = buf.replace(ANSI, '').replace(/\r/g, '').replace(/\n$/, '').split('\n').slice(-TAIL_LINES).join('\n');
       resolve({ code, tail, ms: Date.now() - started, timedOut, stopped: !!signal?.aborted });
@@ -55,15 +59,30 @@ export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_00
       buf += cwd && !fs.existsSync(cwd) ? `the folder ${cwd} doesn't exist` : err.message; // spawn says only "bash ENOENT"
       done(-1);
     });
+    // What it left running in its group (a server a test started) would hold the output open, and 'close' would wait for
+    // it until the timeout: it goes with the command, and the output gets a moment more to arrive.
+    p.on('exit', (code) => {
+      if (settled) return;
+      kill();
+      drain = setTimeout(() => {
+        p.stdout.destroy();
+        p.stderr.destroy();
+        done(code ?? -1);
+      }, 5000);
+    });
     p.on('close', (code) => done(code ?? -1));
   });
 }
 
 // What a gate never gets from the factory's environment: the PR's code runs outside the guard, so no credential the
 // factory itself holds (GitHub, Anthropic, cloud) may reach it. Builds keep the rest (PATH, JAVA_HOME, DOCKER_HOST…).
-const SECRET_ENV = /^(ANTHROPIC_|CLAUDE|OPENAI_|GH_|GITHUB_|AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|AZURE_|NPM_TOKEN|OP_)|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_KEY$|^KEY$/i;
+const SECRET_ENV = /^(ANTHROPIC_|CLAUDE|OPENAI_|GH_|GITHUB_|AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|AZURE_|NPM_TOKEN|OP_|SSH_AUTH_SOCK$|SSH_AGENT_PID$|GIT_ASKPASS$|SSH_ASKPASS$)|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_KEY$|^KEY$/i;
 
-/** The environment gates run with: the factory's, minus anything that looks like a credential, then the machine's. */
+/**
+ * The environment gates run with: the factory's, minus anything that looks like a credential (and the SSH agent), then
+ * the machine's. That keeps the factory's tokens out of their environment; they still run as you, outside the guard,
+ * as the preview's install does.
+ */
 export function gateEnv(base, machine) {
   const env = Object.fromEntries(Object.entries(base).filter(([k]) => !SECRET_ENV.test(k)));
   return { ...env, ...machine, CI: 'true' }; // CI: no prompts, nobody to answer them
@@ -77,14 +96,15 @@ export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.h
 
 /**
  * Runs the install steps, then each gate, in a machine's work folder. rel: repo name → its folder inside `work`.
- * out(text): the raw output, for the session's terminal; note(line): the factory's own lines. Returns
+ * out(text): the raw output, for the session's terminal; note(line): the factory's own lines; onSpawn(pid): each
+ * command's process group, as it starts. Returns
  * { ok, stopped, results: [{ repo, name, run, ok, flaky, exit, ms, timedOut, tail }], error }: error is set when an
  * install step failed (nothing was tested). A gate that fails is run once more; passing then, it counts as flaky.
  */
-export async function runGates({ rt, gates, work, rel, env, out = () => {}, note = () => {}, signal }) {
+export async function runGates({ rt, gates, work, rel, env, out = () => {}, note = () => {}, onSpawn, signal }) {
   for (const step of rt.install ?? []) {
     note(`── install: ${step.cwd ? `${step.cwd}: ` : ''}${step.run}`);
-    const r = await runCommand(step.run, { cwd: path.join(work, step.cwd ?? ''), env, onOutput: out, signal });
+    const r = await runCommand(step.run, { cwd: path.join(work, step.cwd ?? ''), env, onOutput: out, onSpawn, signal });
     if (r.stopped) return { ok: false, stopped: true, results: [] };
     if (r.code !== 0) return { ok: false, results: [], error: `the install step "${step.run}" failed (exit ${r.code})`, tail: r.tail };
   }
@@ -93,7 +113,7 @@ export async function runGates({ rt, gates, work, rel, env, out = () => {}, note
     const cwd = path.join(work, rel[g.repo] ?? g.repo, g.cwd ?? '');
     const attempt = (again) => {
       note(`── gate ${g.repo} · ${g.name}${again ? ' (again: it failed once)' : ''}: ${g.run}`);
-      return runCommand(g.run, { cwd, env, timeoutMs: (g.minutes ?? GATE_MINUTES) * 60_000, onOutput: out, signal });
+      return runCommand(g.run, { cwd, env, timeoutMs: (g.minutes ?? GATE_MINUTES) * 60_000, onOutput: out, onSpawn, signal });
     };
     let r = await attempt(false);
     // a timeout isn't run again: the second run would take as long

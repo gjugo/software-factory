@@ -163,3 +163,10 @@ test('QA and a fix of the whole feature are told it is the feature, on its branc
   assert.doesNotMatch(qaTask({ ...job, prs: [] }, null), /whole feature/); // not before its PRs are open
   assert.doesNotMatch(qaTask({ ...phase, round: 0, prs: [] }, parent), /whole feature of the plan/);
 });
+
+test('a fork PR with the same head branch name is never taken for the feature PR', async () => {
+  const fork = { number: 66, url: 'https://github.com/o/api/pull/66', state: 'OPEN', baseRefName: 'develop', isCrossRepository: true };
+  const gh = fakeGh({ ahead: { 'o/api': 1 }, open: { 'o/api': [fork] } });
+  const prs = await openFeaturePrs({ gh, def, parent, phases: [] });
+  assert.deepEqual(prs.map((p) => [p.repo, p.number]), [['o/api', 101]]);
+});

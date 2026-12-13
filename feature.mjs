@@ -111,7 +111,7 @@ export async function openFeaturePrs({ gh, def, parent, phases }) {
   const order = repos.map((r) => r.github);
   const prs = [];
   for (const r of repos) {
-    const open = (await gh.prsForBranch(r.github, branch)).find((p) => p.state === 'OPEN' && (!p.baseRefName || p.baseRefName === r.defaultBranch));
+    const open = (await gh.prsForBranch(r.github, branch)).find((p) => p.state === 'OPEN' && !p.isCrossRepository && (!p.baseRefName || p.baseRefName === r.defaultBranch));
     const pr = open ?? (await gh.prCreate(r.github, {
       base: r.defaultBranch, head: branch, title: oneLine(parent.title, 200),
       body: featurePrBody({ parent, phases, repo: r.github, order }),

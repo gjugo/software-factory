@@ -109,7 +109,7 @@ export function createGithub({ label: labelOf }) {
     compare: async (repo, base, head) => Number((await json(['api', `repos/${repo}/compare/${refName(base)}...${refName(head)}`])).ahead_by ?? 0),
     /** Creates branch `name` at the tip of `from`; a branch that exists already is left as it is. */
     async createBranch(repo, name, from) {
-      if ((await run('gh', ['api', `repos/${repo}/git/ref/heads/${refName(name)}`])).code === 0) return;
+      refName(name);
       const { object } = await json(['api', `repos/${repo}/git/ref/heads/${refName(from)}`]);
       try {
         await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha: object.sha });

@@ -440,12 +440,13 @@ export function createProject(initialDef, ctx) {
   function promptVars(o, cwd, index, env) {
     const d = def();
     const p = machines.ports(index);
+    const feature = o.job && featureOf(o.job);
     const stack = Object.entries(p).map(([k, port]) => `${k} http://localhost:${port}`).join(', ') || 'none: this project has no run setup';
     return {
       AGENT: o.agent, PROJECT: d.name, ISSUE_REPOS: issueRepos(d).join(', '), ISSUE_REPO: o.job?.repo ?? issueRepos(d)[0],
       ISSUE_REF: o.job ? `${o.job.repo}#${o.job.issue}` : '', ISSUE: o.job?.issue ?? '', BRANCH: o.job?.branch ?? '', WORKDIR: cwd, LABEL: label(),
       // where its pull requests go: a together-phase's to the feature branch, any other's to the default branch
-      PR_BASE: o.job && featureOf(o.job) ? `the feature branch ${featureOf(o.job)}, never the default branch (gh pr create --base ${featureOf(o.job)})` : 'its default branch',
+      PR_BASE: feature ? `the feature branch ${feature}, never the default branch (gh pr create --base ${feature})` : 'its default branch',
       REPOS: reposBlock(d, cwd),
       RUNTIME: runtimeBlock(d, {
         ports: p, db: dbNames(d, o.agent), env: runtimeEnv(d, o.agent, index),
@@ -729,6 +730,8 @@ export function createProject(initialDef, ctx) {
   const featureOf = (j) => phaseFeature(j, parentOf(j));
   /** The branch the job's work starts from and its PRs target in repo `r`. */
   const baseOf = (j, r) => featureBaseOf(j, parentOf(j), r);
+  /** The branch PR `p` (its prView `v`) goes into: GitHub's word for it, else where it should go. */
+  const prBase = (j, p, v) => v.baseRefName || baseOf(j, repoOf(p.repo) ?? { defaultBranch: 'main' });
 
   /**
    * Files the phases not filed yet, in order (each names the issues of the phases it depends on). Built together, the
@@ -795,13 +798,13 @@ export function createProject(initialDef, ctx) {
     if (j.feature) {
       // landed on the feature branch: the parent says how far it is, and opens the feature's PRs when all are in
       const landed = j.phases.filter((p) => p.merged).length;
-      if (j.column === 'phases' && landed === j.phases.length) return void openFeature(j);
+      // all landed: the feature's PRs open (or are open, and the parent is an ordinary job now)
+      if (landed === j.phases.length) return j.column === 'phases' ? void openFeature(j) : undefined;
       const status = `${landed} of ${j.phases.length} phases landed on ${j.feature.branch}`;
       if (j.column === 'phases' && landed && j.why !== status) {
         j.why = status;
         changed();
       }
-      if (landed === j.phases.length) return; // the feature's PRs are open: the parent is an ordinary job now
     } else if (kids.every(([p]) => p.merged)) {
       const list = j.phases.map((p) => `#${p.issue}`).join(', ');
       return void whileEnding(j, () => finish(j, 'merged', `Closed by the software factory: every phase of the plan is merged (${list}).`, `every phase is merged: ${list}`)).catch((err) => activity(`${ref(j)}: could not close it: ${oneLine(err.message, 160)}`));
@@ -866,7 +869,8 @@ export function createProject(initialDef, ctx) {
   // ---------- build ----------
 
   function startBuild(job, agent) {
-    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null, baseSentBack: false, landWait: null });
+    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null, baseSentBack: false });
+    delete job.landWait;
     move(job, 'building', `${agent} is building it`);
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job, parentOf(job)),
@@ -1102,7 +1106,7 @@ export function createProject(initialDef, ctx) {
         for (const p of job.prs) {
           const v = await gh.prView(p.repo, p.number);
           if (v.mergeable === 'CONFLICTING') {
-            const b = v.baseRefName || baseOf(job, repoOf(p.repo) ?? { defaultBranch: 'main' });
+            const b = prBase(job, p, v);
             log.push('system', `${p.repo}#${p.number} conflicts with ${b}: back to the developer first`);
             sendToFix(job, `${p.repo}#${p.number} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve the conflicts, run the gates again and push.`);
             return true;
@@ -1222,7 +1226,7 @@ export function createProject(initialDef, ctx) {
       if (v.state === 'MERGED') continue;
       if (v.state !== 'OPEN') return needsYou(job, `${key} is ${v.state.toLowerCase()}`);
       if (feature && v.baseRefName !== feature) return needsYou(job, `${key} targets ${v.baseRefName}, not the feature branch ${feature}: retarget it on GitHub, then retry QA`);
-      const b = v.baseRefName || baseOf(job, repoOf(p.repo) ?? { defaultBranch: 'main' });
+      const b = prBase(job, p, v);
       if (v.mergeable === 'CONFLICTING') return sendToFix(job, `${key} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve, run the gates and push.`);
       if (job.qaHeads?.[key] && job.qaHeads[key] !== v.headRefOid) return needsYou(job, `${key} changed after QA tested it: retry QA`);
       const checks = checksState(v);
@@ -1251,7 +1255,10 @@ export function createProject(initialDef, ctx) {
    */
   function waitForChecks(job, key) {
     job.landWait ??= { since: Date.now() };
-    if (Date.now() - job.landWait.since < LAND_WAIT_MS) return needsYou(job, `checks still running on ${key}: it lands on ${featureOf(job)} on its own when they are green`);
+    if (Date.now() - job.landWait.since < LAND_WAIT_MS) {
+      const why = `checks still running on ${key}: it lands on ${featureOf(job)} on its own when they are green`;
+      return job.column === 'needs-you' && job.why === why ? undefined : needsYou(job, why); // each poll asks again: one line, not one a minute
+    }
     delete job.landWait;
     return needsYou(job, `checks still running on ${key} after 30 minutes: approve to land it when they are green`);
   }

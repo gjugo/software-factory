@@ -134,10 +134,11 @@ export function continueTask(job, why, resumed, parent) {
 
 export function qaTask(job, parent) {
   const plan = planBlock(job, parent);
+  const feature = featureBlock(job);
   return [
     `QA for issue #${job.issue}, round ${job.round + 1}. Test the pull requests below as your instructions describe.`,
     '',
-    featureBlock(job) ? `${featureBlock(job)} Test the feature as a whole: every phase's acceptance criteria, and how the phases work together.\n` : '',
+    feature ? `${feature} Test the feature as a whole: every phase's acceptance criteria, and how the phases work together.\n` : '',
     issueBlock(job),
     '',
     'The pull requests (their code is checked out in your workspace):',

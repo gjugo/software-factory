@@ -494,7 +494,6 @@
   dialog.confirm.choosing { width: min(540px, calc(100vw - 32px)); }
   dialog.confirm .pq-choices { margin: 12px 0; }
   dialog.confirm .pq-choice { padding: 12px 14px; }
-  dialog.confirm .pq-choice .badge { margin-left: 6px; }
   dialog.confirm .mono, .block .mono { overflow-wrap: anywhere; }
   @media (max-width: 767px) {
     dialog.confirm.choosing { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: var(--r-lg) var(--r-lg) 0 0; padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); }
@@ -1220,6 +1219,8 @@ const job = (n) => S?.jobs.find((j) => j.id === String(n));
 /** How an issue is named: #12, or web#12 when the project reads issues from all its repos. */
 const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(j.repo)}#${j.issue}` : `#${j.issue}`);
 /** The repos' default branch by name when they share one ("main"), else in words. */
+/** The feature branch a phase of a plan built together goes to, or null. */
+const featureOfPart = (j) => (j.part ? issueOf(j.repo, j.part.of)?.feature?.branch ?? null : null);
 const defaultBranch = () => { const b = [...new Set((S?.project?.repos || []).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
 const run = (id) => S?.runs.find((r) => r.id === id);
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1641,7 +1642,7 @@ function partSection(j) {
   if (!a) return '';
   const parent = issueOf(j.repo, a.of);
   const name = parent ? `${esc(ref(parent))} ${esc(parent.title)}` : `#${a.of}`;
-  const f = parent?.feature?.branch;
+  const f = featureOfPart(j);
   const lands = f ? ` Built together: its pull requests go to the feature branch <span class="mono">${esc(f)}</span>, ${j.landed ? 'where it has landed' : 'where it lands after its QA'}; the whole feature reaches ${esc(defaultBranch())} later, as one.` : '';
   return `<section class="block"><h3>Phase ${a.n} of ${a.total}</h3>
     <p class="prose">Part of ${parent ? issueLink(parent, name) : name}. Its approved plan is the design; this issue builds phase ${a.n} only.${lands}</p></section>`;
@@ -1839,10 +1840,13 @@ function questionRow(j, q, i) {
  * One question answered in place, for the Plan tab and the plan-mode wizard: its options as radios (`act` on each, with
  * `data`), "Let the planner decide", and a box for your own words (`textAttrs` on it).
  */
+/** One option as a radio row (open questions, the approve dialog's choice). label and detailHtml are markup. */
+const choiceRow = ({ name, val, label, detailHtml, rec, checked, attrs = '' }) => `<label class="pq-choice">
+      <input type="radio" name="${name}" value="${val}" ${attrs}${checked ? ' checked' : ''}>
+      <span class="grow"><span class="pq-label">${label}</span>${detailHtml ? `<span class="pq-detail">${detailHtml}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
+
 function questionField(q, i, { name, pick, act, data, text, textAttrs }) {
-  const choice = (val, label, detail, rec) => `<label class="pq-choice">
-      <input type="radio" name="${name}" value="${val}" data-act-input="${act}" ${data}${pick === val ? ' checked' : ''}>
-      <span class="grow"><span class="pq-label">${label}</span>${detail ? `<span class="pq-detail">${esc(detail)}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
+  const choice = (val, label, detail, rec) => choiceRow({ name, val, label, detailHtml: detail ? esc(detail) : '', rec, checked: pick === val, attrs: `data-act-input="${act}" ${data}` });
   const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, the recommendation` : 'It makes the call and says why in the plan';
   const choices = q.options.length ? `<div class="pq-choices" role="radiogroup" aria-labelledby="${name}">
       ${q.options.map((o, c) => choice(c, `<span class="pq-key">${PQ_KEYS[c]}</span>${esc(o.label)}`, o.detail, c === q.recommended)).join('')}
@@ -2522,7 +2526,7 @@ const actions = {
     // A server started before mergePlan existed still serves this page from disk: fall back to the PR list.
     const plan = (j.mergePlan ?? j.prs.map((p) => `${p.repo}#${p.number}`)).map((k) => `<li>${esc(shortRepo(k))}</li>`).join('');
     // a phase of a plan built together lands on its feature branch, not on the default branch
-    const f = j.part ? issueOf(j.repo, j.part.of)?.feature?.branch : null;
+    const f = featureOfPart(j);
     const what = f ? `Squash-merges ${plural(j.prs.length, 'pull request')} into the feature branch <span class="mono">${esc(f)}</span> in this order, then closes the issue as landed.` : `Squash-merges ${plural(j.prs.length, 'pull request')} in this order, then closes the issue.`;
     if (await ask(f ? `Land ${ref(j)}?` : `Merge ${ref(j)}?`, `<p>${what} Each must still be mergeable, unchanged since QA and green.</p><ol>${plan}</ol>`, f ? 'Approve and land' : 'Approve and merge')
       && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve`, {}, btn)) toast(`${ref(j)} approved`);
@@ -2548,8 +2552,8 @@ const actions = {
     const n = j.plan.phaseCount || 0;
     const choice = n > 1 ? `<p>The plan has ${n} phases. How should they reach ${esc(defaultBranch())}?</p>
       <div class="pq-choices" role="radiogroup" aria-label="How the phases reach the default branch">
-        <label class="pq-choice"><input type="radio" name="apTogether" value="1" checked><span><span class="pq-label">Together on a feature branch<span class="badge accent">recommended</span></span><span class="pq-detail">Each phase lands on <span class="mono">${esc(j.plan.featureBranch || 'a feature branch')}</span> after its QA. When all have landed, one QA of the whole feature and one Approve and merge: one squash-merged PR per repo.</span></span></label>
-        <label class="pq-choice"><input type="radio" name="apTogether" value="0"><span><span class="pq-label">Each phase on its own</span><span class="pq-detail">Each phase merges to ${esc(defaultBranch())} after its QA and your approval, as before.</span></span></label>
+        ${choiceRow({ name: 'apTogether', val: '1', checked: true, rec: true, label: 'Together on a feature branch', detailHtml: `Each phase lands on <span class="mono">${esc(j.plan.featureBranch || 'a feature branch')}</span> after its QA. When all have landed, one QA of the whole feature and one Approve and merge: one squash-merged PR per repo.` })}
+        ${choiceRow({ name: 'apTogether', val: '0', label: 'Each phase on its own', detailHtml: `Each phase merges to ${esc(defaultBranch())} after its QA and your approval, as before.` })}
       </div>` : '';
     const next = n > 1 ? 'The next free agent builds phase 1' : 'The next free agent builds it';
     if (!(await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `${choice}<p>${next} as the plan stands on GitHub now, your edits included.</p>${q}${unsentNotes(j)}`, 'Approve plan', n > 1 ? 'choosing' : ''))) return;

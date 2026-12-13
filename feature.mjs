@@ -1,10 +1,11 @@
 // A plan built "together": its phases land on one feature branch per repo after their own QA, and the whole feature
 // reaches the default branch as one pull request per repo, tested and merged as one. project.mjs wires these in; what
 // talks to GitHub takes `gh` (github.mjs) as an argument, so the tests hand it a fake.
-import { mergeOrder } from './projects.mjs';
+import { refOf } from './family.mjs';
+import { mergeOrder, repoBy } from './projects.mjs';
 import { joinLines, oneLine, slug } from './util.mjs';
 
-export const FEATURE_PREFIX = 'factory/feature-';
+const FEATURE_PREFIX = 'factory/feature-'; // bin/guard.mjs's push rule knows it too
 
 /** The feature branch of a plan's issue: factory/feature-<id>-<slug of its title>. */
 export const featureBranch = (job) => `${FEATURE_PREFIX}${job.id}-${slug(job.title)}`;
@@ -49,7 +50,7 @@ export async function createFeatureBranches({ gh, repos, feature, now = Date.now
 export function baseCheck(job, feature) {
   const wrong = (job.prs ?? []).filter((p) => p.state !== 'MERGED' && p.base && p.base !== feature);
   if (!wrong.length) return null;
-  const list = wrong.map((p) => `${p.repo}#${p.number} targets ${p.base}`).join(', ');
+  const list = wrong.map((p) => `${refOf(p)} targets ${p.base}`).join(', ');
   if (job.baseSentBack) return { needsYou: `${list}, not the feature branch ${feature}, even after it was sent back: retarget it on GitHub, then Try again` };
   const cmds = wrong.map((p) => `gh pr edit ${p.number} -R ${p.repo} --base ${feature}`).join('; ');
   return { sendBack: `This issue is a phase of a plan built on the feature branch ${feature}, so every pull request must target it, not the default branch: ${list}. Retarget each one (${cmds}), check that its diff against ${feature} is only this phase, and update its body if it says otherwise.` };
@@ -82,14 +83,14 @@ export async function openFeaturePrs({ gh, def, parent, phases }) {
   const branch = parent.feature.branch;
   const ahead = [];
   for (const r of def.repos) if ((await gh.compare(r.github, r.defaultBranch, branch)) > 0) ahead.push(r);
-  const order = mergeOrder(def).filter((n) => ahead.some((r) => r.name === n));
+  const repos = mergeOrder(def).map((n) => repoBy(def, n)).filter((r) => ahead.includes(r));
+  const order = repos.map((r) => r.github);
   const prs = [];
-  for (const name of order) {
-    const r = ahead.find((x) => x.name === name);
+  for (const r of repos) {
     const open = (await gh.prsForBranch(r.github, branch)).find((p) => p.state === 'OPEN' && (!p.baseRefName || p.baseRefName === r.defaultBranch));
     const pr = open ?? (await gh.prCreate(r.github, {
       base: r.defaultBranch, head: branch, title: oneLine(parent.title, 200),
-      body: featurePrBody({ parent, phases, repo: r.github, order: order.map((n) => def.repos.find((x) => x.name === n).github) }),
+      body: featurePrBody({ parent, phases, repo: r.github, order }),
     }));
     prs.push({ repo: r.github, number: pr.number, url: pr.url, isDraft: !!pr.isDraft, state: 'OPEN', base: r.defaultBranch });
   }

@@ -353,6 +353,13 @@ issue's Overview opens
 with **Phase 2 of 3** and "Part of **#41 Title**" (an accent link to the plan's issue) and that it builds that phase
 only.
 
+A plan built together adds a **Feature branch** block under Phases: the branch in muted mono (wrapping anywhere on
+phones), then a linklist row per repo: the repo's short name in bold, then its PR link (once open; "draft PR #N"
+for a draft) and how it stands with the default branch, separated by the `·` separator: "main merged 12m ago" in
+ink 3 (the exact time on hover), "conflicts with main: being fixed" in red (without "being fixed" when no fix is
+under way), "could not merge main in" in amber (the error on hover), "main not merged in yet", or "deleted: no
+commits of its own" after the merge.
+
 ### Plan document
 The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section
 headings are 13px / 650. Task lists show a 13px square in the control edge colour (green with a white check when

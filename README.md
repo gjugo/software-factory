@@ -195,6 +195,15 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
     branch, listing the phases and their PRs), and the plan's issue becomes an ordinary job in QA: one QA of the whole
     feature, fixes on the feature branch (the guard lets only that issue's own fix session push it), then **Approve and
     merge** squash-merges it all. Try again on it goes back to that QA.
+    While the feature is open, the factory keeps the default branch merged into it, on GitHub (a real merge commit,
+    so later merges stay clean; a repo no phase changed yet is just moved up to the default branch's tip): every 10
+    minutes while the plan is In phases, before each phase build and before the feature's QA, never while it waits in
+    Needs you after a passing QA (that would change what QA tested). A conflict sends the plan's issue to a fix on the
+    feature branch (merge, resolve, run the gates, push), and the phase builds wait meanwhile; still conflicting after
+    that fix, it waits for you, and Try again gets another fix. The Overview's **Feature branch** rows show when the
+    default branch was last merged in, or the conflict. After **Approve and merge**, the feature branch is deleted in
+    each repo where it has no commits of its own (the ones with PRs went with their merge): only that plan's own
+    `factory/feature-…` branch, the one branch the factory deletes on GitHub itself.
   - **Each phase on its own**: each phase opens PRs against the default branch and is tested and merged on its own.
   The plan's issue waits in *In phases* (label `factory:phases`) and closes when every phase is merged; a phase closed without a merge
   puts it in Needs you. Closing the plan's issue (here or on GitHub) closes its open phases with it; their PRs stay open. A dry run builds a phased plan as one issue. Mockups need `OPENAI_API_KEY`: `config.json` → `secretEnv` gives it to planning

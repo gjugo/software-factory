@@ -93,11 +93,39 @@ export function createGithub({ label: labelOf }) {
     },
     closeIssue: (R, n, comment) => gh(['issue', 'close', String(n), '-R', R, '--comment', `${comment}\n\n${FACTORY_MARK}`]),
 
-    /** Pull requests (any state) whose head is `branch`. */
-    prsForBranch: (repo, branch) => json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft']),
+    /**
+     * Pull requests (any state) whose head is `branch` in `repo` itself: `--head` matches a fork's branch of the same
+     * name too, and a fork's PR is never the factory's.
+     */
+    prsForBranch: async (repo, branch) => (await json(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--json', 'number,url,state,isDraft,baseRefName,isCrossRepository'])).filter((p) => !p.isCrossRepository),
     /** OPEN, CLOSED or MERGED. */
     prState: async (repo, n) => (await json(['pr', 'view', String(n), '-R', repo, '--json', 'state'])).state,
-    prView: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,state,isDraft,mergeable,headRefName,headRefOid,statusCheckRollup,title']),
+    prView: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,state,isDraft,mergeable,headRefName,headRefOid,baseRefName,statusCheckRollup,title']),
+    /** Opens a pull request of `head` into `base`; returns { number, url }. */
+    async prCreate(repo, { base, head, title, body, draft = false }) {
+      const url = (await gh(['pr', 'create', '-R', repo, '--base', refName(base), '--head', refName(head), '--title', title, '--body-file', '-', ...(draft ? ['--draft'] : [])], body)).trim().split('\n').pop();
+      return { number: Number(url.split('/').pop()), url };
+    },
+    /** Marks a draft pull request ready for review. */
+    prReady: (repo, n) => gh(['pr', 'ready', String(n), '-R', repo]),
+    /** How many commits `head` has that `base` lacks. */
+    compare: async (repo, base, head) => Number((await json(['api', `repos/${repo}/compare/${refName(base)}...${refName(head)}`])).ahead_by ?? 0),
+    /**
+     * Creates branch `name` at the tip of `from`. One that exists already is left as it is while it has nothing `from`
+     * lacks (made meanwhile: as good as made here); one with commits of its own (left from an earlier attempt) is
+     * refused, not built on.
+     */
+    async createBranch(repo, name, from) {
+      refName(name);
+      const { object } = await json(['api', `repos/${repo}/git/ref/heads/${refName(from)}`]);
+      try {
+        await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha: object.sha });
+      } catch (err) {
+        if (!/Reference already exists/i.test(err.message)) throw err;
+        const ahead = Number((await json(['api', `repos/${repo}/compare/${refName(from)}...${name}`])).ahead_by ?? 0);
+        if (ahead > 0) throw new Error(`${name} exists already with ${ahead} commit${ahead > 1 ? 's' : ''} ${from} lacks: delete it on GitHub if it is left over, then Try again`);
+      }
+    },
     /** What a digest needs to know about a PR. */
     prInfo: (repo, n) => json(['pr', 'view', String(n), '-R', repo, '--json', 'number,url,title,body,author,state,headRefOid,headRefName']),
     /** The PR's whole unified diff (against the merge base, as GitHub shows it). */
@@ -169,6 +197,16 @@ export function createGithub({ label: labelOf }) {
     const commit = JSON.parse(await api('POST', `repos/${R}/git/commits`, { message: 'QA evidence branch (software factory)', tree: tree.sha, parents: [] }));
     await api('POST', `repos/${R}/git/refs`, { ref: `refs/heads/${EVIDENCE_BRANCH}`, sha: commit.sha });
   }
+}
+
+/**
+ * A branch name as it goes into a gh argument or an API path: refused unless it is a plain git ref name (no "..", no
+ * leading "-", nothing a URL or a shell would read as more than a name).
+ */
+export function refName(name) {
+  const s = String(name ?? '');
+  if (!/^[\w][\w./-]*$/.test(s) || s.includes('..') || s.endsWith('/') || s.endsWith('.lock') || s.includes('//')) throw new Error(`not a branch name: ${s.slice(0, 80)}`);
+  return s;
 }
 
 /** green | pending | red | none, from a PR's statusCheckRollup. */

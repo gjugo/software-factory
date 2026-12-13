@@ -490,6 +490,16 @@
   dialog.confirm .dbody p { margin: 0; }
   dialog.confirm ol { margin: 8px 0 0; padding-left: 20px; }
   dialog.confirm .dacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  /* a confirm with a choice to make (approve a phased plan): wider, its options as the open questions' rows */
+  dialog.confirm.choosing { width: min(540px, calc(100vw - 32px)); }
+  dialog.confirm .pq-choices { margin: 12px 0; }
+  dialog.confirm .pq-choice { padding: 12px 14px; }
+  dialog.confirm .mono, .block .mono { overflow-wrap: anywhere; }
+  @media (max-width: 767px) {
+    dialog.confirm.choosing { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: var(--r-lg) var(--r-lg) 0 0; padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); }
+    dialog.confirm.choosing .dacts { flex-direction: column-reverse; }
+    dialog.confirm.choosing .dacts .btn { width: 100%; justify-content: center; }
+  }
   .toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 50; width: min(480px, calc(100vw - 32px)); pointer-events: none; }
   .toast { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; background: var(--text); color: var(--bg); border-radius: var(--r-md); box-shadow: var(--shadow); pointer-events: auto; animation: rise var(--dur-2) var(--ease); }
   .toast.error .icon { color: var(--toast-error); }
@@ -1164,7 +1174,9 @@ const GROUPS = [
 const IN_PROGRESS = GROUPS[0].cols, DONE = GROUPS[2].cols;
 const ATTENTION = ['needs-you', 'plan-review', 'needs-info'];
 const PLANNED = ['planning', 'plan-review']; // an issue on its way to a plan
-const stateOf = (j) => STATES[j.column] || [j.column, ''];
+// a phase of a plan built together lands on its feature branch, not on main: it reads Landed, not Merged
+const LANDED = ['Landed', 'green'];
+const stateOf = (j) => (j.column === 'merged' && j.landed ? LANDED : STATES[j.column] || [j.column, '']);
 const DONE_SHOWN = 5;
 const TERM_LINES = 4000;
 const PREVIEW_BUSY = ['preparing', 'installing', 'starting', 'stopping'];
@@ -1206,6 +1218,10 @@ const pstore = {
 const job = (n) => S?.jobs.find((j) => j.id === String(n));
 /** How an issue is named: #12, or web#12 when the project reads issues from all its repos. */
 const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(j.repo)}#${j.issue}` : `#${j.issue}`);
+/** The feature branch a phase of a plan built together goes to, or null. */
+const featureOfPart = (j) => (j.part ? issueOf(j.repo, j.part.of)?.feature?.branch ?? null : null);
+/** The repos' default branch by name when they share one ("main"), else in words. */
+const defaultBranch = () => { const b = [...new Set((S?.project?.repos || []).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
 const run = (id) => S?.runs.find((r) => r.id === id);
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** A colour token as six-digit hex (Monaco takes nothing else). */
@@ -1270,8 +1286,9 @@ function toast(text, kind = 'info') {
   setTimeout(() => t.remove(), kind === 'error' ? 12000 : 5000);
 }
 
-function ask(title, bodyHtml, okLabel) {
+function ask(title, bodyHtml, okLabel, cls = '') {
   const d = $('confirm');
+  d.className = `confirm${cls ? ` ${cls}` : ''}`;
   $('confirmTitle').textContent = title;
   $('confirmBody').innerHTML = bodyHtml;
   $('confirmOk').textContent = okLabel;
@@ -1605,14 +1622,18 @@ const issueLink = (o, text) => `<button class="linkish" data-act="issue" data-n=
 function phasesSection(j) {
   if (!j.phases?.length) return '';
   const done = j.phases.filter((p) => p.merged).length;
+  const f = j.feature?.branch;
   const items = j.phases.map((p) => {
     const k = p.issue ? issueOf(j.repo, p.issue) : null;
-    const [label, tone] = p.merged ? STATES.merged : k ? stateOf(k) : ['Not filed yet', ''];
+    const [label, tone] = p.merged ? (f ? LANDED : STATES.merged) : k ? stateOf(k) : ['Not filed yet', ''];
     const line = `<span class="muted">${p.n}</span><span class="grow">${esc(p.title)}</span>${p.issue ? `<span class="muted">${esc(k ? ref(k) : `#${p.issue}`)}</span>` : ''}<span class="badge ${tone}">${esc(label)}</span>`;
     return `<li>${k ? issueLink(k, line) : line}</li>`;
   }).join('');
-  return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} merged</span></h3>
-    <p class="hint">Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged; closed before that, its open phases close with it.</p>
+  const hint = f
+    ? `Each phase is its own issue, built from the feature branch <span class="mono">${esc(f)}</span> and landed on it after its own QA, not on ${esc(defaultBranch())}. When all have landed, one pull request per repo brings the whole feature to ${esc(defaultBranch())}: one QA, one Approve and merge. Closed before that, its open phases close with it.`
+    : 'Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged; closed before that, its open phases close with it.';
+  return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} ${f ? 'landed on the feature branch' : 'merged'}</span></h3>
+    <p class="hint">${hint}</p>
     <ul class="linklist gap">${items}</ul></section>`;
 }
 
@@ -1621,8 +1642,10 @@ function partSection(j) {
   if (!a) return '';
   const parent = issueOf(j.repo, a.of);
   const name = parent ? `${esc(ref(parent))} ${esc(parent.title)}` : `#${a.of}`;
+  const f = featureOfPart(j);
+  const lands = f ? ` Built together: its pull requests go to the feature branch <span class="mono">${esc(f)}</span>, ${j.landed ? 'where it has landed' : 'where it lands after its QA'}; the whole feature reaches ${esc(defaultBranch())} later, as one.` : '';
   return `<section class="block"><h3>Phase ${a.n} of ${a.total}</h3>
-    <p class="prose">Part of ${parent ? issueLink(parent, name) : name}. Its approved plan is the design; this issue builds phase ${a.n} only.</p></section>`;
+    <p class="prose">Part of ${parent ? issueLink(parent, name) : name}. Its approved plan is the design; this issue builds phase ${a.n} only.${lands}</p></section>`;
 }
 
 // ---------- the plan ----------
@@ -1640,7 +1663,7 @@ function planTab(j) {
   const reviewing = j.column === 'plan-review' && !j.run;
   const asking = reviewing && p.ask?.length > 0;
   const status = p.approved
-    ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.phases ? `Built in ${j.phases.length} phases, one issue each: see Overview.` : j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
+    ? `Approved ${esc(p.approved.how)} ${when(p.approved.at)}. ${j.phases ? `Built in ${j.phases.length} phases, one issue each${j.feature ? `, together on the feature branch <span class="mono">${esc(j.feature.branch)}</span>` : ''}: see Overview.` : j.column === 'ready' || j.column === 'blocked' ? 'The next free agent builds it.' : ''}`
     : asking ? 'Waiting for you. Answer the open questions below, and select any passage of the plan to ask about it or request a change: the planner writes the next version with all of it. Or Approve to build it as it stands, with the recommended answers.'
     : reviewing ? 'Waiting for you. Select any passage of the plan to ask about it or request a change, then send your review; Revise or Discuss work too. Approve to build it as it stands.' : '';
   const images = p.images?.length ? `<section class="block"><h3>Before and proposed <span class="muted">${p.images.length}</span></h3>
@@ -1813,14 +1836,17 @@ function questionRow(j, q, i) {
   return questionField(q, i, { name: `pq-${domId(j.id)}-${q.id}`, pick: pqPick(j, q), act: 'pq-pick', data: `data-n="${esc(j.id)}" data-q="${esc(q.id)}"`, text: drafts[d] || '', textAttrs: `data-draft="${esc(d)}"` });
 }
 
+/** One option as a radio row (open questions, the approve dialog's choice). label and detailHtml are markup. */
+const choiceRow = ({ name, val, label, detailHtml, rec, checked, attrs = '' }) => `<label class="pq-choice">
+      <input type="radio" name="${name}" value="${val}" ${attrs}${checked ? ' checked' : ''}>
+      <span class="grow"><span class="pq-label">${label}</span>${detailHtml ? `<span class="pq-detail">${detailHtml}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
+
 /**
  * One question answered in place, for the Plan tab and the plan-mode wizard: its options as radios (`act` on each, with
  * `data`), "Let the planner decide", and a box for your own words (`textAttrs` on it).
  */
 function questionField(q, i, { name, pick, act, data, text, textAttrs }) {
-  const choice = (val, label, detail, rec) => `<label class="pq-choice">
-      <input type="radio" name="${name}" value="${val}" data-act-input="${act}" ${data}${pick === val ? ' checked' : ''}>
-      <span class="grow"><span class="pq-label">${label}</span>${detail ? `<span class="pq-detail">${esc(detail)}</span>` : ''}</span>${rec ? '<span class="badge violet">Recommended</span>' : ''}</label>`;
+  const choice = (val, label, detail, rec) => choiceRow({ name, val, label, detailHtml: detail ? esc(detail) : '', rec, checked: pick === val, attrs: `data-act-input="${act}" ${data}` });
   const planner = q.recommended !== null ? `It goes with ${PQ_KEYS[q.recommended]}, the recommendation` : 'It makes the call and says why in the plan';
   const choices = q.options.length ? `<div class="pq-choices" role="radiogroup" aria-labelledby="${name}">
       ${q.options.map((o, c) => choice(c, `<span class="pq-key">${PQ_KEYS[c]}</span>${esc(o.label)}`, o.detail, c === q.recommended)).join('')}
@@ -2499,7 +2525,10 @@ const actions = {
     if (!j) return;
     // A server started before mergePlan existed still serves this page from disk: fall back to the PR list.
     const plan = (j.mergePlan ?? j.prs.map((p) => `${p.repo}#${p.number}`)).map((k) => `<li>${esc(shortRepo(k))}</li>`).join('');
-    if (await ask(`Merge ${ref(j)}?`, `<p>Squash-merges ${plural(j.prs.length, 'pull request')} in this order, then closes the issue. Each must still be mergeable, unchanged since QA and green.</p><ol>${plan}</ol>`, 'Approve and merge')
+    // a phase of a plan built together lands on its feature branch, not on the default branch
+    const f = featureOfPart(j);
+    const what = f ? `Squash-merges ${plural(j.prs.length, 'pull request')} into the feature branch <span class="mono">${esc(f)}</span> in this order, then closes the issue as landed.` : `Squash-merges ${plural(j.prs.length, 'pull request')} in this order, then closes the issue.`;
+    if (await ask(f ? `Land ${ref(j)}?` : `Merge ${ref(j)}?`, `<p>${what} Each must still be mergeable, unchanged since QA and green.</p><ol>${plan}</ol>`, f ? 'Approve and land' : 'Approve and merge')
       && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve`, {}, btn)) toast(`${ref(j)} approved`);
   },
   'send-back-open': (el) => {
@@ -2518,9 +2547,18 @@ const actions = {
   'approve-plan': async (el, btn) => {
     const j = job(el.dataset.n);
     if (!j?.plan) return;
-    const q = j.plan.questions ? `<p>The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
-    if (await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `<p>The next free agent builds it as the plan stands on GitHub now, your edits included.</p>${q}${unsentNotes(j)}`, 'Approve plan')
-      && await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, {}, btn)) { dropPlanNotes(j); toast(`${ref(j)}: plan approved, waiting for a free agent`); }
+    const q = j.plan.questions ? `<p class="gap">The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
+    // a plan of 2+ phases: together on one feature branch (preselected), or each phase on its own as before
+    const n = j.plan.phaseCount || 0;
+    const choice = n > 1 ? `<p>The plan has ${n} phases. How should they reach ${esc(defaultBranch())}?</p>
+      <div class="pq-choices" role="radiogroup" aria-label="How the phases reach the default branch">
+        ${choiceRow({ name: 'apTogether', val: '1', checked: true, rec: true, label: 'Together on a feature branch', detailHtml: `Each phase lands on <span class="mono">${esc(j.plan.featureBranch || 'a feature branch')}</span> after its QA. When all have landed, one QA of the whole feature and one Approve and merge: one squash-merged PR per repo.` })}
+        ${choiceRow({ name: 'apTogether', val: '0', label: 'Each phase on its own', detailHtml: `Each phase merges to ${esc(defaultBranch())} after its QA and your approval, as before.` })}
+      </div>` : '';
+    const next = n > 1 ? 'The next free agent builds phase 1' : 'The next free agent builds it';
+    if (!(await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `${choice}<p>${next} as the plan stands on GitHub now, your edits included.</p>${q}${unsentNotes(j)}`, 'Approve plan', n > 1 ? 'choosing' : ''))) return;
+    const body = n > 1 ? { together: $('confirmBody').querySelector('input[name="apTogether"]:checked')?.value !== '0' } : {};
+    if (await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, body, btn)) { dropPlanNotes(j); toast(`${ref(j)}: plan approved${body.together ? ' to be built together on a feature branch' : ''}, waiting for a free agent`); }
   },
   'revise-open': (el) => {
     const n = el.dataset.n;

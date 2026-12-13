@@ -130,12 +130,15 @@ export function createGithub({ label: labelOf }) {
         if (ahead > 0) throw new Error(`${name} exists already with ${ahead} commit${ahead > 1 ? 's' : ''} ${from} lacks: delete it on GitHub if it is left over, then Try again`);
       }
     },
+    /** The commit at the tip of `branch`. */
+    branchTip: (repo, branch) => tipSha(repo, branch),
     /**
-     * Merges `head` into `base` on GitHub with a real merge commit (POST repos/{r}/merges): 'merged' (201),
-     * 'up-to-date' (204: base has it already) or 'conflict' (409). Anything else throws.
+     * Merges `head` into feature branch `base` on GitHub with a real merge commit (POST repos/{r}/merges): 'merged'
+     * (201), 'up-to-date' (204: base has it already) or 'conflict' (409). Anything else throws. Refuses any other `base`:
+     * the factory changes no other branch on GitHub itself.
      */
     async mergeInto(repo, base, head) {
-      const r = await run('gh', ['api', '-X', 'POST', '-i', `repos/${repo}/merges`, '-f', `base=${refName(base)}`, '-f', `head=${refName(head)}`]);
+      const r = await run('gh', ['api', '-X', 'POST', '-i', `repos/${repo}/merges`, '-f', `base=${featureRef(base)}`, '-f', `head=${refName(head)}`]);
       const status = Number(r.stdout.match(/^HTTP\/\S+ (\d{3})/)?.[1]);
       const result = { 201: 'merged', 204: 'up-to-date', 409: 'conflict' }[status];
       if (!result) throw new Error(`merge ${head} into ${base} in ${repo}: ${status || (r.stderr || r.stdout).trim().split('\n').pop()}`);

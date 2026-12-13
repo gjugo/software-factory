@@ -379,7 +379,8 @@ export function createProject(initialDef, ctx) {
     const available = (name) => active.includes(name) && !busy[name];
     // 1. Finishing work first. A fix goes to the agent who built it, when they can take it; to anyone, when they can't.
     // A fix with no PR finishes work committed only on its developer's machine: anyone else just while they're off.
-    const fix = jobs.find((j) => j.column === 'fixing' && (j.agent === agent || (!available(j.agent) && (j.prs.length > 0 || !active.includes(j.agent)))));
+    // A plan's feature branch is fixed from GitHub (startFix: never a local branch), as a PR's is.
+    const fix = jobs.find((j) => j.column === 'fixing' && (j.agent === agent || (!available(j.agent) && (j.prs.length > 0 || j.feature || !active.includes(j.agent)))));
     if (fix) return () => startFix(fix, agent);
     // 2. QA by someone other than the developer; the developer too, alone or after 10 minutes with nobody else free.
     const qa = jobs.find((j) => j.column === 'qa' && (j.agent !== agent || active.length === 1 || Date.now() - j.updatedAt > 600_000));
@@ -826,7 +827,9 @@ export function createProject(initialDef, ctx) {
    * feature tested once, then approved and merged like any issue.
    */
   async function openFeature(j) {
-    if (opening.has(j.id) || DRY) return;
+    // not beside a sync of its branch: a conflict it finds would send the parent to a fix while its PRs open (a poll
+    // tries again)
+    if (opening.has(j.id) || syncing.has(j.id) || DRY) return;
     opening.add(j.id);
     try {
       const phases = j.phases.map((p) => {
@@ -851,20 +854,22 @@ export function createProject(initialDef, ctx) {
 
   const SYNC_EVERY = 10 * 60_000;
   let syncedAt = 0;
-  const syncing = new Set(); // parents whose feature branches are being synced right now
+  const syncing = new Map(); // parent id → the sync of its feature branches under way right now
 
   /**
    * Merges each repo's default branch into a together-plan's feature branch on GitHub (feature.mjs →
    * syncFeatureBranches). A conflict sends the parent to a fix on the feature branch, once; still conflicting after
    * that fix, it waits for you. Only while the parent is In phases or about to be tested (QA), never beside a session
    * on it (`own`: the QA session whose `before` calls it), and so never while it waits in Needs you after a passing QA:
-   * it would change the heads QA tested (mergeAll still catches a real conflict at approve).
+   * it would change the heads QA tested (mergeAll still catches a real conflict at approve). A call while a sync is
+   * under way waits for that one (a build or QA must not start on a branch it may still change) and gets its outcome.
    * Returns true when it sent the parent to Fixing.
    */
-  async function syncFeature(j, { own = false, log } = {}) {
-    if (!j.feature || !j.phases || DRY || !['phases', 'qa'].includes(j.column) || (j.run && !own) || syncing.has(j.id) || ending.has(j.id)) return false;
-    syncing.add(j.id);
-    try {
+  function syncFeature(j, { own = false, log } = {}) {
+    if (syncing.has(j.id)) return syncing.get(j.id);
+    // not while its PRs are being opened: the feature's QA syncs it before testing
+    if (!j.feature || !j.phases || DRY || !['phases', 'qa'].includes(j.column) || (j.run && !own) || ending.has(j.id) || opening.has(j.id)) return Promise.resolve(false);
+    const sync = (async () => {
       const conflicts = await syncFeatureBranches({ gh, repos: def().repos, feature: j.feature });
       for (const [repo, x] of Object.entries(j.feature.repos)) if (x.syncError) log?.push('error', `✗ could not merge the default branch into ${j.feature.branch} in ${repo}: ${x.syncError}`);
       changed();
@@ -880,9 +885,9 @@ export function createProject(initialDef, ctx) {
       j.branch = j.feature.branch; // the fix works on the feature branch itself (its PRs may not be open yet)
       sendToFix(j, conflictFix(j.feature, conflicts));
       return true;
-    } finally {
-      syncing.delete(j.id);
-    }
+    })().finally(() => syncing.delete(j.id));
+    syncing.set(j.id, sync);
+    return sync;
   }
 
   /** After a poll, every 10 minutes: the together-plans In phases get their default branches merged in. */
@@ -1172,8 +1177,10 @@ export function createProject(initialDef, ctx) {
       plan: Object.fromEntries(def().repos.map((r) => [r.name, withPr.has(r.name) ? { branch: `qa/${job.branch}`, from: `origin/${job.branch}` } : { detach: `origin/${baseOf(job, r)}` }])),
       // A PR that conflicts with its base goes back for a merge before anyone tests it.
       before: async (log) => {
-        // the whole feature is tested with the default branch merged in
-        if (job.feature && job.phases && (await syncFeature(job, { own: true, log }))) return true;
+        // the whole feature is tested with the default branch merged in; sent to a fix, or to you (still conflicting
+        // after a fix), it is not tested
+        const feature = job.feature && job.phases;
+        if (feature && ((await syncFeature(job, { own: true, log })) || job.column !== 'qa')) return true;
         for (const p of job.prs) {
           const v = await gh.prView(p.repo, p.number);
           if (v.mergeable === 'CONFLICTING') {
@@ -1183,7 +1190,9 @@ export function createProject(initialDef, ctx) {
             return true;
           }
         }
-        job.qaHeads = await prHeads(job);
+        // the feature's PRs head its branch, which the sync may have just moved: GitHub can take a moment to move a PR's
+        // head after that, so the branch's own tip is what QA tests
+        job.qaHeads = feature ? Object.fromEntries(await Promise.all(job.prs.map(async (p) => [`${p.repo}#${p.number}`, await gh.branchTip(p.repo, job.branch)]))) : await prHeads(job);
         return false;
       },
       after: (res, report, shots) => afterQa(job, agent, res, report, shots),

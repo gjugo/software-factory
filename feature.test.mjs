@@ -247,8 +247,9 @@ test('gh changes or deletes a branch on GitHub only when it is a feature branch'
 });
 
 test('the fix of a feature branch whose PRs are not open yet works on the branch, opens no PR', () => {
-  const p = { ...parent, branch: FEATURE, prs: [], phases: [{ ...parent.phases[0], merged: true }, parent.phases[1]] };
+  const p = { ...parent, branch: FEATURE, prs: [], phases: [{ ...parent.phases[0], merged: true }, parent.phases[1]], plan: { version: 1, text: 'THE WHOLE PLAN', approved: { at: 1 } } };
   const text = fixTask(p, 'Merge it.', false, null);
+  assert.doesNotMatch(text, /THE WHOLE PLAN/); // its phases build the plan, not this fix
   assert.match(text, /You are fixing the feature branch factory\/feature-16-gift-cards of issue #16/);
   assert.match(text, /1 of 2 have landed on it so far/);
   assert.match(text, /git push origin factory\/feature-16-gift-cards\. Open no pull request\./);

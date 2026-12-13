@@ -106,11 +106,12 @@ export function fixTask(job, why, resumed, parent) {
     featureBlock(job),
     '',
     resumed ? (commentsBlock(job) ? `The issue's comments now (decisions made here override the description):\n\n${commentsBlock(job)}` : '') : issueBlock(job),
-    resumed ? '' : planBlock(job, parent),
+    // the plan is built by its phases' own issues: a fix of the bare branch builds none of it
+    resumed || bare ? '' : planBlock(job, parent),
     '',
     ...(bare ? [] : ['The pull requests:', prList(job), '']),
     bare
-      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. The step of your instructions that opens them does not apply here. Change only what the fix needs: the plan's phases are built as their own issues, so build none of them here. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
       : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
   ]);
 }

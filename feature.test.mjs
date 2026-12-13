@@ -141,6 +141,15 @@ test('a repo the feature branch was never created in (added to the project since
   assert.deepEqual(prs.map((p) => p.repo), ['o/api']);
 });
 
+test('a plan filed before feature.repos was kept has its feature branch in every repo, on every call', async () => {
+  const legacy = { ...parent, feature: { branch: FEATURE, at: 1 } };
+  for (let i = 0; i < 2; i += 1) {
+    const gh = fakeGh({ ahead: { 'o/web': 1, 'o/api': 2 }, open: {} });
+    const prs = await openFeaturePrs({ gh, def, parent: legacy, phases: [] });
+    assert.deepEqual(prs.map((p) => p.repo), ['o/api', 'o/web'], `call ${i + 1}`);
+  }
+});
+
 test("a together-phase's developer reviews, and QA diffs, against the feature branch, not the default branch", () => {
   const FACTORY = path.dirname(fileURLToPath(import.meta.url));
   const dev = rolePrompt(FACTORY, 'dev', featureVars(FEATURE));

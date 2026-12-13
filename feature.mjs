@@ -120,11 +120,12 @@ const hasFeature = (parent, r) => !parent.feature.repos || !!parent.feature.repo
 export async function openFeaturePrs({ gh, def, parent, phases, draft = false }) {
   const branch = parent.feature.branch;
   const ahead = [];
-  parent.feature.repos ??= {};
+  // before anything is recorded: a plan with no feature.repos (filed before they were) has the branch in every repo
   const compared = def.repos.filter((r) => hasFeature(parent, r));
   const counts = await Promise.all(compared.map((r) => gh.compare(r.github, r.defaultBranch, branch)));
   compared.forEach((r, i) => {
-    parent.feature.repos[r.github] = { ...parent.feature.repos[r.github], ahead: counts[i] };
+    // recorded only where feature.repos is kept: an entry without `created` would read as a repo without the branch
+    if (parent.feature.repos) parent.feature.repos[r.github] = { ...parent.feature.repos[r.github], ahead: counts[i] };
     if (counts[i] > 0) ahead.push(r);
   });
   const repos = mergeOrder(def).map((n) => repoBy(def, n)).filter((r) => ahead.includes(r));

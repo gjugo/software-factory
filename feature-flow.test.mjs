@@ -309,3 +309,68 @@ test('a fix sent back while the last phase was landing goes to QA with the whole
   await until(() => job(16).column === 'qa');
   assert.deepEqual(fake.called('prReady').map((c) => c.slice(1)), [['o/web', 90]]);
 });
+
+test('a fix In phases that pushed only to a repo with no draft yet goes back to In phases, and that repo gets its draft', async () => {
+  const book = prBook();
+  const ahead = { 'o/web': 2, 'o/api': 0 };
+  const { p, fake, job, route } = await filed({ prView: (repo, n) => (n === 7 ? view()() : { headRefOid: 'unchanged' }), compare: (repo) => ahead[repo], ...book.answers });
+  await route('POST /api/jobs/:n/approve', 17);
+  await until(() => job(16).prs.length);
+  assert.deepEqual(job(16).prs.map((x) => x.repo), ['o/web']);
+  route('POST /api/jobs/:n/send-back', 16, { note: 'The API answers 500' });
+  p.machines.prepare = async () => {
+    ahead['o/api'] = 1; // the fix pushed to the feature branch in o/api only: o/web's draft head is unchanged
+    throw new Error('no machine in a test');
+  };
+  p.machines.release = async () => undefined;
+  p.pickWork('ana')();
+  await until(() => job(16).column !== 'fixing' && !job(16).run);
+  assert.equal(job(16).column, 'phases', job(16).why);
+  await until(() => job(16).prs.length === 2);
+  assert.deepEqual(fake.called('prCreate').map((c) => [c[1], c[2].draft]), [['o/web', true], ['o/api', true]]);
+});
+
+test('send-back on the plan waits while its feature PRs are being opened or marked ready', async () => {
+  const book = prBook();
+  const held = [];
+  let hold = false;
+  const count = (repo) => (repo === 'o/web' ? 2 : 0);
+  const compare = (repo) => (hold ? new Promise((r) => held.push(() => r(count(repo)))) : count(repo));
+  const { p, job, route } = await filed({ prView: view(), compare, ...book.answers });
+  await route('POST /api/jobs/:n/approve', 17);
+  await until(() => job(16).prs.length);
+  hold = true;
+  landPhase18(p);
+  await p.poll(); // the last landing: the drafts are being marked ready
+  assert.throws(() => route('POST /api/jobs/:n/send-back', 16, { note: 'x' }), /being opened/);
+  hold = false;
+  for (const go of held) go();
+  await until(() => job(16).column === 'qa');
+});
+
+test("a phase landing during the plan's fix is not taken for the fix's own push", async () => {
+  for (const [extra, column] of [[1, 'needs-you'], [2, 'phases']]) {
+    const book = prBook();
+    let head = 0;
+    const { p, job, route } = await filed({
+      prView: (repo, n) => (n === 7 ? view()() : { headRefOid: `h${(head += 1)}` }),
+      compare: (repo, base) => (base.startsWith('h') ? extra : repo === 'o/web' ? 2 : 0), // h…: the draft's head before the fix
+      ...book.answers,
+    });
+    await route('POST /api/jobs/:n/approve', 17);
+    await until(() => job(16).prs.length);
+    route('POST /api/jobs/:n/send-back', 16, { note: 'fix it' });
+    const parent = p.routeContext('/api/jobs/:n', ['16'])[0];
+    p.machines.prepare = async () => {
+      // phase 18 (a PR in o/web) lands while the fix runs: one squash commit on the draft's head
+      Object.assign(p.routeContext('/api/jobs/:n', ['18'])[0], { column: 'merged', landed: { branch: FEATURE, at: 1 }, prs: [{ repo: 'o/web', number: 8, url: 'u8', state: 'MERGED' }] });
+      parent.phases[1].merged = true;
+      throw new Error('no machine in a test');
+    };
+    p.machines.release = async () => undefined;
+    p.pickWork('ana')();
+    await until(() => !job(16).run && job(16).column !== 'fixing');
+    assert.equal(job(16).column === 'needs-you' ? 'needs-you' : 'phases', column, `${extra} commit(s): ${job(16).why}`);
+    if (column === 'needs-you') assert.match(job(16).why, /pushed nothing/);
+  }
+});

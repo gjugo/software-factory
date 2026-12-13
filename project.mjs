@@ -10,7 +10,7 @@ import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
 import { createExplorer } from './explore.mjs';
-import { allLanded, approveTogether, baseCheck, baseOf as featureBaseOf, createFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal } from './feature.mjs';
+import { allLanded, approveTogether, builtTogether, baseCheck, baseOf as featureBaseOf, createFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
@@ -822,6 +822,7 @@ export function createProject(initialDef, ctx) {
   }
 
   const opening = new Set(); // parents whose feature PRs are being opened right now
+  const reopen = new Set(); // …and asked for again meanwhile (a fix pushed, the last phase landed): once more after it
   const DRAFT_RETRY_MS = 10 * 60_000; // a failed draft is tried again after this, not on every poll
 
   /**
@@ -832,7 +833,9 @@ export function createProject(initialDef, ctx) {
    * found, never opened twice.
    */
   async function openFeature(j) {
-    if (opening.has(j.id) || DRY) return;
+    if (DRY) return;
+    // the call in progress may have compared before what asked again: it runs once more when it ends
+    if (opening.has(j.id)) return void reopen.add(j.id);
     const draft = !allLanded(j);
     opening.add(j.id);
     try {
@@ -874,6 +877,7 @@ export function createProject(initialDef, ctx) {
       if (j.column === 'phases') needsYou(j, `every phase landed on ${j.feature.branch}, but its pull requests could not be opened: ${oneLine(err.message, 200)}. Try again opens the rest`);
     } finally {
       opening.delete(j.id);
+      if (reopen.delete(j.id) && j.column === 'phases') void openFeature(j);
     }
   }
 
@@ -929,7 +933,8 @@ export function createProject(initialDef, ctx) {
     if (!res.ok && res.error === 'timeout') job.timeouts = (job.timeouts ?? 0) + 1;
     if (res.error === 'stopped by you') return; // the stop already put it in Needs you
     const ended = res.error ? ` (${res.error})` : '';
-    const pushed = kind === 'fix' && Object.entries(await prHeads(job)).some(([k, head]) => head !== before[k]);
+    const heads = kind === 'fix' ? await prHeads(job) : {};
+    const pushed = kind === 'fix' && (await fixMoved(job, before, heads));
     if (kind === 'fix' && job.resumed && !res.ok && !res.text && !pushed) {
       job.devSession = null; // the session couldn't be resumed: a fresh one takes over
       return move(job, 'fixing', 'resuming the session failed; a fresh session takes over');
@@ -950,8 +955,9 @@ export function createProject(initialDef, ctx) {
     // a plan built together, its phases still open: its PRs are the factory's drafts, and the fix goes back to In phases
     const inPhases = featureInPhases(job);
     if (!DRY && (report?.done === false || (!inPhases && job.prs.some((p) => p.isDraft)))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
-    // a review send-back may only have run checks that changed nothing
-    if (kind === 'fix' && !pushed && job.fixKind !== 'review') return needsYou(job, 'the fix session pushed nothing');
+    // a review send-back may only have run checks that changed nothing; a fix In phases may have pushed only to a repo
+    // with no draft yet (the factory opens it next)
+    if (kind === 'fix' && !pushed && job.fixKind !== 'review' && !(inPhases && (await featureGrew(job)))) return needsYou(job, 'the fix session pushed nothing');
     // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
     const gate = reviewGate(job, kind);
     if (gate) job.reviewMissing = gate.missing;
@@ -970,6 +976,29 @@ export function createProject(initialDef, ctx) {
     if (inPhases) return fixedInPhases(job);
     move(job, 'qa', kind === 'fix' ? 'fixed; waiting for QA' : 'PRs open; waiting for QA');
     startDigest(job); // alongside QA: ready by the time it reaches Needs you
+  }
+
+  /**
+   * Whether a fix moved its PRs' heads. On a plan built together a phase landing during the fix moves them too (one
+   * squash commit each): there a head counts only when it gained more commits than the phases that landed in its repo.
+   */
+  async function fixMoved(job, before, heads) {
+    const moved = job.prs.filter((p) => heads[refOf(p)] && before[refOf(p)] && heads[refOf(p)] !== before[refOf(p)]);
+    const since = builtTogether(job) && job.fixLanded ? job.phases.filter((p) => p.merged && !job.fixLanded.includes(p.issue)) : [];
+    if (!since.length) return Object.entries(heads).some(([k, head]) => head !== before[k]);
+    for (const p of moved) {
+      const landings = since.filter((x) => phaseJob(job, x)?.prs?.some((q) => q.repo === p.repo)).length;
+      if ((await gh.compare(p.repo, before[refOf(p)], heads[refOf(p)])) > landings) return true;
+    }
+    return false;
+  }
+
+  /** A plan built together: a repo with no PR yet whose feature branch is further ahead than last counted (a fix pushed there). */
+  async function featureGrew(j) {
+    const withPr = new Set(j.prs.map((p) => p.repo));
+    const repos = def().repos.filter((r) => !withPr.has(r.github) && j.feature.repos?.[r.github]?.created);
+    const counts = await Promise.all(repos.map((r) => gh.compare(r.github, r.defaultBranch, j.feature.branch)));
+    return repos.some((r, i) => counts[i] > (j.feature.repos[r.github].ahead ?? 0));
   }
 
   /**
@@ -1137,6 +1166,8 @@ export function createProject(initialDef, ctx) {
       plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: `origin/${job.branch}`, keep: !job.prs.some((p) => p.repo === r.github), owner: job.agent }])),
       before: async () => {
         job.prHeads = await prHeads(job);
+        // a plan built together: the phases landed when its fix starts (one landing meanwhile moves the heads too)
+        if (builtTogether(job)) job.fixLanded = job.phases.filter((p) => p.merged).map((p) => p.issue);
         return false;
       },
       after: (res, report) => afterDev(job, agent, res, report, 'fix'),
@@ -1723,6 +1754,8 @@ export function createProject(initialDef, ctx) {
     'POST /api/jobs/:n/send-back': (b, job) => {
       const refused = sendBackRefusal(job);
       if (refused) throw new Error(refused);
+      // its feature PRs being opened or marked ready: the fix would end on PRs whose state the job doesn't hold yet
+      if (opening.has(job.id)) throw new Error("its feature's pull requests are being opened: try again in a moment");
       const last = job.qa?.report?.problems?.map((p) => `- ${p.repo ?? ''}: ${p.what}`).join('\n');
       sendToFix(job, `The manager's note: ${b.note || '(none)'}${last ? `\n\nQA's last problems:\n${last}` : ''}`);
     },

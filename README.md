@@ -135,6 +135,7 @@ The run setup (`project.json` → `runtime`, every field optional):
 | `db` | `{ kind: "postgres-docker", container, user, source, dev, test }`: each machine gets a copy of your local `source` database and an empty test database; the `dev`/`test` name templates must contain `{{agent}}` |
 | `localFiles` | `[{ repo, path, from? }]`: gitignored config copied once per machine, from your checkout or `from` |
 | `forbiddenHosts` | regular expressions for the project's staging and production, tried on a command's arguments and on each host in them; the guard blocks requests there |
+| `gates` | `[{ repo, name, run, cwd?, minutes? }]`: the tests the factory runs itself before QA (see QA below), each from its repo's folder (`cwd`: a subfolder), at most `minutes` (default 30); a command that asks nothing, exits non-zero on a failure and needs no running app |
 | `e2e`, `notes` | what agents are told about E2E, and anything else they should know (also in the side-by-side `CLAUDE.md`) |
 | `testAccounts` | a hint that accounts exist; the accounts themselves are in `projects/<slug>/test-accounts.json` (chmod 600, shaped like `test-accounts.example.json`), read by agents only through `bin/account.mjs` |
 
@@ -227,6 +228,12 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   security notes). A confirmed Critical/High finding introduced by the change fails QA. The report goes on the issue
   and on every PR (images on the orphan `factory-qa-evidence` branch of the issue's repo, so they render in private
   repos). The project's QA brief says what matters there.
+  With `gates` in the run setup the factory runs them first (`gates.mjs`), with no agent session, on QA's checkout:
+  the install steps, then the gates of the repos the change touched, their output in the session's terminal. A gate
+  that fails is run once more (passing then, it is marked flaky). A red gate goes straight back to the developer with
+  its output, as a failed QA round, and no QA session starts; green, QA's task has the results and QA doesn't run
+  them again, nor does the developer at the end of the build (it runs the tests of what it changed). A QA retry on
+  the same commits doesn't run them again. The issue's QA tab shows them.
 - **Images in issues** are downloaded with `gh`'s token before each session and handed to the agent as files.
 - **Fix**: a failed QA round goes back to the agent who built it, resuming its session. A conflict with the default
   branch goes back the same way before anyone tests.
@@ -437,6 +444,7 @@ as a read-only code explorer, for learning how the code works and how its langua
 | `projects.mjs` | the project definition and run setup: validation, layout, ports, env templates, merge order (`projects.test.mjs`) |
 | `machines.mjs` | agents' machines: clones, worktrees (side by side or nested), local files, databases, stopping a stack (`machines.test.mjs`) |
 | `preview.mjs` | the preview: an issue's PR branches running on the project's preview machine |
+| `gates.mjs` | the run setup's gates, run by the factory before QA (`gates.test.mjs`) |
 | `terminal.mjs` | one Claude Code session in a pseudo-terminal, its hooks and activity log |
 | `github.mjs` | every `gh` call |
 | `landed.mjs` | the PRs an issue's title names, and whether its work was merged by hand (`landed.test.mjs`) |

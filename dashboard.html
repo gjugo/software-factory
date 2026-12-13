@@ -1222,7 +1222,7 @@ const ref = (j) => (S?.project?.issues?.mode === 'all' && j.repo ? `${shortRepo(
 /** The feature branch a phase of a plan built together goes to, or null. */
 const featureOfPart = (j) => (j.part ? issueOf(j.repo, j.part.of)?.feature?.branch ?? null : null);
 /** The repos' default branch by name when they share one ("main"), else in words. */
-const defaultBranch = () => { const b = [...new Set((S?.project?.repos || []).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
+const defaultBranch = (github) => { const b = [...new Set((S?.project?.repos || []).filter((r) => !github || r.github === github).map((r) => r.defaultBranch))]; return b.length === 1 ? b[0] : 'the default branch'; };
 const run = (id) => S?.runs.find((r) => r.id === id);
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** A colour token as six-digit hex (Monaco takes nothing else). */
@@ -1648,7 +1648,7 @@ function featureSection(j) {
   const repos = Object.entries(f.repos || {});
   if (!repos.length) return '';
   const rows = repos.map(([github, x]) => {
-    const def = (S?.project?.repos || []).find((r) => r.github === github)?.defaultBranch || 'the default branch';
+    const def = defaultBranch(github);
     const pr = j.prs.find((p) => p.repo === github);
     const sync = x.deleted ? '<span class="muted">deleted: no commits of its own</span>'
       : x.conflict ? `<span class="bad">conflicts with ${esc(def)}${j.column === 'fixing' ? ': being fixed' : ''}</span>`

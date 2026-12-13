@@ -48,6 +48,8 @@ export function createGithub({ label: labelOf }) {
   const L = () => (typeof labelOf === 'function' ? labelOf() : labelOf);
   const gh = (args, input) => must('gh', args, { input });
   const json = async (args) => JSON.parse(await gh(args));
+  /** The commit at the tip of `branch`. */
+  const tipSha = async (repo, branch) => (await json(['api', `repos/${repo}/git/ref/heads/${refName(branch)}`])).object.sha;
   const api = (method, path, body) => gh(['api', '-X', method, path, ...(body ? ['--input', '-'] : [])], body ? JSON.stringify(body) : undefined);
   const evidenceBranch = new Map(); // repo → its evidence branch's check, once per server run
 
@@ -119,9 +121,9 @@ export function createGithub({ label: labelOf }) {
      */
     async createBranch(repo, name, from) {
       refName(name);
-      const { object } = await json(['api', `repos/${repo}/git/ref/heads/${refName(from)}`]);
+      const sha = await tipSha(repo, from);
       try {
-        await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha: object.sha });
+        await api('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${name}`, sha });
       } catch (err) {
         if (!/Reference already exists/i.test(err.message)) throw err;
         const ahead = Number((await json(['api', `repos/${repo}/compare/${refName(from)}...${name}`])).ahead_by ?? 0);
@@ -144,8 +146,7 @@ export function createGithub({ label: labelOf }) {
      * without force). For a feature branch with nothing of its own, where a merge commit would be its only commit.
      */
     async fastForward(repo, name, from) {
-      const { object } = await json(['api', `repos/${repo}/git/ref/heads/${refName(from)}`]);
-      await api('PATCH', `repos/${repo}/git/refs/heads/${featureRef(name)}`, { sha: object.sha, force: false });
+      await api('PATCH', `repos/${repo}/git/refs/heads/${featureRef(name)}`, { sha: await tipSha(repo, from), force: false });
     },
     /** Deletes a feature branch. Refuses any other name: this is the only branch the factory deletes on GitHub itself. */
     deleteBranch: (repo, name) => api('DELETE', `repos/${repo}/git/refs/heads/${featureRef(name)}`),

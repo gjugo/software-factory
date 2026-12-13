@@ -1324,7 +1324,7 @@ export function createProject(initialDef, ctx) {
    * ever the parent's own branch (feature.branch); a failure is only reported: the merge is done.
    */
   async function cleanFeature(job) {
-    const { deleted, failed } = await deleteEmptyFeatureBranches({ gh, repos: def().repos, feature: job.feature }).catch((err) => ({ deleted: [], failed: [oneLine(err.message, 160)] }));
+    const { deleted, failed } = await deleteEmptyFeatureBranches({ gh, repos: def().repos, feature: job.feature });
     for (const r of deleted) job.feature.repos[r].deleted = Date.now();
     if (deleted.length) activity(`${ref(job)}: deleted ${job.feature.branch} in ${deleted.join(', ')} (no commits of its own)`);
     if (failed.length) activity(`${ref(job)}: could not delete ${job.feature.branch}: ${failed.join('; ')}`);

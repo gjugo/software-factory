@@ -149,17 +149,16 @@ export async function syncFeatureBranches({ gh, repos, feature, now = Date.now()
   for (const r of repos) {
     const rec = feature.repos?.[r.github];
     if (!rec?.created) continue;
+    delete rec.syncError;
     try {
       if ((await gh.compare(r.github, r.defaultBranch, feature.branch)) === 0) await gh.fastForward(r.github, feature.branch, r.defaultBranch);
       else if ((await gh.mergeInto(r.github, feature.branch, r.defaultBranch)) === 'conflict') {
         rec.conflict ??= { at: now };
-        delete rec.syncError;
         conflicts.push(r);
         continue;
       }
       rec.syncedAt = now;
       delete rec.conflict;
-      delete rec.syncError;
     } catch (err) {
       rec.syncError = oneLine(err.message, 200);
     }

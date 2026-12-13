@@ -76,7 +76,7 @@ export function featureBlock(job) {
     return `This is the feature branch ${f} of the plan on this issue, while its phases are still being built: ${landed} of ${job.phases.length} have landed on it so far, each built and tested as its own issue. It has no pull requests yet: the factory opens them when every phase has landed. A fix commits on ${f} itself and pushes it (git push origin ${f}); it opens no pull request.`;
   }
   const phases = job.phases.map((p) => `#${p.issue} (phase ${p.n}, ${p.title})`).join(', ');
-  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases was built and tested as its own issue and landed on the feature branch ${job.feature.branch} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${job.feature.branch} itself and pushes it (git push origin ${job.feature.branch}): there are no phase branches any more.`;
+  return `This is the whole feature of the plan on this issue, not one phase: each of its ${job.phases.length} phases was built and tested as its own issue and landed on the feature branch ${f} (${phases}). The pull requests below bring that branch into each repo's default branch. A fix commits on ${f} itself and pushes it (git push origin ${f}): there are no phase branches any more.`;
 }
 
 export function buildTask(job, parent) {
@@ -108,7 +108,7 @@ export function fixTask(job, why, resumed, parent) {
     resumed ? (commentsBlock(job) ? `The issue's comments now (decisions made here override the description):\n\n${commentsBlock(job)}` : '') : issueBlock(job),
     resumed ? '' : planBlock(job, parent),
     '',
-    ...(job.prs.length ? ['The pull requests:', prList(job), ''] : []),
+    ...(bare ? [] : ['The pull requests:', prList(job), '']),
     bare
       ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
       : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,

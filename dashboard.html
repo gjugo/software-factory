@@ -67,6 +67,7 @@
   .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .icon.sm { width: 14px; height: 14px; }
   .mono { font-family: var(--mono); font-size: var(--fs-sm); }
+  .wrap { overflow-wrap: anywhere; }
   .muted { color: var(--text-3); }
   .strong { font-weight: 600; } .normal { font-weight: 500; }
   .gap { margin-top: 8px; } .gap-lg { margin-top: 12px; } .gap-xs { margin: 2px 0 8px; } .gap-below { margin-bottom: 14px; }
@@ -1611,7 +1612,7 @@ function overviewTab(j) {
   const d = j.digest;
   const changes = j.prs.length ? `<section class="block"><h3>Changes ${d?.status === 'ready' ? `<span class="muted">${plural(d.groups, 'group')}</span>` : d?.status === 'running' ? '<span class="working">summarising…</span>' : ''}</h3>
     <p class="hint">The diff grouped by what each part does, with why and how, before you approve.</p><p class="gap"><button class="btn sm" data-act="tab" data-tab="changes">Read the changes ${icon('chev', 'sm')}</button></p></section>` : '';
-  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${plan}${previewSection(j)}${prs}${runs}`;
+  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${featureSection(j)}${plan}${previewSection(j)}${prs}${runs}`;
 }
 
 // ---------- a plan built in phases: the plan's issue lists them, each phase names its plan ----------
@@ -1635,6 +1636,31 @@ function phasesSection(j) {
   return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} ${f ? 'landed on the feature branch' : 'merged'}</span></h3>
     <p class="hint">${hint}</p>
     <ul class="linklist gap">${items}</ul></section>`;
+}
+
+/**
+ * A plan built together: its feature branch, a row per repo with its pull request (once open) and how it stands with
+ * the default branch, which the factory merges in while it is open (every 10 minutes, and before each build and QA).
+ */
+function featureSection(j) {
+  const f = j.feature;
+  if (!f?.branch || !j.phases) return '';
+  const repos = Object.entries(f.repos || {});
+  if (!repos.length) return '';
+  const rows = repos.map(([github, x]) => {
+    const def = (S?.project?.repos || []).find((r) => r.github === github)?.defaultBranch || 'the default branch';
+    const pr = j.prs.find((p) => p.repo === github);
+    const sync = x.deleted ? '<span class="muted">deleted: no commits of its own</span>'
+      : x.conflict ? `<span class="bad">conflicts with ${esc(def)}${j.column === 'fixing' ? ': being fixed' : ''}</span>`
+      : x.syncError ? `<span class="warn" title="${esc(x.syncError)}">could not merge ${esc(def)} in</span>`
+      : x.syncedAt ? `<span class="muted" title="${esc(when(x.syncedAt))}">${esc(def)} merged ${ago(x.syncedAt)} ago</span>`
+      : `<span class="muted">${esc(def)} not merged in yet</span>`;
+    const link = pr ? `<a href="${esc(pr.url)}" target="_blank" rel="noopener">${pr.isDraft ? 'draft ' : ''}PR #${pr.number}</a>` : '';
+    return `<li><strong>${esc(shortRepo(github))}</strong><span class="grow">${sep([link, sync])}</span></li>`;
+  }).join('');
+  return `<section class="block"><h3>Feature branch</h3>
+    <p class="mono muted wrap" style="margin:0">${esc(f.branch)}</p>
+    <ul class="linklist gap">${rows}</ul></section>`;
 }
 
 function partSection(j) {

@@ -10,7 +10,7 @@ import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
 import { createExplorer } from './explore.mjs';
-import { approveTogether, baseCheck, baseOf as featureBaseOf, createFeatureBranches, featureBranch, featureReport, featureVars, openFeaturePrs, phaseFeature } from './feature.mjs';
+import { approveTogether, baseCheck, baseOf as featureBaseOf, conflictFix, createFeatureBranches, deleteEmptyFeatureBranches, featureBranch, featureReport, featureVars, openFeaturePrs, phaseFeature, syncFeatureBranches } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
 import { createMachines } from './machines.mjs';
@@ -288,6 +288,7 @@ export function createProject(initialDef, ctx) {
       for (const j of Object.values(state.jobs)) if (['merged', 'closed'].includes(j.column) && Date.now() - j.updatedAt > 7 * 86_400_000) delete state.jobs[j.id];
       health = { ...health, lastPoll: Date.now(), pollError: '' };
       void checkLanded();
+      syncFeatures();
     } catch (err) {
       health = { ...health, pollError: oneLine(err.message, 300) };
     } finally {
@@ -390,7 +391,8 @@ export function createProject(initialDef, ctx) {
     // 4. New work: issues others wait for first, then the oldest.
     const waitedOn = (j) => Object.values(state.jobs).filter((o) => o.repo === j.repo && o.waitsFor?.includes(j.issue)).length;
     // An issue that asks for a plan is never built without an approved one, whichever way it reached Ready.
-    const ready = jobs.filter((j) => j.column === 'ready' && (!wantsPlan(j) || j.plan?.approved)).sort((a, b) => waitedOn(b) - waitedOn(a) || a.createdAt - b.createdAt || a.issue - b.issue)[0];
+    // a together-phase waits while its feature branch is being fixed: it would build on a branch about to change
+    const ready = jobs.filter((j) => j.column === 'ready' && (!wantsPlan(j) || j.plan?.approved) && !(featureOf(j) && parentOf(j)?.column === 'fixing')).sort((a, b) => waitedOn(b) - waitedOn(a) || a.createdAt - b.createdAt || a.issue - b.issue)[0];
     if (ready) return () => startBuild(ready, agent);
     return null;
   }
@@ -847,6 +849,51 @@ export function createProject(initialDef, ctx) {
     }
   }
 
+  const SYNC_EVERY = 10 * 60_000;
+  let syncedAt = 0;
+  const syncing = new Set(); // parents whose feature branches are being synced right now
+
+  /**
+   * Merges each repo's default branch into a together-plan's feature branch on GitHub (feature.mjs →
+   * syncFeatureBranches). A conflict sends the parent to a fix on the feature branch, once; still conflicting after
+   * that fix, it waits for you. Only while the parent is In phases or about to be tested (QA), never beside a session
+   * on it (`own`: the QA session whose `before` calls it), and so never while it waits in Needs you after a passing QA:
+   * it would change the heads QA tested (mergeAll still catches a real conflict at approve).
+   * Returns true when it sent the parent to Fixing.
+   */
+  async function syncFeature(j, { own = false, log } = {}) {
+    if (!j.feature || !j.phases || DRY || !['phases', 'qa'].includes(j.column) || (j.run && !own) || syncing.has(j.id) || ending.has(j.id)) return false;
+    syncing.add(j.id);
+    try {
+      const conflicts = await syncFeatureBranches({ gh, repos: def().repos, feature: j.feature });
+      for (const [repo, x] of Object.entries(j.feature.repos)) if (x.syncError) log?.push('error', `✗ could not merge the default branch into ${j.feature.branch} in ${repo}: ${x.syncError}`);
+      changed();
+      if (!conflicts.length || done(j) || !['phases', 'qa'].includes(j.column)) return false;
+      const names = conflicts.map((r) => r.github).join(', ');
+      log?.push('system', `${j.feature.branch} conflicts with the default branch in ${names}: back to a fix first`);
+      const recs = conflicts.map((r) => j.feature.repos[r.github].conflict);
+      if (recs.every((c) => c.sent)) {
+        needsYou(j, `${j.feature.branch} still conflicts with the default branch in ${names}, after a fix: resolve it on GitHub, or Try again for another fix`);
+        return false;
+      }
+      for (const c of recs) c.sent = Date.now();
+      j.branch = j.feature.branch; // the fix works on the feature branch itself (its PRs may not be open yet)
+      sendToFix(j, conflictFix(j.feature, conflicts));
+      return true;
+    } finally {
+      syncing.delete(j.id);
+    }
+  }
+
+  /** After a poll, every 10 minutes: the together-plans In phases get their default branches merged in. */
+  function syncFeatures() {
+    if (removed || Date.now() - syncedAt < SYNC_EVERY) return;
+    syncedAt = Date.now();
+    for (const j of Object.values(state.jobs)) {
+      if (j.feature && j.column === 'phases') syncFeature(j).catch((err) => console.error(`${SLUG} ${ref(j)}: could not sync its feature branch: ${oneLine(err.message)}`));
+    }
+  }
+
   /**
    * A plan's issue closed before every phase merged (by you, here or on GitHub): its open phases close with it, their
    * sessions stopped. Their pull requests stay open: the factory merges and closes no PR. Called where it closes, once:
@@ -875,6 +922,15 @@ export function createProject(initialDef, ctx) {
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job, parentOf(job)),
       plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: `origin/${baseOf(job, r)}` }])),
+      // a together-phase builds on a feature branch with the default branch merged in; one that conflicts is fixed first
+      before: async (log) => {
+        const parent = featureOf(job) && parentOf(job);
+        if (!parent) return false;
+        await syncFeature(parent, { log });
+        if (parent.column !== 'fixing') return false;
+        move(job, 'ready', `waits: ${parent.feature.branch} is being fixed`);
+        return true;
+      },
       after: (res, report) => afterDev(job, agent, res, report, 'build'),
     });
   }
@@ -903,6 +959,12 @@ export function createProject(initialDef, ctx) {
     if (kind === 'fix' && job.resumed && !res.ok && !res.text && !pushed) {
       job.devSession = null; // the session couldn't be resumed: a fresh one takes over
       return move(job, 'fixing', 'resuming the session failed; a fresh session takes over');
+    }
+    // A fix on a together-plan's feature branch before its PRs are open (the default branch merged in): back to its
+    // phases. The next sync checks the merge; followPhases opens the PRs if every phase has landed meanwhile.
+    if (job.feature && job.phases && (!job.prs.length || job.phases.some((p) => !p.merged))) {
+      move(job, 'phases', `fixed on ${job.feature.branch}: back to its phases`);
+      return followPhases(job);
     }
 
     if (!job.prs.length) {
@@ -1086,10 +1148,11 @@ export function createProject(initialDef, ctx) {
     move(job, 'fixing', `${agent} is fixing it${job.resumed ? ' (same session)' : ''}`);
     launch({
       kind: 'fix', role: 'dev', template: 'dev', agent, job, resume: job.resumed ? job.devSession : undefined,
-      prompt: (job.prs.length ? fixTask : continueTask)(job, job.fixWhy, job.resumed, parentOf(job)),
+      // a plan's feature branch (job.feature) is fixed on the branch itself, with or without its PRs
+      prompt: (job.prs.length || job.feature ? fixTask : continueTask)(job, job.fixWhy, job.resumed, parentOf(job)),
       // A repo with no PR yet: its work may be only the local branch, so that is checked out as it is (from the
       // developer's machine, when someone else takes it over).
-      plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: `origin/${job.branch}`, keep: !job.prs.some((p) => p.repo === r.github), owner: job.agent }])),
+      plan: Object.fromEntries(def().repos.map((r) => [r.name, { branch: job.branch, from: `origin/${job.branch}`, keep: !job.feature && !job.prs.some((p) => p.repo === r.github), owner: job.agent }])),
       before: async () => {
         job.prHeads = await prHeads(job);
         return false;
@@ -1109,6 +1172,8 @@ export function createProject(initialDef, ctx) {
       plan: Object.fromEntries(def().repos.map((r) => [r.name, withPr.has(r.name) ? { branch: `qa/${job.branch}`, from: `origin/${job.branch}` } : { detach: `origin/${baseOf(job, r)}` }])),
       // A PR that conflicts with its base goes back for a merge before anyone tests it.
       before: async (log) => {
+        // the whole feature is tested with the default branch merged in
+        if (job.feature && job.phases && (await syncFeature(job, { own: true, log }))) return true;
         for (const p of job.prs) {
           const v = await gh.prView(p.repo, p.number);
           if (v.mergeable === 'CONFLICTING') {
@@ -1246,10 +1311,23 @@ export function createProject(initialDef, ctx) {
       activity(`${feature ? `landed ${key} on ${feature}` : `merged ${key}`}`);
     }
     const urls = job.prs.map((p) => p.url).join(', ');
+    if (job.feature && job.phases) await cleanFeature(job);
     if (!feature) return finish(job, 'merged', `Merged by the software factory after QA and the manager's approval: ${urls}`, 'merged and closed');
     job.landed = { branch: feature, at: Date.now() };
     const parent = parentOf(job);
     await finish(job, 'merged', `Landed on \`${feature}\` (not on the default branch yet) by the software factory after QA: ${urls}. The whole feature reaches the default branch with ${parent ? `#${parent.issue}` : 'its plan'}, once every phase has landed.`, `landed on ${feature}`);
+  }
+
+  /**
+   * A together-plan's feature merged into the default branches: its feature branch goes in each repo where it has
+   * nothing of its own (no phase changed that repo). The ones with PRs went with their merge (--delete-branch). Only
+   * ever the parent's own branch (feature.branch); a failure is only reported: the merge is done.
+   */
+  async function cleanFeature(job) {
+    const { deleted, failed } = await deleteEmptyFeatureBranches({ gh, repos: def().repos, feature: job.feature }).catch((err) => ({ deleted: [], failed: [oneLine(err.message, 160)] }));
+    for (const r of deleted) job.feature.repos[r].deleted = Date.now();
+    if (deleted.length) activity(`${ref(job)}: deleted ${job.feature.branch} in ${deleted.join(', ')} (no commits of its own)`);
+    if (failed.length) activity(`${ref(job)}: could not delete ${job.feature.branch}: ${failed.join('; ')}`);
   }
 
   /** A together-phase passed QA: it lands on the feature branch now, or waits where mergeAll's gates put it. */
@@ -1686,11 +1764,14 @@ export function createProject(initialDef, ctx) {
     'POST /api/jobs/:n/retry': async (b, job) => {
       if (job.run) throw new Error('a session is running');
       if (job.phases) {
+        // a conflict with the default branch that one fix didn't solve gets another fix on the next sync
+        for (const x of Object.values(job.feature?.repos ?? {})) delete x.conflict;
         // the feature's PRs are open: they are what is tested (QA of the whole feature)
         if (job.feature && job.prs.length) return move(job, 'qa', 'the whole feature again, at your request');
         // a plan built in phases is never built itself: filing the rest, or waiting for them again
         move(job, 'phases', 'its phases again, at your request');
-        return followPhases(job);
+        followPhases(job);
+        return void syncFeature(job).catch((err) => activity(`${ref(job)}: could not sync its feature branch: ${oneLine(err.message, 160)}`));
       }
       if (job.prs.length) return move(job, 'qa', 'again, at your request');
       if (wantsPlan(job) && !job.plan?.approved) {

@@ -258,7 +258,7 @@ Every size is a token: `--fs-2xs` 10.5, `--fs-xs` 11.5, `--fs-sm` 12, `--fs-md` 
 
 A full-height app grid: top bar (48px), agent strip, attention queue, then a split of list (300–380px), detail (fluid) and an optional side panel (360px by default). Panes scroll independently; the body does not.
 
-- **Side panel width:** while docked and open, its left edge is a resize grip (an 8px `col-resize` strip, `role="separator"`, focusable, *Drag to resize, double-click to reset*) that shows a 2px accent line on hover, focus and drag; the Learn column's grip is the same `.grip`. Dragging (pointer capture, `col-resize` cursor and no text selection meanwhile) or ←/→ on the focused grip (16px, Shift 64px) widens it from 360px up to what leaves the detail 480px; a narrower window clamps it again without forgetting the chosen width, double-click resets to 360px, and the width is remembered in this browser (closing and reopening the panel keeps it). The floating sheet below 1280px and over the Code view has no grip.
+- **Side panel width:** while docked and open, its left edge is the same resize `.grip` as Learn's (an 8px `col-resize` strip, a focusable separator with a 2px accent line on hover, focus and drag). Drag it, or use ←/→ on it (Shift for bigger steps), from 360px up to what leaves the detail 480px; double-click resets, and the width is remembered in this browser through reloads and closing the panel. The floating sheet below 1280px and over the Code view has no grip.
 
 - **Attention queue:** the "Your turn" group sits above the split, capped at 30vh, and is not repeated in the list. Empty, it collapses to one calm line with a green check.
 - **Pipeline list:** grouped In progress / Waiting to start / Done (last 5) on the second surface layer.

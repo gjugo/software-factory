@@ -422,9 +422,8 @@
   /* side panel */
   .side { --side-w: var(--side-dock-w, 360px); position: relative; width: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
   .app.panel-open .side { width: var(--side-w); }
-  .side > * { min-width: var(--side-w); }
+  .side > :not(.grip) { min-width: var(--side-w); }
   /* drag the docked panel's left edge to widen it (the width is remembered); no grip while it is closed or floats */
-  .side > .side-grip { left: 0; min-width: 0; }
   .side-grip::after { left: 0; }
   .app:not(.panel-open) .side-grip, .app.side-float .side-grip { display: none; }
   .side-head .tabs { margin: 0; border: 0; flex: 1; }
@@ -780,14 +779,14 @@
   .cv-edit > .placeholder { position: absolute; inset: 0; height: auto; background: var(--surface); }
   .cv-learn { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--line); background: var(--surface); }
   /* a column's resize grip (Learn's and the side panel's left edge): an accent line on hover, focus and drag */
-  .grip { position: absolute; top: 0; bottom: 0; width: 8px; z-index: 5; cursor: col-resize; touch-action: none; }
+  .grip { position: absolute; top: 0; bottom: 0; left: 0; width: 8px; z-index: 5; cursor: col-resize; touch-action: none; }
   .grip::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--dur-1); }
   .grip:hover::after, .grip:focus-visible::after, .resizing .grip::after { background: var(--accent); }
   .grip:focus-visible { outline: none; }
   .resizing { cursor: col-resize; user-select: none; }
   /* drag the Learn column's left edge to widen it (wide screens only; the width is remembered) */
   .cv-grip { left: -4px; }
-  .code-view.resizing .cv-edit { pointer-events: none; }
+  .resizing .cv-edit { pointer-events: none; }
   .cv-learn-head { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 6px; border-bottom: 1px solid var(--line); }
   .cv-learn-head .tabs { margin: 0; border: 0; flex: 1; min-width: 0; }
   .cv-learn-head .tab { height: 40px; padding: 0 8px; }
@@ -2462,13 +2461,13 @@ function renderSide() {
 }
 
 /**
- * A column resized by dragging the grip on its left edge (pointer capture; `resizing` on `drag`, default `el`, meanwhile),
+ * A column resized by dragging the grip on its left edge (pointer capture; `resizing` on the body meanwhile),
  * or with ←/→ on the focused grip (16px, Shift 64px). The width goes to the CSS property `prop` on `el`, clamped to
  * `bounds()` ([min, max]; min wins when the window is too small) and saved under `key` in this browser; double-click
  * resets to `def`.
  * `fit()` clamps the saved width again without overwriting it (on window resize, and when the column comes back).
  */
-function resizer({ grip, el, drag = el, prop, key, def, bounds, active, onSet }) {
+function resizer({ grip, el, prop, key, def, bounds, active, onSet }) {
   const set = (w, save = true) => {
     const [min, max] = bounds();
     w = Math.round(Math.max(min, Math.min(max, w)));
@@ -2485,17 +2484,17 @@ function resizer({ grip, el, drag = el, prop, key, def, bounds, active, onSet })
     if (e.button !== 0) return;
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
-    drag.classList.add('resizing');
+    document.body.classList.add('resizing');
     const right = grip.parentElement.getBoundingClientRect().right;
     const move = (ev) => set(right - ev.clientX, false);
     const up = () => {
-      grip.removeEventListener('pointermove', move);
-      drag.classList.remove('resizing');
+      for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) grip.removeEventListener(t, f);
+      document.body.classList.remove('resizing');
       set(current());
     };
     grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up, { once: true });
-    grip.addEventListener('pointercancel', up, { once: true });
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
   });
   grip.addEventListener('dblclick', () => set(def));
   grip.addEventListener('keydown', (e) => {
@@ -2518,7 +2517,7 @@ function setPanel(open, remember = true) {
   $('app').classList.toggle('side-float', !docked());
   $('panelBtn').setAttribute('aria-expanded', open);
   if (remember && docked()) store.set('factory.panel', open ? '1' : '0'); // a floating sheet's open/closed isn't a preference
-  if (open && docked()) sideW.fit(); // the window may have narrowed while the panel was closed or floating
+  sideW.fit(); // when it docks open: the window may have narrowed while the panel was closed or floating
   if (open && S) renderSide();
 }
 const panelPref = () => docked() && store.get('factory.panel') !== '0';
@@ -2526,7 +2525,7 @@ WIDE.addEventListener('change', () => setPanel(panelPref(), false));
 // The docked panel's width: dragged by its left edge, from 360px up to what leaves the centre column 480px.
 const SIDE_W = 360;
 const sideW = resizer({
-  grip: $('sideGrip'), el: $('side'), drag: $('app'), prop: '--side-dock-w', key: 'factory.sideW', def: SIDE_W,
+  grip: $('sideGrip'), el: $('side'), prop: '--side-dock-w', key: 'factory.sideW', def: SIDE_W,
   bounds: () => [SIDE_W, $('list').parentElement.clientWidth - $('list').offsetWidth - 480],
   active: () => docked() && $('app').classList.contains('panel-open'),
 });

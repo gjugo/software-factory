@@ -388,11 +388,12 @@ async function handleRequest(req, res) {
       return send(200, handleHook(m[1], await readJson(req)));
     }
     // A job id may hold a dot: "<repo name>-<n>" when issues come from every repo, and repo names may have dots.
-    m = url.pathname.match(/^\/api\/evidence\/([\w.-]+)\/(round-\d+|plan-v\d+)\/([\w-]+\.(md|png|jpe?g|webp))$/);
+    // chat: the images the manager attached in the chat, copied when the CEO filed the issue with them
+    m = url.pathname.match(/^\/api\/evidence\/([\w.-]+)\/(round-\d+|plan-v\d+|chat)\/([\w-]+\.(md|png|jpe?g|gif|webp))$/);
     if (req.method === 'GET' && m) {
       const file = p?.evidenceFile(m[1], m[2], m[3]);
       if (!file) return send(404, { error: 'not found' });
-      const type = { md: 'text/markdown; charset=utf-8', png: 'image/png', webp: 'image/webp' }[m[4]] ?? 'image/jpeg';
+      const type = { md: 'text/markdown; charset=utf-8', png: 'image/png', gif: 'image/gif', webp: 'image/webp' }[m[4]] ?? 'image/jpeg';
       return send(200, fs.readFileSync(file), type);
     }
     // The manager's chat attachments (chatfiles.mjs): only a file listed on a message still in the chat. Nothing is

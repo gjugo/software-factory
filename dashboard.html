@@ -1628,7 +1628,10 @@ function overviewTab(j) {
     <p class="hint">The diff grouped by what each part does, with why and how, before you approve.</p><p class="gap"><button class="btn sm" data-act="tab" data-tab="changes">Read the changes ${icon('chev', 'sm')}</button></p></section>` : '';
   // a plan built together: what landed, then trying it, before the plan itself
   const tryIt = featureParent(j) ? `${featureSection(j)}${previewSection(j)}${plan}` : `${plan}${previewSection(j)}`;
-  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${tryIt}${prs}${runs}`;
+  // the images the manager attached in the chat it was filed from (the server's copies in evidence/<id>/chat)
+  const attached = j.attachments?.length ? `<section class="block"><h3>Attached in the chat <span class="muted">${j.attachments.length}</span></h3>
+    ${shotsHtml(j.id, j.attachments.map((a) => ({ folder: 'chat', name: String(a.file).split('/').pop(), caption: a.name })))}</section>` : '';
+  return `${qa}${changes}${partSection(j)}${phasesSection(j)}${tryIt}${attached}${prs}${runs}`;
 }
 
 // ---------- a plan built in phases: the plan's issue lists them, each phase names its plan ----------

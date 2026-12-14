@@ -462,9 +462,9 @@
   .fchip { display: inline-flex; align-items: center; gap: 6px; height: 32px; max-width: 100%; padding: 0 2px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-sm); }
   .fchip > img, .fchip > .icon { flex: none; width: 28px; height: 28px; border-radius: var(--r-xs); object-fit: cover; }
   .fchip > .icon { padding: 5px; color: var(--text-3); }
-  .fchip .name { min-width: 0; max-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
-  .fchip .size { flex: none; font-size: var(--fs-xs); color: var(--text-3); }
-  .fchip .btn.icon-only { width: 24px; min-height: 24px; }
+  .fchip .name, .att-file .name { min-width: 0; max-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+  .fchip .size, .att-file .size { flex: none; font-size: var(--fs-xs); color: var(--text-3); }
+  .fchip .btn.sm { width: 26px; }
   .ceo-err { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 8px; color: var(--red); font-size: var(--fs-sm); text-wrap: pretty; }
   .ceo-err:empty { display: none; }
   .ceo-err .icon { flex: none; margin-top: 1px; }
@@ -474,8 +474,6 @@
   .att-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .att-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 10px 0 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: var(--fs-sm); text-decoration: none; }
   .att-file:hover { background: var(--hover); }
-  .att-file .name { min-width: 0; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .att-file .size { flex: none; font-size: var(--fs-xs); color: var(--text-3); }
   .att-img:focus-visible, .att-file:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .msg .who .badge { height: 16px; margin-right: 6px; padding: 0 6px; font-size: var(--fs-2xs); vertical-align: 1px; }
   .intake { margin: -4px 0 14px auto; max-width: 92%; padding: 11px 13px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
@@ -1303,10 +1301,17 @@ function switchProject(slug, hash = '') {
 }
 
 /** `fail` shows an error: a toast, unless the caller has its own place for it (the CEO composer's error line). */
+/** A button waiting for the server: disabled and marked busy, or back to normal. */
+function busy(btn, on) {
+  if (!btn?.isConnected && !on) return;
+  btn.disabled = on;
+  if (on) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy');
+}
+
 async function post(url, body = {}, btn, fail = (text) => toast(text, 'error')) {
   const key = btn && actKey(btn);
   if (key) inflight.add(key);
-  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+  if (btn) busy(btn, true);
   try {
     const res = await api(url, body);
     const out = await res.json().catch(() => ({}));
@@ -1318,7 +1323,7 @@ async function post(url, body = {}, btn, fail = (text) => toast(text, 'error')) 
     return null;
   } finally {
     if (key) inflight.delete(key);
-    if (btn?.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    busy(btn, false);
   }
 }
 
@@ -2495,8 +2500,7 @@ const ATTACH_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'txt', 'md', 'json', 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
 const MAX_ATTACH = 10;
 const MAX_ATTACH_BYTES = 20 * 1024 * 1024;
-let ceoFiles = []; // { n, name, file, url (an image's object URL) }
-let ceoFileN = 0;  // the next chip's key
+let ceoFiles = []; // { file, url: an image's object URL }
 let pastedN = 0;   // pasted-1.png, pasted-2.png, …
 let ceoSending = false;
 
@@ -2526,26 +2530,25 @@ function attachProblem(name, size, count, total) {
   return '';
 }
 
-/** Adds files (a FileList or array of [file, name]); the ones that break a rule stay out, and the first reason shows. */
+/** Adds files; the ones that break a rule stay out, and the first reason shows. */
 function addCeoFiles(list) {
   if (ceoSending) return;
   let problem = '';
-  for (const entry of list) {
-    const [file, name] = Array.isArray(entry) ? entry : [entry, entry.name];
-    const total = ceoFiles.reduce((s, f) => s + f.file.size, 0);
-    const why = attachProblem(name, file.size, ceoFiles.length, total);
+  let total = ceoFiles.reduce((s, f) => s + f.file.size, 0);
+  for (const file of list) {
+    const why = attachProblem(file.name, file.size, ceoFiles.length, total);
     if (why) { problem ||= why; continue; }
-    ceoFiles.push({ n: ceoFileN++, name, file, url: IMAGE_EXT.test(name) ? URL.createObjectURL(file) : null });
+    total += file.size;
+    ceoFiles.push({ file, url: IMAGE_EXT.test(file.name) ? URL.createObjectURL(file) : null });
   }
   ceoError(problem);
   renderCeoFiles();
 }
 
-function removeCeoFile(n) {
-  const f = ceoFiles.find((x) => x.n === n);
+function removeCeoFile(i) {
+  const [f] = ceoFiles.splice(i, 1);
   if (!f) return;
   if (f.url) URL.revokeObjectURL(f.url);
-  ceoFiles = ceoFiles.filter((x) => x !== f);
   ceoError('');
   renderCeoFiles();
   $('ceoText').focus();
@@ -2561,7 +2564,7 @@ function renderCeoFiles() {
   const box = $('ceoFiles');
   box.hidden = !ceoFiles.length;
   box.setAttribute('aria-disabled', String(ceoSending));
-  box.innerHTML = ceoFiles.map((f) => `<span class="fchip">${f.url ? `<img src="${esc(f.url)}" alt="">` : icon('file')}<span class="name" title="${esc(f.name)}">${esc(f.name)}</span><span class="size">${fileSize(f.file.size)}</span><button type="button" class="btn ghost icon-only" data-act="ceo-unattach" data-n="${f.n}" aria-label="Remove ${esc(f.name)}" ${ceoSending ? 'disabled' : ''}>${icon('x', 'sm')}</button></span>`).join('');
+  box.innerHTML = ceoFiles.map(({ file, url }, i) => `<span class="fchip">${url ? `<img src="${esc(url)}" alt="">` : icon('file')}<span class="name" title="${esc(file.name)}">${esc(file.name)}</span><span class="size">${fileSize(file.size)}</span><button type="button" class="btn ghost icon-only sm" data-act="ceo-unattach" data-n="${i}" aria-label="Remove ${esc(file.name)}" ${ceoSending ? 'disabled' : ''}>${icon('x', 'sm')}</button></span>`).join('');
   document.querySelector('[data-act="ceo-attach"]').disabled = ceoSending;
 }
 
@@ -2584,7 +2587,7 @@ $('ceoText').addEventListener('paste', (e) => {
   const images = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
   if (!images.length) return;
   e.preventDefault();
-  addCeoFiles(images.map((f) => [f, `pasted-${++pastedN}.${({ 'image/jpeg': 'jpg', 'image/svg+xml': 'svg' })[f.type] ?? f.type.slice(6)}`]));
+  addCeoFiles(images.map((f) => new File([f], `pasted-${++pastedN}.${({ 'image/jpeg': 'jpg', 'image/svg+xml': 'svg' })[f.type] ?? f.type.slice(6)}`, { type: f.type })));
 });
 // Files dragged over the composer: a dashed outline, then a drop attaches them. dragenter/leave fire per child, so count.
 {
@@ -2878,11 +2881,11 @@ const actions = {
     ceoSending = true;
     ceoError('');
     renderCeoFiles();
-    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); } // while the files are read, before post takes over
+    if (btn) busy(btn, true); // while the files are read, before post takes over
     try {
       let files;
       try {
-        files = ceoFiles.length ? await Promise.all(ceoFiles.map(async (f) => ({ name: f.name, data: await base64(f.file) }))) : undefined;
+        files = ceoFiles.length ? await Promise.all(ceoFiles.map(async ({ file }) => ({ name: file.name, data: await base64(file) }))) : undefined;
       } catch {
         return ceoError('A file could not be read: remove it and attach it again.');
       }
@@ -2894,12 +2897,12 @@ const actions = {
       }
     } finally {
       ceoSending = false;
-      if (btn?.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+      busy(btn, false);
       renderCeoFiles();
     }
   },
-  'ceo-attach': () => { if (!ceoSending) $('ceoPick').click(); },
-  'ceo-unattach': (el) => { if (!ceoSending) removeCeoFile(Number(el.dataset.n)); },
+  'ceo-attach': () => $('ceoPick').click(),
+  'ceo-unattach': (el) => removeCeoFile(Number(el.dataset.n)),
 };
 
 // ---------- changes: a PR's diff grouped and explained (digest.mjs) ----------

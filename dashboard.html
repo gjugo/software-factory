@@ -205,8 +205,11 @@
      above it); text keeps a reading width, centred */
   .app.issue-full .detail { position: fixed; inset: 0; z-index: 25; }
   @media (min-width: 768px) {
-    .app.issue-full .detail { --full-inset: max(24px, calc((100% - 1240px) / 2)); }
+    /* the pane is the container, so the inset is the same wherever it is used (100% would be each box's parent) */
+    .app.issue-full .detail { container-type: inline-size; --full-inset: max(24px, calc((100cqw - 1240px) / 2)); }
     .app.issue-full :is(.detail-head, .detail-body, .termbar, .say, .ro-note) { padding-left: var(--full-inset); padding-right: var(--full-inset); }
+    /* the plan's review bar still bleeds to the pane's edges */
+    .app.issue-full .pr-bar { margin-left: calc(-1 * var(--full-inset)); margin-right: calc(-1 * var(--full-inset)); padding-left: var(--full-inset); padding-right: var(--full-inset); }
   }
   /* a phone's issue view already fills the screen: full screen gives the tab more room by folding the header to the
      title (one line) and the actions */
@@ -1448,7 +1451,10 @@ function onRoute() {
   }
   if (route.kind === 'home') fromHome = false;
   if (route.kind === 'issue') issueTab = route.tab || 'overview';
-  if (route.kind !== 'issue' || route.n !== prev.n) sendBackOpen = reviseOpen = null;
+  if (route.kind !== 'issue' || route.n !== prev.n) {
+    sendBackOpen = reviseOpen = null;
+    issueFull = false; // full screen ends with its issue
+  }
   $('app').classList.toggle('view-detail', route.kind !== 'home');
   $('app').classList.toggle('code-mode', route.kind === 'code');
   if (route.kind !== 'code') hideSelBar();

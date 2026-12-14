@@ -1614,7 +1614,6 @@ function setIssueFull(on) {
   renderDetail();
   if (keep?.el.isConnected) body.scrollTop += keep.el.getBoundingClientRect().top - body.getBoundingClientRect().top - keep.off;
   document.querySelector('#detailHead [data-act="issue-full"]')?.focus({ preventScroll: true });
-  placeSelAsk(); // a floating Ask follows its selection to where the reflow put it
 }
 
 /** The first block whose top edge shows in a scrolled pane, and how far below the pane's top it sits. */
@@ -5413,7 +5412,9 @@ document.addEventListener('selectionchange', () => {
     placeSelAsk();
   }, 120);
 });
-document.addEventListener('scroll', () => { if (selPick && !selFrame) selFrame = requestAnimationFrame(() => { selFrame = 0; placeSelAsk(); }); }, true);
+const followSel = () => { if (selPick && !selFrame) selFrame = requestAnimationFrame(() => { selFrame = 0; placeSelAsk(); }); };
+document.addEventListener('scroll', followSel, true);
+new ResizeObserver(followSel).observe($('detailBody')); // full screen, the panel opening: the text reflows under the Ask
 addEventListener('resize', () => { popSize.clear(); placeSelAsk(); });
 // side by side, a drag stays in the column it starts in: the other column can't be selected meanwhile. The cellIndex
 // filter in pickedCode still decides what is asked about (a selection extended with the keyboard ignores this).

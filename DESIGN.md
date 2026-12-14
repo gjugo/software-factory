@@ -256,7 +256,9 @@ Every size is a token: `--fs-2xs` 10.5, `--fs-xs` 11.5, `--fs-sm` 12, `--fs-md` 
 
 ## Layout
 
-A full-height app grid: top bar (48px), agent strip, attention queue, then a split of list (300–380px), detail (fluid) and an optional side panel (360px). Panes scroll independently; the body does not. An open issue can take the whole page in full screen (see Issue full screen).
+A full-height app grid: top bar (48px), agent strip, attention queue, then a split of list (300–380px), detail (fluid) and an optional side panel (360px by default). Panes scroll independently; the body does not. An open issue can take the whole page in full screen (see Issue full screen).
+
+- **Side panel width:** while docked and open, its left edge is the same resize `.grip` as Learn's (an 8px `col-resize` strip, a focusable separator with a 2px accent line on hover, focus and drag). Drag it, or use ←/→ on it (Shift for bigger steps), from 360px up to what leaves the detail 480px; double-click resets, and the width is remembered in this browser through reloads and closing the panel. The floating sheet below 1280px and over the Code view has no grip.
 
 - **Attention queue:** the "Your turn" group sits above the split, capped at 30vh, and is not repeated in the list. Empty, it collapses to one calm line with a green check.
 - **Pipeline list:** grouped In progress / Waiting to start / Done (last 5) on the second surface layer.
@@ -264,7 +266,7 @@ A full-height app grid: top bar (48px), agent strip, attention queue, then a spl
 - **Spacing:** a 2/4px base stepping 4, 8, 12, 16, 24 (with 6, 10, 14, 20 inside components). Panes pad 16px (top bar, queue) and 24px (detail); list rows 8px 10px.
 - **Tap targets:** controls are 30px tall, 40px on coarse pointers (small buttons 26px / 34px).
 
-**At 1279px and below** the side panel stops taking a column and becomes an overlay sheet from the right (380px), sliding in with a shadow.
+**At 1279px and below** the side panel stops taking a column and becomes an overlay sheet from the right (380px, not resizable), sliding in with a shadow.
 
 **At 767px and below** the layout shows one view at a time: the page scrolls, the top bar sticks, cost and timestamps hide (moved into the overflow menu), queue actions wrap to a full-width row of equal buttons, the detail becomes a full-screen view sliding in from the right with a back crumb and safe-area padding, the side panel goes full width, screenshots fall to two columns, and the body steps up to 14px.
 

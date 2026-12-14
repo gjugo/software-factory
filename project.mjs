@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statuslineCommand } from './terminal.mjs';
+import { chatFile, checkFiles, pruneChatFiles, storeFiles } from './chatfiles.mjs';
 import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
@@ -39,6 +40,7 @@ export function createProject(initialDef, ctx) {
   const def = () => project.def;
   const SLUG = initialDef.slug;
   const STATE_FILE = path.join(project.dir, 'state.json');
+  const CHAT_FILES = path.join(project.dir, 'chat-files'); // the manager's attachments (chatfiles.mjs)
   const dirs = { evidence: path.join(project.dir, 'evidence'), audits: path.join(project.dir, 'audits'), digests: path.join(project.dir, 'digests') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const machines = createMachines({ project, home: HOME, factoryDir: FACTORY });
@@ -57,6 +59,8 @@ export function createProject(initialDef, ctx) {
   let state = { jobs: {}, chat: [], ceo: { lastRun: 0, failedAt: 0 }, audits: [], pendingAudit: false, activity: [], costUsd: 0, pids: {}, setup: null };
   if (fs.existsSync(STATE_FILE)) state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) };
   recoverAfterRestart();
+  // a crash between storing a message's files and saving the state leaves a folder no message names
+  pruneChat();
   let dirty = false;
   let removed = false; // killAll: the project is being taken off the factory
 
@@ -1665,6 +1669,7 @@ export function createProject(initialDef, ctx) {
     if (Number.isInteger(report.workers)) ctx.setWorkers(report.workers, `${def().name}'s CEO`);
     state.chat.push({ from: 'ceo', at: Date.now(), text: report.message || res.text.replace(/```json[\s\S]*```/, '').trim() });
     state.chat = recentChat(state.chat, 80);
+    pruneChat();
   }
 
   // ---------- security audit ----------
@@ -1797,11 +1802,13 @@ export function createProject(initialDef, ctx) {
     },
     'POST /api/ceo': (b) => {
       const text = String(b.text ?? '').trim();
-      if (!text) throw new Error('empty message');
+      const files = checkFiles(b.files); // before anything is written: a refused message stores nothing
+      if (!text && !files.length) throw new Error('empty message');
       if (text.length > MAX_REQUEST) throw new Error(`the message is longer than ${MAX_REQUEST} characters`);
+      const id = crypto.randomUUID();
+      const stored = files.length ? { files: storeFiles(CHAT_FILES, id, files) } : {};
       // Plan mode: the CEO drafts questions instead of filing issues, and the answers become an issue with a plan first.
-      const mode = b.mode === 'plan' ? { id: crypto.randomUUID(), mode: 'plan' } : {};
-      state.chat.push({ ...mode, from: 'manager', at: Date.now(), text, handled: false });
+      state.chat.push({ id, ...(b.mode === 'plan' && { mode: 'plan' }), from: 'manager', at: Date.now(), text, handled: false, ...stored });
     },
     'POST /api/ceo/intake': async (b) => {
       const c = planMsg(b);
@@ -2029,6 +2036,15 @@ export function createProject(initialDef, ctx) {
     return fs.existsSync(file) ? file : null;
   }
 
+  /** Deletes the attachments of messages no longer in the chat; a failure is an activity line, never a crash. */
+  function pruneChat() {
+    try {
+      pruneChatFiles(CHAT_FILES, state.chat);
+    } catch (err) {
+      activity(`✗ could not delete old chat attachments: ${oneLine(err.message, 120)}`);
+    }
+  }
+
   /**
    * The project leaves the factory: kill its sessions; the server waits for them, then saves and moves the folder. A
    * session's after step (GitHub comments, labels, evidence files) is skipped from here on, since it would run against
@@ -2055,6 +2071,8 @@ export function createProject(initialDef, ctx) {
       return { id: r.id, log: r.log, end: (ok) => { Object.assign(r, { endedAt: Date.now(), ok }); r.log.close(); ctx.trimRuns(); changed(); } };
     },
     digestView, openPrList, fileAt,
+    /** A stored attachment of a message still in the chat (chatfiles.mjs), or null. */
+    chatFile: (id, file) => chatFile(CHAT_FILES, state.chat, id, file),
     // The Code view's reads (explore.mjs): GET path → its JSON body, from the query (URLSearchParams).
     codeGets: {
       '/api/code/tree': (q) => explorer.tree(q.has('fresh')),

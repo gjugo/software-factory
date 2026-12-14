@@ -2582,8 +2582,10 @@ function attachmentRow(c) {
 }
 
 $('ceoPick').addEventListener('change', (e) => { addCeoFiles([...e.target.files]); e.target.value = ''; });
-// An image pasted into the box joins the files; text pastes as always.
+// An image pasted into the box joins the files; text pastes as always. Office and spreadsheet copies carry a picture
+// of the text beside the text itself: those paste as text.
 $('ceoText').addEventListener('paste', (e) => {
+  if ([...(e.clipboardData?.types ?? [])].includes('text/plain')) return;
   const images = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
   if (!images.length) return;
   e.preventDefault();
@@ -2891,8 +2893,8 @@ const actions = {
       }
       // a 400 keeps the text and the chips, and its error shows in the composer, not in a toast
       if (await post('/api/ceo', { text: t, mode: ceoMode, files }, btn, ceoError)) {
-        $('ceoText').value = '';
-        store.set('factory.ceoDraft', '');
+        // the box stays editable while the files upload: keep what was typed after Send
+        if ($('ceoText').value.trim() === t) { $('ceoText').value = ''; store.set('factory.ceoDraft', ''); }
         clearCeoFiles();
       }
     } finally {

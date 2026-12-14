@@ -161,6 +161,19 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   few questions, each with options and its recommendation; a wizard under your message takes them one at a time
   (your answers are kept in the browser until you file or discard them), and **File for planning** files an issue
   labelled `factory:plan` with your request and answers, which goes straight to a planner.
+
+  **Attachments.** In Chat and Plan mode a message can carry files: the paperclip, a drop on the composer, or an
+  image pasted into the box. They show as chips you can remove before sending, and as thumbnails and chips under the
+  message afterwards (each opens in a new tab). Up to 10 files and 20 MB in all per message, of these types only:
+  png, jpg, gif, webp, txt, md, json, csv, log, pdf. The server checks that the content matches the name (no SVG, HTML
+  or archives) and refuses the whole message otherwise; the error shows in the composer. Pending chips are not kept
+  across a reload. Files live in `projects/<slug>/chat-files/<message id>/` under generated names, are served back
+  only while their message is in the kept chat (the last 80 messages, and a plan request until it is filed or
+  dropped), and are deleted when it leaves. The CEO reads them before it decides. Only images reach GitHub: the ones
+  the CEO ties to an issue it files (every image of a plan request goes into its issue) are uploaded to the issue
+  repo's evidence branch and linked in the body, which is public on a public repo; text files and PDFs are never
+  uploaded, only quoted briefly or summarised, and the filed body is redacted. A screenshot can still show personal
+  data: what you attach is what may be published.
 - **Plan** (`agents/planner.md`), for bigger issues: at triage the CEO decides whether an issue needs a plan first
   (several parts or screens, a new data model or API, real design choices) and puts `factory:plan` on it, with its
   reason on the dashboard; a fix or a well-specified change goes straight to an agent. Your labels come first:
@@ -464,4 +477,4 @@ as a read-only code explorer, for learning how the code works and how its langua
 
 Runtime, all in `~/.software-factory/`: `state.json` (pause, workers, activity), `logs/` and `runs/` (every session),
 `projects/<slug>/` (`project.json`, `state.json`, `brief.md`, `security.md`, `security-baseline.md`,
-`test-accounts.json`, `tours.json`, `evidence/`, `digests/`, `digest-src/`, `code-src/`, `explore/`, `audits/`, `machines/`), `removed/`, `server.log`.
+`test-accounts.json`, `tours.json`, `chat-files/`, `evidence/`, `digests/`, `digest-src/`, `code-src/`, `explore/`, `audits/`, `machines/`), `removed/`, `server.log`.

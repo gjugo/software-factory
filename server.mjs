@@ -22,6 +22,7 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { servedType } from './chatfiles.mjs';
 import { handleHook } from './terminal.mjs';
 import { createGithub } from './github.mjs';
 import { createGate, lanAddresses, lanToken, LOOPBACK } from './lan.mjs';
@@ -387,12 +388,29 @@ async function handleRequest(req, res) {
       return send(200, handleHook(m[1], await readJson(req)));
     }
     // A job id may hold a dot: "<repo name>-<n>" when issues come from every repo, and repo names may have dots.
-    m = url.pathname.match(/^\/api\/evidence\/([\w.-]+)\/(round-\d+|plan-v\d+)\/([\w-]+\.(md|png|jpe?g|webp))$/);
+    // chat: the images the manager attached in the chat, copied when the CEO filed the issue with them
+    m = url.pathname.match(/^\/api\/evidence\/([\w.-]+)\/(round-\d+|plan-v\d+|chat)\/([\w-]+\.(md|png|jpe?g|gif|webp))$/);
     if (req.method === 'GET' && m) {
       const file = p?.evidenceFile(m[1], m[2], m[3]);
       if (!file) return send(404, { error: 'not found' });
-      const type = { md: 'text/markdown; charset=utf-8', png: 'image/png', webp: 'image/webp' }[m[4]] ?? 'image/jpeg';
+      const type = { md: 'text/markdown; charset=utf-8', png: 'image/png', gif: 'image/gif', webp: 'image/webp' }[m[4]] ?? 'image/jpeg';
       return send(200, fs.readFileSync(file), type);
+    }
+    // The manager's chat attachments (chatfiles.mjs): only a file listed on a message still in the chat. Nothing is
+    // sniffed or run: text of every kind goes out as plain text, in a sandbox, and a PDF downloads.
+    m = url.pathname.match(/^\/api\/chat-files\/([0-9a-f-]{36})\/(\d{2}\.(png|jpg|gif|webp|txt|md|json|csv|log|pdf))$/);
+    if (req.method === 'GET' && m) {
+      const file = p?.chatFile(m[1], m[2]);
+      if (!file) return send(404, { error: 'not found' });
+      // read before writeHead: a read that throws after it would make the catch's send() throw ERR_HTTP_HEADERS_SENT
+      const bytes = fs.readFileSync(file);
+      return res.writeHead(200, {
+        'content-type': servedType(m[2]),
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': 'sandbox',
+        'cache-control': 'no-store',
+        ...(m[3] === 'pdf' && { 'content-disposition': 'attachment' }),
+      }).end(bytes);
     }
     if (req.method === 'GET' && url.pathname === '/api/repos') return send(200, { repos: await repoList(url.searchParams.has('fresh')) });
     if (req.method === 'GET' && url.pathname === '/api/local') return send(200, { local: await findLocal(String(url.searchParams.get('github') ?? '')) });

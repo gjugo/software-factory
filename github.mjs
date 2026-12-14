@@ -179,14 +179,26 @@ export function createGithub({ label: labelOf }) {
     /** One repo's default branch, or null when gh can't see it. */
     defaultBranch: async (repo) => (await run('gh', ['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])).stdout.trim() || null,
 
-    /** Uploads one image (QA screenshot, plan mockup) to the evidence branch of the issue's repo; returns a URL that renders in comments. */
+    /**
+     * Uploads one image (QA screenshot, plan mockup, chat attachment) to the evidence branch of the issue's repo;
+     * returns a URL that renders in comments. A file already there (a retried filing, one chat image on two issues) is
+     * overwritten: GitHub refuses a PUT over it without its sha.
+     */
     async uploadEvidence(R, filePath, buffer) {
       if (!evidenceBranch.has(R)) evidenceBranch.set(R, ensureEvidenceBranch(R).catch((err) => {
         evidenceBranch.delete(R); // checked again on the next upload
         throw err;
       }));
       await evidenceBranch.get(R);
-      const out = JSON.parse(await api('PUT', `repos/${R}/contents/${filePath}`, { message: `Factory evidence: ${filePath}`, content: buffer.toString('base64'), branch: EVIDENCE_BRANCH }));
+      const put = async (sha) => JSON.parse(await api('PUT', `repos/${R}/contents/${filePath}`, { message: `Factory evidence: ${filePath}`, content: buffer.toString('base64'), branch: EVIDENCE_BRANCH, ...(sha && { sha }) }));
+      let out;
+      try {
+        out = await put();
+      } catch (err) {
+        const sha = await json(['api', `repos/${R}/contents/${filePath}?ref=${EVIDENCE_BRANCH}`]).then((f) => f.sha, () => null);
+        if (!sha) throw err;
+        out = await put(sha);
+      }
       return `${out.content.html_url}?raw=true`;
     },
 

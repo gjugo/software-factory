@@ -457,6 +457,32 @@ Recommended badge, *Let the planner decide*, a box for your own words); a hairli
 (⌘↵ next · Esc keeps your answers) and primary **Next** / **Review**. The review step shows the request, a hairline
 list of each question with its answer in ink 2 and a ghost **Change**, an optional note, and primary **File for planning**.
 
+### Attachments (CEO chat)
+The composer's foot gains a ghost icon-only **paperclip** ("Attach files", the switch's height) right after the Chat /
+Plan switch; it opens the file picker (png, jpg, gif, webp, txt, md, json, csv, log, pdf). Files dropped on the
+composer and images pasted into the box (named `pasted-1.png`, …) join them too. While files are dragged over it the
+composer gets a 1px dashed accent outline and the hint reads "Drop to attach" in accent. On touch screens the hint
+drops "⇧⇥ mode" and keeps "⌘↵ sends"; the paperclip's tooltip names drop and paste, as the 360px panel has no room
+for it in the hint.
+
+Pending files are **chips** in a wrapping row above the textarea (6px gap): 32px high, surface 2 with a hairline and
+the 6px radius; a 28px thumbnail with a 4px radius for an image (a document icon in ink 3 otherwise), the name in 12px
+ink (ellipsised at 160px), the size in 11px ink 3, and a ghost icon-only x ("Remove <name>"). No files, no row. While
+the message sends, Send is busy, the chip row dims to 55% and its x buttons and the paperclip are disabled.
+
+The **error line** sits between the chips and the textarea: 12px red text with the alert icon (`role="alert"`), never
+a toast. It shows the browser's quick check (the type, more than 10 files, over 20 MB in all; the rejected files are
+not added) or the server's 400 (the content check), keeps the text and the chips, and stays until the next change to
+the files or the next send.
+
+**Pending chips are not kept across reloads**: only the text draft is, as before. A reload drops them.
+
+Under a sent bubble's text, an **attachment row** (8px gaps, right-aligned under your own bubbles): images as 72×54
+thumbnails (cover, 6px radius, hairline, surface 2 behind; a broken one shows its name in 10.5px ink 3), other files
+as 30px chips on the page background with a hairline and 6px radius (document icon, name ellipsised at 180px, size in
+ink 3). Each opens the file in a new tab (an image full size; a PDF downloads). A message of files alone shows the
+row without a bubble. Light and dark use the same tokens; nothing new is hard-coded.
+
 ### Inputs
 Textarea, select and text fields share the button's radius on the surface, with the `line-control` border; focus turns the border accent with a 3px teal-wash halo.
 

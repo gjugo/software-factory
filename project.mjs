@@ -2045,9 +2045,6 @@ export function createProject(initialDef, ctx) {
     }
   }
 
-  /** A stored attachment of a message still in the chat (chatfiles.mjs), or null. */
-  const chatFileOf = (id, file) => chatFile(CHAT_FILES, state.chat, id, file);
-
   /**
    * The project leaves the factory: kill its sessions; the server waits for them, then saves and moves the folder. A
    * session's after step (GitHub comments, labels, evidence files) is skipped from here on, since it would run against
@@ -2065,7 +2062,7 @@ export function createProject(initialDef, ctx) {
     dir: project.dir,
     slug: SLUG,
     machines,
-    busyKey, poll, pickWork, maybeCeo, oldestWaiting, startSetup, saveRuntime, snapshot, summary, routes, routeContext, evidenceFile, chatFile: chatFileOf, flush, killAll, setDef, activity,
+    busyKey, poll, pickWork, maybeCeo, oldestWaiting, startSetup, saveRuntime, snapshot, summary, routes, routeContext, evidenceFile, flush, killAll, setDef, activity,
     /** Jobs still on the board (not merged or closed). */
     openJobs: () => Object.values(state.jobs).filter((j) => !['merged', 'closed'].includes(j.column)).length,
     previewLog: (job) => {
@@ -2074,6 +2071,8 @@ export function createProject(initialDef, ctx) {
       return { id: r.id, log: r.log, end: (ok) => { Object.assign(r, { endedAt: Date.now(), ok }); r.log.close(); ctx.trimRuns(); changed(); } };
     },
     digestView, openPrList, fileAt,
+    /** A stored attachment of a message still in the chat (chatfiles.mjs), or null. */
+    chatFile: (id, file) => chatFile(CHAT_FILES, state.chat, id, file),
     // The Code view's reads (explore.mjs): GET path → its JSON body, from the query (URLSearchParams).
     codeGets: {
       '/api/code/tree': (q) => explorer.tree(q.has('fresh')),

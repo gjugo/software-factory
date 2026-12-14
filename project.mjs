@@ -315,7 +315,6 @@ export function createProject(initialDef, ctx) {
   const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
   const answering = new Set(); // job ids whose answers to the plan's questions are being posted right now
   const intaking = new Set(); // plan requests from the chat being filed as issues right now
-  const uploadedChat = new Map(); // "<repo>:chat/<message id>/<file>" → its evidence-branch link (uploadChatImages)
   /** The plan request a route names ({ id }), or an error. */
   const planMsg = (b) => state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan') ?? (() => { throw new Error('no such plan request'); })();
   let landedAt = 0;
@@ -1587,30 +1586,25 @@ export function createProject(initialDef, ctx) {
   /**
    * The chat images an issue is filed with, uploaded to the evidence branch of `R` (chat/<message id>/<file>) for its
    * body. Returns [{ name, path, url }]: `url` null when the upload failed (an activity line; the image stays local).
-   * A file uploaded once is not uploaded again (a retried intake, one image on two issues): the evidence branch refuses
-   * to overwrite it without its sha.
    */
   async function uploadChatImages(R, title, images) {
     const out = [];
     for (const a of images) {
+      const fail = (why) => activity(`could not attach ${a.name} to "${oneLine(title, 80)}": ${oneLine(why, 160)}`);
       // read through the GET route's lookup: still on a kept message, a plain file, no symlink on the way
       const file = chatFile(CHAT_FILES, state.chat, a.id, a.file);
       if (!file) {
-        activity(`could not attach ${a.name} to "${oneLine(title, 80)}": its message left the chat`);
+        fail('its message left the chat');
         continue;
       }
-      const key = `${R}:chat/${a.id}/${a.file}`;
-      if (!uploadedChat.has(key)) {
-        try {
-          uploadedChat.set(key, await gh.uploadEvidence(R, `chat/${a.id}/${a.file}`, fs.readFileSync(file)));
-        } catch (err) {
-          activity(`could not attach ${a.name} to "${oneLine(title, 80)}": ${oneLine(err.message, 160)}`);
-        }
-      }
-      out.push({ name: a.name, path: file, url: uploadedChat.get(key) ?? null });
+      const url = await gh.uploadEvidence(R, `chat/${a.id}/${a.file}`, fs.readFileSync(file)).catch((err) => void fail(err.message));
+      out.push({ name: a.name, path: file, url: url ?? null });
     }
     return out;
   }
+
+  /** In a dry run nothing is uploaded or filed: the line that says what would have been attached. */
+  const wouldAttach = (title, images) => images.length && activity(`dry run: would attach ${images.length} image${images.length > 1 ? 's' : ''} to "${title}"`);
 
   /** Copies a filed issue's chat images to evidence/<job id>/chat/ (they outlive the chat) and records them on the job. */
   function keepChatImages(job, images) {
@@ -1707,7 +1701,7 @@ export function createProject(initialDef, ctx) {
         if (dropped.length) activity(`"${oneLine(n.title, 80)}": left out attachments that aren't images of the messages the CEO read: ${dropped.join(', ')}`);
         if (DRY) {
           activity(`dry run: would file "${n.title}" in ${R}`);
-          if (images.length) activity(`dry run: would attach ${images.length} image${images.length > 1 ? 's' : ''} to "${n.title}"`);
+          wouldAttach(n.title, images);
           continue;
         }
         // a bigger one is filed for a plan first, with the plan label on it like a triaged one
@@ -1885,7 +1879,7 @@ export function createProject(initialDef, ctx) {
       if (DRY) {
         c.intake.filed = { dry: true, at: Date.now() };
         activity(`dry run: would file "${title}" in ${R} for a plan`);
-        if (images.length) activity(`dry run: would attach ${images.length} image${images.length > 1 ? 's' : ''} to "${title}"`);
+        wouldAttach(title, images);
         return;
       }
       intaking.add(c.id);

@@ -256,7 +256,7 @@ Every size is a token: `--fs-2xs` 10.5, `--fs-xs` 11.5, `--fs-sm` 12, `--fs-md` 
 
 ## Layout
 
-A full-height app grid: top bar (48px), agent strip, attention queue, then a split of list (300–380px), detail (fluid) and an optional side panel (360px). Panes scroll independently; the body does not.
+A full-height app grid: top bar (48px), agent strip, attention queue, then a split of list (300–380px), detail (fluid) and an optional side panel (360px). Panes scroll independently; the body does not. An open issue can take the whole page in full screen (see Issue full screen).
 
 - **Attention queue:** the "Your turn" group sits above the split, capped at 30vh, and is not repeated in the list. Empty, it collapses to one calm line with a green check.
 - **Pipeline list:** grouped In progress / Waiting to start / Done (last 5) on the second surface layer.
@@ -309,6 +309,11 @@ Issue number (ink 3, 12px), a two-line-clamped title (550) and a state badge, th
 
 ### Tabs
 36px (44px in the side panel), 500 / 13px, ink 3; hover and selected go to ink, selected carries a 2px accent underline over the hairline. Tabs may carry a small badge count.
+
+The issue view's tab bar ends in a small ghost icon-only **Full screen** toggle (corner-arrows glyph; *Exit full screen* with the arrows turned inward while on), outside the tablist so it stays put while the tabs scroll sideways; the hairline runs under both.
+
+### Issue full screen
+The toggle lifts the issue view (header, actions, tab bar and the active tab, Session's termbar and terminal included) over the whole page: the top bar, agent strip, queue, list and docked side panel go under it; an overlay side sheet, the floating *Ask about selection*, menus, dialogs and toasts stay above. On 768px and up, the header, tab body, termbar and composer sit in a centred 1240px column (24px gutters below that); the terminal's dark band runs edge to edge and refits to the new size, and again on the way out. On phones, where the issue view already fills the screen, full screen folds the header to the title on one line (15px, ellipsised) and the actions, dropping the meta and why lines. Tabs switch as usual inside it. Esc closes the innermost thing first: an open menu, the floating Ask (and its selection), the overlay side sheet, then full screen; a dialog or a focused text field keeps its own Esc. Leaving keeps the tab, keeps the passage you were reading at the top of the pane and puts focus back on the toggle. It lives in memory only: a reload, or leaving the issue, never comes back to it.
 
 ### Bordered lists: link list, criteria list
 An 8px hairline container with hairline-divided rows. Link list rows are 9px 12px with a hover tint when clickable. Criteria rows are an 18px icon column (green check / red cross) and the criterion in 550, with a 12.5px ink-3 explanation beneath.

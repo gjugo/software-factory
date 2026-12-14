@@ -401,13 +401,15 @@ async function handleRequest(req, res) {
     if (req.method === 'GET' && m) {
       const file = p?.chatFile(m[1], m[2]);
       if (!file) return send(404, { error: 'not found' });
+      // read before writeHead: a read that throws after it would make the catch's send() throw ERR_HTTP_HEADERS_SENT
+      const bytes = fs.readFileSync(file);
       return res.writeHead(200, {
         'content-type': servedType(m[2]),
         'x-content-type-options': 'nosniff',
         'content-security-policy': 'sandbox',
         'cache-control': 'no-store',
         ...(m[3] === 'pdf' && { 'content-disposition': 'attachment' }),
-      }).end(fs.readFileSync(file));
+      }).end(bytes);
     }
     if (req.method === 'GET' && url.pathname === '/api/repos') return send(200, { repos: await repoList(url.searchParams.has('fresh')) });
     if (req.method === 'GET' && url.pathname === '/api/local') return send(200, { local: await findLocal(String(url.searchParams.get('github') ?? '')) });

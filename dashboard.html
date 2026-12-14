@@ -198,6 +198,23 @@
   .why-line { margin: 10px 0 0; color: var(--text-2); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .tabs { display: flex; gap: 2px; margin-top: 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  /* the issue's tab bar: the tabs scroll sideways, the full-screen toggle stays put at the right */
+  .tabbar { display: flex; align-items: center; gap: 8px; margin-top: 16px; border-bottom: 1px solid var(--line); }
+  .tabbar .tabs { margin: 0; border: 0; flex: 1; min-width: 0; }
+  .full-toggle { flex: none; }
+  /* full screen: the issue view lifts above the top bars, list and docked panel (an overlay sheet, Ask and toasts stay
+     above it); text keeps a reading width, centred */
+  .app.issue-full .detail { position: fixed; inset: 0; z-index: 25; }
+  @media (min-width: 768px) {
+    .app.issue-full .detail { --full-inset: max(24px, calc((100% - 1240px) / 2)); }
+    .app.issue-full :is(.detail-head, .detail-body, .termbar, .say, .ro-note) { padding-left: var(--full-inset); padding-right: var(--full-inset); }
+  }
+  /* a phone's issue view already fills the screen: full screen gives the tab more room by folding the header to the
+     title (one line) and the actions */
+  @media (max-width: 767px) {
+    .app.issue-full .detail-meta, .app.issue-full .why-line { display: none; }
+    .app.issue-full .detail-title h2 { font-size: var(--fs-xl); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
   .tab { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font: 500 var(--fs-base) var(--sans); color: var(--text-3); cursor: pointer; white-space: nowrap; }
   .tab:hover { color: var(--text); }
   .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
@@ -1091,6 +1108,8 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3.5 13.5l2.5-8h12l2.5 8v5h-17z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4.5 9.5v-5h5M19.5 9.5v-5h-5M4.5 14.5v5h5M19.5 14.5v5h-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9.5 4.5v5h-5M14.5 4.5v5h5M9.5 19.5v-5h-5M14.5 19.5v-5h5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3.5 12h4l2.5-6 4 12 2.5-6h4"/></symbol>
@@ -1232,6 +1251,7 @@ let reachable = true;
 let route = { kind: 'home' };
 let fromHome = false;      // the current detail view was pushed from the list, so Back can pop it
 let issueTab = 'overview';
+let issueFull = false;     // the open issue fills the page; in memory only, so a reload never comes back to it
 let sideTab = 'ceo';
 let showAllDone = false;
 let sendBackOpen = null;   // issue number whose send-back form is open
@@ -1428,8 +1448,7 @@ function onRoute() {
     openTour(repo, topic, at);
   }
   if (route.kind === 'home') fromHome = false;
-  if (route.kind === 'issue') issueTab = route.tab || 'overview';
-  if (route.kind !== 'issue' || route.n !== prev.n) sendBackOpen = reviseOpen = null;
+  if (route.kind === 'issue') issueTab = route.tab || 'overview';  if (route.kind !== 'issue' || route.n !== prev.n) sendBackOpen = reviseOpen = null;
   $('app').classList.toggle('view-detail', route.kind !== 'home');
   $('app').classList.toggle('code-mode', route.kind === 'code');
   if (route.kind !== 'code') hideSelBar();
@@ -1583,9 +1602,39 @@ function setDetailMode(term) {
   if (!term) { closeStream(); closeXterm(); }
 }
 
+/**
+ * Opens or leaves full screen for the open issue, keeping its tab, the passage you were reading in view (the text
+ * reflows at the new width) and focus on the toggle. The session terminal refits through its ResizeObserver.
+ */
+function setIssueFull(on) {
+  if (on === issueFull) return;
+  const body = $('detailBody');
+  const keep = readingAnchor(body);
+  issueFull = on;
+  renderDetail();
+  if (keep?.el.isConnected) body.scrollTop += keep.el.getBoundingClientRect().top - body.getBoundingClientRect().top - keep.off;
+  document.querySelector('#detailHead [data-act="issue-full"]')?.focus({ preventScroll: true });
+  popSize.clear();
+  placeSelAsk(); // a floating Ask follows its selection to where the reflow put it
+}
+
+/** The first block whose top edge shows in a scrolled pane, and how far below the pane's top it sits. */
+function readingAnchor(pane) {
+  if (!pane.scrollTop) return null;
+  const top = pane.getBoundingClientRect().top;
+  for (const el of pane.querySelectorAll('h2, h3, h4, p, li, tr, pre, summary, figure, dt, dd')) {
+    const r = el.getBoundingClientRect();
+    if (r.height && r.top >= top - 1) return { el, off: r.top - top };
+  }
+  return null;
+}
+
 function renderDetail() {
   const head = $('detailHead'), body = $('detailBody');
-  const back = `<div class="crumb"><button class="btn ghost sm" data-act="back">${icon('back', 'sm')}All issues</button><span class="grow"></span><button class="btn ghost icon-only" data-act="panel" aria-label="CEO, activity, sessions and security">${icon('chat')}</button></div>`;
+  // full screen only while an issue on the board is open: an issue that leaves the board takes it along
+  if (issueFull && !(route.kind === 'issue' && job(route.n))) issueFull = false;
+  $('app').classList.toggle('issue-full', issueFull);
+  const back =`<div class="crumb"><button class="btn ghost sm" data-act="back">${icon('back', 'sm')}All issues</button><span class="grow"></span><button class="btn ghost icon-only" data-act="panel" aria-label="CEO, activity, sessions and security">${icon('chat')}</button></div>`;
   if (route.kind === 'run') return renderRunDetail(back);
   if (route.kind === 'prs') return renderPrList(back);
   if (route.kind === 'new') return renderNewProject(back);
@@ -1624,7 +1673,8 @@ function renderDetail() {
     ${j.why ? `<p class="why-line">${esc(cap(j.why))}</p>` : ''}
     ${j.run ? nowHtml(runNow(j.run), `<b>${esc(who(j.agent))}</b>`) : ''}
     ${acts ? `<div class="actions">${acts}</div>` : ''}${sendBack}${revise}
-    <div class="tabs" role="tablist">${tabs.map(([k, l, extra]) => `<button class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${issueTab === k}">${l}${extra}</button>`).join('')}</div>`);
+    <div class="tabbar"><div class="tabs" role="tablist">${tabs.map(([k, l, extra]) => `<button class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${issueTab === k}">${l}${extra}</button>`).join('')}</div>
+      <button class="btn ghost icon-only sm full-toggle" data-act="issue-full" aria-label="${issueFull ? 'Exit full screen' : 'Full screen'}" title="${issueFull ? 'Exit full screen (Esc)' : 'Full screen'}">${icon(issueFull ? 'shrink' : 'expand', 'sm')}</button></div>`);
 
   if (issueTab === 'session') return renderSession(j);
   setDetailMode(false);
@@ -2718,6 +2768,7 @@ const actions = {
   issue: (el) => openIssue(el.dataset.n),
   back: () => (fromHome ? history.back() : go('', { replace: true })),
   tab: (el) => openIssue(route.n, el.dataset.tab),
+  'issue-full': () => setIssueFull(!issueFull),
   'side-tab': (el) => {
     sideTab = el.dataset.tab;
     store.set('factory.sideTab', sideTab);
@@ -5383,11 +5434,15 @@ $('ceoText').addEventListener('keydown', (e) => {
   if (e.key === 'Tab' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setCeoMode(ceoMode === 'plan' ? 'chat' : 'plan'); }
 });
 
-// j / k move through the issues in reading order; Esc closes an overlaid panel, then goes back on a phone.
+// j / k move through the issues in reading order. Esc closes the innermost thing first: an open menu (it closes
+// itself), the floating Ask by a selection, an overlaid panel, then full screen, then goes back on a phone.
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey || $('confirm').open || $('intake').open) return;
   if (e.key === 'Escape') {
+    if (document.querySelector(':popover-open')) return;
+    if (popovers.some((el) => !el.hidden)) { getSelection().removeAllRanges(); return hideSelAsk(); }
     if ($('app').classList.contains('panel-open') && !docked()) return setPanel(false);
+    if (issueFull) return setIssueFull(false);
     if (PHONE.matches && route.kind !== 'home') return actions.back();
   }
   if ((e.key !== 'j' && e.key !== 'k') || route.kind === 'code') return; // the Code view has no issue list to move through

@@ -135,6 +135,49 @@ export function servedType(file) {
   return !t ? null : t.magic ? t.type : TEXT;
 }
 
+// ---------- the CEO's view of them, and what it may carry into the issues it files ----------
+
+const sizeText = (n) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+/**
+ * The attachments of the messages one CEO run is handed, each with its ref: "m2.1" is the first file of the run's
+ * second message. Numbered from the run's own list, so the task and the report's handling agree without keeping a map.
+ * Returns [{ ref, id, name, type, size, file, path, image }]; `path` is where the session reads it.
+ */
+export function chatRefs(chat, dir) {
+  return chat.flatMap((c, i) =>
+    (c.id && Array.isArray(c.files) ? c.files : []).map((f, k) => ({
+      ref: `m${i + 1}.${k + 1}`, id: c.id, name: f.name, type: f.type, size: f.size, file: f.file,
+      path: path.join(dir, c.id, f.file), image: String(f.type).startsWith('image/'),
+    })),
+  );
+}
+
+/** The lines listing a message's attachments under it in the CEO's task. */
+export const attachmentLines = (refs, id) => refs.filter((a) => a.id === id).map((a) => `Attached [${a.ref}] ${a.name} (${a.type}, ${sizeText(a.size)}): ${a.path}`);
+
+/**
+ * The images a filed issue takes from the CEO's `attachments` (its refs): only refs to images of this run's messages,
+ * each once. Returns { images, dropped }: `dropped` the refs left out (a text file, another run's, made up), as given.
+ */
+export function pickImages(refs, wanted) {
+  const images = [];
+  const dropped = [];
+  for (const w of Array.isArray(wanted) ? wanted : []) {
+    const a = refs.find((r) => r.ref === String(w).trim());
+    if (!a?.image) dropped.push(String(w).slice(0, 40));
+    else if (!images.includes(a)) images.push(a);
+  }
+  return { images, dropped };
+}
+
+/** The "### Attachments" section a filed body ends with: the uploaded images ([{ name, url }]; one without a url is left out). */
+export function attachmentsSection(images) {
+  const up = images.filter((m) => m.url);
+  if (!up.length) return '';
+  return `\n\n### Attachments\n\n${up.map((m) => `![${m.name.replace(/[[\]\\]/g, '')}](${m.url})`).join('\n')}`;
+}
+
 /**
  * Deletes every entry of `dir` that isn't the folder of a message in `chat` (a symlink is removed itself, never
  * followed). Returns how many it deleted. Run after every trim of the chat and once at load.

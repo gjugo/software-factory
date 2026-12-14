@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AgentTerminal, hookSettings, RunLog, sessionEnv, startSession, statuslineCommand } from './terminal.mjs';
-import { chatFile, checkFiles, pruneChatFiles, storeFiles } from './chatfiles.mjs';
+import { attachmentsSection, chatFile, chatRefs, checkFiles, pickImages, pruneChatFiles, storeFiles } from './chatfiles.mjs';
 import { createDigests } from './digest.mjs';
 import { createFamily, editLinks, pickChildren, refOf } from './family.mjs';
 import { createSource } from './source.mjs';
@@ -315,6 +315,7 @@ export function createProject(initialDef, ctx) {
   const ending = new Set(); // job ids being merged or closed right now: by approve, by Close issue, or merged by hand
   const answering = new Set(); // job ids whose answers to the plan's questions are being posted right now
   const intaking = new Set(); // plan requests from the chat being filed as issues right now
+  const uploadedChat = new Map(); // "<repo>:chat/<message id>/<file>" → its evidence-branch link (uploadChatImages)
   /** The plan request a route names ({ id }), or an error. */
   const planMsg = (b) => state.chat.find((x) => x.id === String(b.id ?? '') && x.mode === 'plan') ?? (() => { throw new Error('no such plan request'); })();
   let landedAt = 0;
@@ -545,7 +546,7 @@ export function createProject(initialDef, ctx) {
           const browser = !SOLO.has(o.role);
           if (browser) fs.writeFileSync(files.mcp, JSON.stringify({ mcpServers: { playwright: { command: 'npx', args: ['-y', '@playwright/mcp@latest', '--headless', '--isolated', '--output-dir', path.join(dir, 'shots')] } } }, null, 2));
           r.handle = startSession({
-            claude: config.claude, cwd, env, prompt: o.prompt + (pre || '') + imagesNote(images), log, terminal: r.term, token,
+            claude: config.claude, cwd, env, prompt: o.prompt + (pre || '') + imagesNote(images, chatImages(o.job)), log, terminal: r.term, token,
             onActivity: (now) => {
               r.now = now;
               changed(false); // only the dashboards need it: nothing in state.json changed
@@ -1575,11 +1576,67 @@ export function createProject(initialDef, ctx) {
     if (!inbox.length && !chat.length && (!open || Date.now() - state.ceo.lastRun < config.ceoEveryMinutes * 60_000)) return;
     // The newest comment the CEO is shown: anything later is a reply it hasn't read (see needsInfoAnswered).
     for (const j of inbox) j.seenUntil = newestCommentAt(j);
+    const files = chatRefs(chat, CHAT_FILES); // "m1.1" → the file, for the task and for the report's attachments
     launch({
       kind: 'ceo', role: 'ceo', template: 'ceo', agent: 'ceo', plan: allRepos(), issues: inbox,
-      prompt: ceoTask({ inbox, chat, board: boardSummary(), workers: ctx.activeAgents().length, maxWorkers: ctx.MAX_WORKERS }),
-      after: (res, report) => afterCeo(res, report, inbox, chat),
+      prompt: ceoTask({ inbox, chat, files, board: boardSummary(), workers: ctx.activeAgents().length, maxWorkers: ctx.MAX_WORKERS }),
+      after: (res, report) => afterCeo(res, report, inbox, chat, files),
     });
+  }
+
+  /**
+   * The chat images an issue is filed with, uploaded to the evidence branch of `R` (chat/<message id>/<file>) for its
+   * body. Returns [{ name, path, url }]: `url` null when the upload failed (an activity line; the image stays local).
+   * A file uploaded once is not uploaded again (a retried intake, one image on two issues): the evidence branch refuses
+   * to overwrite it without its sha.
+   */
+  async function uploadChatImages(R, title, images) {
+    const out = [];
+    for (const a of images) {
+      // read through the GET route's lookup: still on a kept message, a plain file, no symlink on the way
+      const file = chatFile(CHAT_FILES, state.chat, a.id, a.file);
+      if (!file) {
+        activity(`could not attach ${a.name} to "${oneLine(title, 80)}": its message left the chat`);
+        continue;
+      }
+      const key = `${R}:chat/${a.id}/${a.file}`;
+      if (!uploadedChat.has(key)) {
+        try {
+          uploadedChat.set(key, await gh.uploadEvidence(R, `chat/${a.id}/${a.file}`, fs.readFileSync(file)));
+        } catch (err) {
+          activity(`could not attach ${a.name} to "${oneLine(title, 80)}": ${oneLine(err.message, 160)}`);
+        }
+      }
+      out.push({ name: a.name, path: file, url: uploadedChat.get(key) ?? null });
+    }
+    return out;
+  }
+
+  /** Copies a filed issue's chat images to evidence/<job id>/chat/ (they outlive the chat) and records them on the job. */
+  function keepChatImages(job, images) {
+    if (!images.length) return;
+    try {
+      const dir = path.join(dirs.evidence, job.id, 'chat');
+      fs.mkdirSync(dir, { recursive: true });
+      job.attachments = images.map((m, i) => {
+        const file = path.join(dir, `${String(i + 1).padStart(2, '0')}${path.extname(m.path)}`);
+        fs.copyFileSync(m.path, file);
+        return { name: m.name, file, url: m.url };
+      });
+    } catch (err) {
+      activity(`${ref(job)}: could not keep its chat images for its sessions: ${oneLine(err.message, 160)}`);
+    }
+  }
+
+  /** The chat images a session gets: its job's, and a phase's those of the plan's issue. */
+  const chatImages = (job) => (job ? [...(job.attachments ?? []), ...(parentOf(job)?.attachments ?? [])] : []);
+
+  /** Files an issue with chat images: uploaded, linked at the end of the body (redacted whole), kept for its sessions. */
+  async function fileWithImages(R, images, { body, ...o }) {
+    const up = await uploadChatImages(R, o.title, images);
+    const j = await fileIssue(R, { ...o, body: redact(body + attachmentsSection(up)) });
+    keepChatImages(j, up);
+    return j;
   }
 
   function boardSummary() {
@@ -1601,7 +1658,7 @@ export function createProject(initialDef, ctx) {
     return state.jobs[id];
   }
 
-  async function afterCeo(res, report, inbox, chat) {
+  async function afterCeo(res, report, inbox, chat, files) {
     state.ceo.lastRun = Date.now();
     if (!report) {
       state.ceo.failedAt = Date.now();
@@ -1645,14 +1702,18 @@ export function createProject(initialDef, ctx) {
         // "Depends on #N" only reads within one repo: a dependency filed in another repo is left to the note.
         const deps = (n.dependsOn ?? []).map((d) => (String(d).startsWith('#') ? Number(String(d).slice(1)) : refs[d]?.repo === R ? refs[d].number : null)).filter(Boolean);
         const body = `${deps.length ? `Depends on ${deps.map((d) => `#${d}`).join(', ')}\n\n` : ''}${n.body}\n\n<sub>Filed by the software factory's CEO at the manager's request.</sub>`;
+        // the images the CEO tied to it: only refs to images of this run's messages
+        const { images, dropped } = pickImages(files, n.attachments);
+        if (dropped.length) activity(`"${oneLine(n.title, 80)}": left out attachments that aren't images of the messages the CEO read: ${dropped.join(', ')}`);
         if (DRY) {
           activity(`dry run: would file "${n.title}" in ${R}`);
+          if (images.length) activity(`dry run: would attach ${images.length} image${images.length > 1 ? 's' : ''} to "${n.title}"`);
           continue;
         }
         // a bigger one is filed for a plan first, with the plan label on it like a triaged one
         const why = planWhy(n.plan);
         // filed with the labels it ends up with: the move below has nothing left to label
-        const j = await fileIssue(R, { title: n.title, body, labels: [label(), ...(why ? [PLAN_LABEL(), statusLabel('planning')] : [])], column: why ? 'inbox' : 'ready', repos: n.repos ?? [], ...(why && { planAsk: { by: 'ceo', why } }) });
+        const j = await fileWithImages(R, images, { title: n.title, body, labels: [label(), ...(why ? [PLAN_LABEL(), statusLabel('planning')] : [])], column: why ? 'inbox' : 'ready', repos: n.repos ?? [], ...(why && { planAsk: { by: 'ceo', why } }) });
         refs[n.ref] = { repo: R, number: j.issue };
         if (why) move(j, 'planning', `filed by the CEO for a plan first: ${why}`);
         else checkBlockers(j);
@@ -1819,15 +1880,18 @@ export function createProject(initialDef, ctx) {
       const answers = redact(answersText(questions, b.answers ?? {}, String(b.note ?? ''), 'the recommendation').trim());
       const body = intakeIssueBody({ request: redact(c.text), summary, answers, asked: questions.length > 0 });
       const R = issueRepos(def())[0];
+      // every image of the request goes with it: one request, one issue, nothing to choose
+      const images = chatRefs([c], CHAT_FILES).filter((a) => a.image);
       if (DRY) {
         c.intake.filed = { dry: true, at: Date.now() };
         activity(`dry run: would file "${title}" in ${R} for a plan`);
+        if (images.length) activity(`dry run: would attach ${images.length} image${images.length > 1 ? 's' : ''} to "${title}"`);
         return;
       }
       intaking.add(c.id);
       try {
         // Straight to Planning: you asked for the plan, and your answers are its triage.
-        const j = await fileIssue(R, { title, body, labels: [label(), PLAN_LABEL(), statusLabel('planning')], column: 'inbox', triageNote: summary, planAsk: { by: 'you' } });
+        const j = await fileWithImages(R, images, { title, body, labels: [label(), PLAN_LABEL(), statusLabel('planning')], column: 'inbox', triageNote: summary, planAsk: { by: 'you' } });
         c.intake.filed = { id: j.id, issue: j.issue, at: Date.now() };
         move(j, 'planning', 'asked for in plan mode: a planner writes the plan');
         return { notice: `Filed ${ref(j)}: a planner writes the plan`, issue: j.id };

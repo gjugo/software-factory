@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chatFile, checkFiles, MAX_FILES_BYTES, pruneChatFiles, servedType, storeFiles } from './chatfiles.mjs';
+import { attachmentsSection, chatFile, chatRefs, checkFiles, MAX_FILES_BYTES, pickImages, pruneChatFiles, servedType, storeFiles } from './chatfiles.mjs';
 import { createProject } from './project.mjs';
 
 const FACTORY = path.dirname(fileURLToPath(import.meta.url));
@@ -154,7 +154,7 @@ test('pruneChatFiles deletes only the folders of messages no longer in the chat'
 });
 
 /** A project with a fake gh, for its routes. */
-function project() {
+function project({ DRY = true, gh = new Proxy({}, { get: () => async () => undefined }), redact = (s) => s } = {}) {
   const home = tmp();
   const dir = path.join(home, 'projects', 'demo');
   fs.mkdirSync(dir, { recursive: true });
@@ -163,11 +163,11 @@ function project() {
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const ctx = {
     config: { agents: ['ana'], port: 1, sessionMinutes: {}, maxFixRounds: 3, autoMerge: false, explore: {}, digest: {}, claude: 'false', model: '' },
-    FACTORY, HOME: home, DRY: true, dirs, redact: (s) => s, IMPECCABLE: '', health: { tools: [] }, MAX_WORKERS: 1, runs: new Map(), busy: {},
+    FACTORY, HOME: home, DRY, dirs, redact, IMPECCABLE: '', health: { tools: [] }, MAX_WORKERS: 1, runs: new Map(), busy: {},
     preview: { current: () => null, stop: async () => undefined, index: 1 },
     stopping: () => false, activeAgents: () => ['ana'], agentIndex: () => 1, changed: () => undefined, scheduleTick: () => undefined,
     trimRuns: () => undefined, secretsFor: () => ({}), takenBases: () => new Set(), setWorkers: () => undefined,
-    gh: new Proxy({}, { get: () => async () => undefined }),
+    gh,
   };
   return { p: createProject(def, ctx), dir, ctx, def };
 }
@@ -216,4 +216,76 @@ test('a project prunes attachment folders no message names when it loads', () =>
   fs.writeFileSync(path.join(stray, '01.png'), PNG);
   createProject(home.def, home.ctx);
   assert.deepEqual(fs.readdirSync(path.join(home.dir, 'chat-files')), []);
+});
+
+test('a filed issue takes only refs to images of the run’s messages, each once', () => {
+  const chat = [
+    { id: UUID, text: 'see', files: [{ name: 'a.png', type: 'image/png', size: 9, file: '01.png' }, { name: 'b.log', type: 'text/plain', size: 3, file: '02.log' }] },
+    { from: 'manager', text: 'an old message: no id, no files' },
+    { id: '2b6f6a7e-3c1d-4c8e-9a51-2f4d5e6a7b8c', mode: 'plan', text: 'x', files: [{ name: 'c.webp', type: 'image/webp', size: 9, file: '01.webp' }] },
+  ];
+  const refs = chatRefs(chat, '/p/chat-files');
+  assert.deepEqual(refs.map((r) => [r.ref, r.image, r.path]), [['m1.1', true, `/p/chat-files/${UUID}/01.png`], ['m1.2', false, `/p/chat-files/${UUID}/02.log`], ['m3.1', true, '/p/chat-files/2b6f6a7e-3c1d-4c8e-9a51-2f4d5e6a7b8c/01.webp']]);
+  // a text file, another run's ref (m4: this run has three messages), made-up ones and a duplicate
+  const { images, dropped } = pickImages(refs, ['m1.1', 'm1.2', 'm4.1', 'm2.1', '../../etc/passwd', 'm3.1', ' m1.1 ', 7]);
+  assert.deepEqual(images.map((a) => a.ref), ['m1.1', 'm3.1']);
+  assert.deepEqual(dropped, ['m1.2', 'm4.1', 'm2.1', '../../etc/passwd', '7']);
+  assert.deepEqual(pickImages(refs, undefined), { images: [], dropped: [] });
+  assert.deepEqual(pickImages(refs, 'm1.1'), { images: [], dropped: [] }); // not a list: nothing
+});
+
+test('the attachments section links the uploaded images, and leaves out a failed upload', () => {
+  assert.equal(attachmentsSection([{ name: 'shot [1].png', url: 'https://u/1' }, { name: 'b.png', url: null }]), '\n\n### Attachments\n\n![shot 1.png](https://u/1)');
+  assert.equal(attachmentsSection([{ name: 'b.png', url: null }]), '');
+  assert.equal(attachmentsSection([]), '');
+});
+
+test('a plan request is filed with every image it carries: uploaded, linked, redacted, kept for its sessions', async () => {
+  const calls = [];
+  const gh = new Proxy({}, {
+    get: (_, name) => async (...args) => {
+      calls.push([name, ...args]);
+      if (name === 'createIssue') return 41;
+      if (name === 'uploadEvidence') {
+        if (args[1].endsWith('03.gif')) throw new Error('HTTP 502');
+        return `https://github.com/o/api/blob/factory-evidence/${args[1]}?raw=true`;
+      }
+      return undefined;
+    },
+  });
+  const { p, dir } = project({ DRY: false, gh, redact: (s) => String(s).replaceAll('sk-SECRET', '[redacted]') });
+  const GIF = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
+  p.routes['POST /api/ceo']({ text: 'ratings', mode: 'plan', files: [file('shot.png'), file('server.log', Buffer.from('key sk-SECRET')), file('anim.gif', GIF)] });
+  const c = p.snapshot().chat[0];
+  c.intake = { title: 'Ratings', summary: 'the log shows sk-SECRET', questions: [] };
+  await p.routes['POST /api/ceo/intake']({ id: c.id, answers: {} });
+
+  const uploads = calls.filter((x) => x[0] === 'uploadEvidence');
+  assert.deepEqual(uploads.map((x) => [x[1], x[2]]), [['o/api', `chat/${c.id}/01.png`], ['o/api', `chat/${c.id}/03.gif`]]); // the log is never uploaded
+  const [, repo, { body }] = calls.find((x) => x[0] === 'createIssue');
+  assert.equal(repo, 'o/api');
+  assert.match(body, new RegExp(`\\n\\n### Attachments\\n\\n!\\[shot\\.png\\]\\(https://github\\.com/o/api/blob/factory-evidence/chat/${c.id}/01\\.png\\?raw=true\\)$`));
+  assert.doesNotMatch(body, /anim\.gif|sk-SECRET/); // the failed upload is left out; the whole body is redacted
+  assert.ok(p.snapshot().activity.some((a) => /could not attach anim\.gif to "Ratings": HTTP 502/.test(a.text)));
+
+  const job = p.snapshot().jobs.find((j) => j.issue === 41);
+  const copies = path.join(dir, 'evidence', job.id, 'chat');
+  assert.deepEqual(job.attachments, [
+    { name: 'shot.png', file: path.join(copies, '01.png'), url: `https://github.com/o/api/blob/factory-evidence/chat/${c.id}/01.png?raw=true` },
+    { name: 'anim.gif', file: path.join(copies, '02.gif'), url: null },
+  ]);
+  assert.deepEqual(fs.readFileSync(path.join(copies, '01.png')), PNG);
+  assert.equal(p.evidenceFile(job.id, 'chat', '02.gif'), path.join(copies, '02.gif'));
+});
+
+test('a dry run files nothing and says how many images it would attach', async () => {
+  const calls = [];
+  const gh = new Proxy({}, { get: (_, name) => async (...args) => void calls.push([name, ...args]) });
+  const { p } = project({ gh });
+  p.routes['POST /api/ceo']({ text: 'ratings', mode: 'plan', files: [file('shot.png'), file('a.log')] });
+  const c = p.snapshot().chat[0];
+  c.intake = { title: 'Ratings', summary: '', questions: [] };
+  await p.routes['POST /api/ceo/intake']({ id: c.id, answers: {} });
+  assert.deepEqual(calls.filter((x) => ['uploadEvidence', 'createIssue'].includes(x[0])), []);
+  assert.deepEqual(p.snapshot().activity.slice(0, 2).map((a) => a.text), ['dry run: would attach 1 image to "Ratings"', 'dry run: would file "Ratings" in o/api for a plan']);
 });

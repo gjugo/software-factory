@@ -1597,8 +1597,14 @@ export function createProject(initialDef, ctx) {
         fail('its message left the chat');
         continue;
       }
-      const url = await gh.uploadEvidence(R, `chat/${a.id}/${a.file}`, fs.readFileSync(file)).catch((err) => void fail(err.message));
-      out.push({ name: a.name, path: file, url: url ?? null });
+      // the read too: a file that can't be read is this image's failure, never the whole filing's
+      let url = null;
+      try {
+        url = await gh.uploadEvidence(R, `chat/${a.id}/${a.file}`, fs.readFileSync(file));
+      } catch (err) {
+        fail(err.message);
+      }
+      out.push({ name: a.name, path: file, url });
     }
     return out;
   }

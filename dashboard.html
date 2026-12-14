@@ -201,7 +201,6 @@
   /* the issue's tab bar: the tabs scroll sideways, the full-screen toggle stays put at the right */
   .tabbar { display: flex; align-items: center; gap: 8px; margin-top: 16px; border-bottom: 1px solid var(--line); }
   .tabbar .tabs { margin: 0; border: 0; flex: 1; min-width: 0; }
-  .full-toggle { flex: none; }
   /* full screen: the issue view lifts above the top bars, list and docked panel (an overlay sheet, Ask and toasts stay
      above it); text keeps a reading width, centred */
   .app.issue-full .detail { position: fixed; inset: 0; z-index: 25; }
@@ -1448,7 +1447,8 @@ function onRoute() {
     openTour(repo, topic, at);
   }
   if (route.kind === 'home') fromHome = false;
-  if (route.kind === 'issue') issueTab = route.tab || 'overview';  if (route.kind !== 'issue' || route.n !== prev.n) sendBackOpen = reviseOpen = null;
+  if (route.kind === 'issue') issueTab = route.tab || 'overview';
+  if (route.kind !== 'issue' || route.n !== prev.n) sendBackOpen = reviseOpen = null;
   $('app').classList.toggle('view-detail', route.kind !== 'home');
   $('app').classList.toggle('code-mode', route.kind === 'code');
   if (route.kind !== 'code') hideSelBar();
@@ -1614,7 +1614,6 @@ function setIssueFull(on) {
   renderDetail();
   if (keep?.el.isConnected) body.scrollTop += keep.el.getBoundingClientRect().top - body.getBoundingClientRect().top - keep.off;
   document.querySelector('#detailHead [data-act="issue-full"]')?.focus({ preventScroll: true });
-  popSize.clear();
   placeSelAsk(); // a floating Ask follows its selection to where the reflow put it
 }
 
@@ -1634,7 +1633,7 @@ function renderDetail() {
   // full screen only while an issue on the board is open: an issue that leaves the board takes it along
   if (issueFull && !(route.kind === 'issue' && job(route.n))) issueFull = false;
   $('app').classList.toggle('issue-full', issueFull);
-  const back =`<div class="crumb"><button class="btn ghost sm" data-act="back">${icon('back', 'sm')}All issues</button><span class="grow"></span><button class="btn ghost icon-only" data-act="panel" aria-label="CEO, activity, sessions and security">${icon('chat')}</button></div>`;
+  const back = `<div class="crumb"><button class="btn ghost sm" data-act="back">${icon('back', 'sm')}All issues</button><span class="grow"></span><button class="btn ghost icon-only" data-act="panel" aria-label="CEO, activity, sessions and security">${icon('chat')}</button></div>`;
   if (route.kind === 'run') return renderRunDetail(back);
   if (route.kind === 'prs') return renderPrList(back);
   if (route.kind === 'new') return renderNewProject(back);
@@ -1662,6 +1661,7 @@ function renderDetail() {
     placeholder: 'e.g. 1: option B. Keep the filter out of the admin for now.',
   }) : '';
   const tabs = [['overview', 'Overview', ''], ...(j.plan?.text ? [['plan', 'Plan', planBadge(j.plan)]] : []), ...(j.prs.length ? [['changes', 'Changes', changesBadge(j)]] : []), ['qa', 'QA', j.qa ? qaBadge(j.qa) : ''], ['session', 'Session', j.run ? '<span class="dot live violet"></span>' : ''], ['issue', 'Issue', '']];
+  const fullLabel = issueFull ? 'Exit full screen' : 'Full screen';
   patch(head, `${back}
     <div class="detail-title"><h2><a href="${esc(j.url)}" target="_blank" rel="noopener" title="Open on GitHub">${esc(ref(j))}</a> ${esc(j.title)}</h2></div>
     <div class="detail-meta"><span class="badge ${tone}">${esc(label)}</span>${sep([
@@ -1674,7 +1674,7 @@ function renderDetail() {
     ${j.run ? nowHtml(runNow(j.run), `<b>${esc(who(j.agent))}</b>`) : ''}
     ${acts ? `<div class="actions">${acts}</div>` : ''}${sendBack}${revise}
     <div class="tabbar"><div class="tabs" role="tablist">${tabs.map(([k, l, extra]) => `<button class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${issueTab === k}">${l}${extra}</button>`).join('')}</div>
-      <button class="btn ghost icon-only sm full-toggle" data-act="issue-full" aria-label="${issueFull ? 'Exit full screen' : 'Full screen'}" title="${issueFull ? 'Exit full screen (Esc)' : 'Full screen'}">${icon(issueFull ? 'shrink' : 'expand', 'sm')}</button></div>`);
+      <button class="btn ghost icon-only sm" data-act="issue-full" aria-label="${fullLabel}" title="${fullLabel}${issueFull ? ' (Esc)' : ''}">${icon(issueFull ? 'shrink' : 'expand', 'sm')}</button></div>`);
 
   if (issueTab === 'session') return renderSession(j);
   setDetailMode(false);

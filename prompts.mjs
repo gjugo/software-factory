@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { allLanded, builtTogether } from './feature.mjs';
+import { gateLines } from './gates.mjs';
 import { layout, repoBy } from './projects.mjs';
 import { fill, joinLines } from './util.mjs';
 
@@ -152,6 +153,28 @@ export function continueTask(job, why, resumed, parent) {
     `Don't start over: the commits are there. Run every step of your instructions that hasn't run yet (the adversarial review and the test gates included), then push ${job.branch} and open the pull requests. End with the JSON report.`,
   ]);
 }
+
+/**
+ * Step 3 of QA's and step 4 of the developer's instructions: with gates in the run setup the factory runs them on the
+ * pushed commit before QA (gates.mjs), so neither runs them in full; without, each runs the repos' gates itself.
+ */
+export function gateSteps(gates) {
+  if (!gates?.length) {
+    return {
+      DEV_GATES: "Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.",
+      QA_GATES: "Run each changed repo's gates as its CLAUDE.md says (E2E when the change calls for it).",
+    };
+  }
+  const list = gates.map((g) => `${g.repo} · ${g.name}: ${g.run}`).join('; ');
+  return {
+    DEV_GATES: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed) and fix what you broke. The factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with its output: run one in full yourself only when your change could break it in ways the tests of what you changed don't show.`,
+    QA_GATES: `The factory ran the project's gates (${list}) on the commits you test before your session; your task has their results. Don't run them again: to look into something, run the single test. Run what they don't cover: the E2E specs the change calls for, and anything a changed repo's CLAUDE.md asks for that the list leaves out.`,
+  };
+}
+
+/** The gates' results, for QA's task. */
+export const gatesBlock = (run, cached) =>
+  `\n\nThe factory ran the gates on the commits you test${cached ? ' (on an earlier QA start: the commits haven\'t changed since)' : ''}, and they passed:\n${gateLines(run.results)}`;
 
 export function qaTask(job, parent) {
   const plan = planBlock(job, parent);

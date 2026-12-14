@@ -270,6 +270,7 @@
   .criteria .icon { margin-top: 2px; }
   .criteria b { font-weight: 550; }
   .criteria p { grid-column: 2; margin: 0; color: var(--text-3); font-size: var(--fs-md); max-width: 80ch; }
+  .criteria pre { grid-column: 2; }
   details.finding { border: 1px solid var(--line); border-radius: var(--r-md); }
   details.finding + details.finding { margin-top: 8px; }
   details.finding summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; cursor: pointer; list-style: none; }
@@ -2065,12 +2066,25 @@ function findingHtml(f, key, extra = '', actionsHtml = '') {
     ${f.impact ? `<p>${esc(f.impact)}</p>` : ''}${f.reproduction ? `<pre class="code">${esc(f.reproduction)}</pre>` : ''}${f.fix ? `<p><b>Fix:</b> ${esc(f.fix)}</p>` : ''}${actionsHtml}</div></details>`;
 }
 
+/** The project's gates, run by the factory on the commits QA tests (gates.mjs): one line each, a failure's output. */
+function gatesSection(g) {
+  if (!g) return '';
+  // as gates.mjs → gateStatus says it
+  const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s` : `${Math.round(ms / 1000)}s`);
+  const status = (x) => `${x.ok ? (x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`} in ${secs(x.ms)}`;
+  return `<section class="block"><h3>Gates <span class="${g.ok ? 'ok' : 'bad'}">${g.ok ? 'passed' : 'failed'}</span><span class="muted">run by the factory · ${when(g.at)}</span></h3>
+    ${g.error ? `<p class="prose">${esc(g.error)}</p>${g.tail ? `<pre class="code">${esc(g.tail)}</pre>` : ''}` : ''}
+    <ul class="criteria">${(g.results || []).map((x) => `<li>${x.ok ? icon(x.flaky ? 'alert' : 'check-circle', x.flaky ? 'warn' : 'ok') : icon('x-circle', 'bad')}<b>${esc(shortRepo(x.repo))} · ${esc(x.name)}</b>
+      <p><span class="mono">${esc(x.run)}</span> · ${status(x)}</p>${x.tail ? `<pre class="code">${esc(x.tail)}</pre>` : ''}</li>`).join('')}</ul></section>`;
+}
+
 function qaTab(j) {
   const qa = j.qa;
-  if (!qa) return placeholder('check-circle', 'No QA yet', 'A fresh agent tests the change once the developer opens its pull requests.');
+  const gates = gatesSection(j.gates);
+  if (!qa) return gates || placeholder('check-circle', 'No QA yet', 'A fresh agent tests the change once the developer opens its pull requests.');
   const met = qa.acceptance.filter((a) => a.met).length;
   const report = qa.commentUrl ? `<a href="${esc(qa.commentUrl)}" target="_blank" rel="noopener">The report on GitHub</a>` : `<a href="${pq(`/api/evidence/${encodeURIComponent(j.id)}/round-${qa.round}/report.md`)}" target="_blank">The full report</a>`;
-  return `
+  return `${gates}
     <section class="block"><h3>Round ${qa.round} ${qaBadge(qa)}<span class="muted">tested by ${esc(who(qa.agent))}${qa.at ? ` · ${when(qa.at)}` : ''}</span></h3>
       <p class="prose">${esc(qa.summary)}</p><p class="gap-lg">${report}</p></section>
     ${qa.acceptance.length ? `<section class="block"><h3>Acceptance criteria <span class="muted">${met} of ${qa.acceptance.length} met</span></h3>
@@ -5308,6 +5322,7 @@ function runtimeSummary(rt) {
     ${row('Services', (rt.services || []).map((x) => `${esc(x.label || x.key)} ${mono(`:${x.base}`)}${x.open ? ' <span class="muted">opens</span>' : ''}`).join(' · '))}
     ${row('Install', (rt.install || []).map((i) => mono(`${i.cwd ? `${i.cwd}: ` : ''}${i.run}`)).join('<br>'))}
     ${row('Start', rt.start && mono(rt.start))}${row('Stop', rt.stop && mono(rt.stop))}
+    ${row('Gates', (rt.gates || []).map((g) => `${esc(g.repo)} · ${esc(g.name)} ${mono(`${g.cwd ? `${g.cwd}: ` : ''}${g.run}`)}`).join('<br>'))}
     ${row('Database', rt.db && `copy of ${mono(rt.db.source)} per agent, in docker ${mono(rt.db.container)}`)}
     ${row('Config files', (rt.localFiles || []).map((f) => mono(`${f.repo}/${f.path}`) + (f.from ? ` from ${mono(f.from)}` : '')).join(', '))}
     ${row('Environment', Object.keys(rt.env || {}).map(mono).join(', '))}

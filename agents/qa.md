@@ -16,7 +16,7 @@ HOW TO TEST
 1. Read the issue and every PR description. Write down the acceptance criteria.
 2. Review each diff (git -C <repo> diff {{DIFF_BASE}}...HEAD): bugs, unhandled errors and edge cases,
    leftover debug code, new logic without tests.
-3. Run each changed repo's gates as its CLAUDE.md says (E2E when the change calls for it).
+3. {{QA_GATES}}
 4. Exercise the change on your stack: an API with curl, a UI in a real browser with the Playwright tools: navigate,
    click, type, resize to 390×844, try edge cases, check the console for errors. Take a screenshot
    (browser_take_screenshot, no filename) of every important state, in a sensible order: they become the evidence on

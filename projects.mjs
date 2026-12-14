@@ -24,7 +24,7 @@ import path from 'node:path';
 import { expandHome, fill } from './util.mjs';
 
 /** The fields a run setup may have (README → "The run setup"). */
-export const RUNTIME_FIELDS = ['services', 'install', 'start', 'stop', 'env', 'db', 'localFiles', 'e2e', 'testAccounts', 'forbiddenHosts', 'notes'];
+export const RUNTIME_FIELDS = ['services', 'install', 'start', 'stop', 'env', 'db', 'localFiles', 'e2e', 'gates', 'testAccounts', 'forbiddenHosts', 'notes'];
 /** Per-project sessions outside the agent pool: they only read, on a machine with no stack and no database. */
 export const SOLO_AGENTS = new Set(['ceo', 'setup']);
 
@@ -116,6 +116,8 @@ export function runtimeEnv(def, agent, index) {
 // ---------- validation ----------
 
 const isStr = (v, max = 2000) => typeof v === 'string' && v.length <= max;
+/** A relative path that stays inside its folder: no leading /, no .. segment. */
+const inside = (p) => isStr(p, 200) && !p.startsWith('/') && !p.split('/').includes('..');
 
 /** Problems with a project definition (without its runtime), as sentences; [] when it is fine. */
 export function validateProject(def) {
@@ -155,7 +157,7 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
   for (const k of Object.keys(rt)) if (!RUNTIME_FIELDS.includes(k)) e.push(`runtime: unknown field "${k}"`);
   // The lists are iterated below: a string or an object there is reported, not thrown on (or joined later).
   let misshapen = false;
-  for (const f of ['services', 'install', 'localFiles', 'forbiddenHosts']) {
+  for (const f of ['services', 'install', 'gates', 'localFiles', 'forbiddenHosts']) {
     if (rt[f] == null) continue;
     const text = f === 'forbiddenHosts';
     if (!Array.isArray(rt[f])) e.push(`${f}: a list`);
@@ -182,7 +184,21 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
   if (rt.start && !(rt.services ?? []).length) e.push('start needs at least one service (its port is how the factory knows it is up)');
   for (const i of rt.install ?? []) {
     if (!isStr(i.run, 1000) || !i.run.trim()) e.push('install: each step needs a command');
-    if (i.cwd != null && (!isStr(i.cwd, 200) || i.cwd.split('/').includes('..') || i.cwd.startsWith('/'))) e.push(`install: cwd "${i.cwd}" must be a path inside the work folder`);
+    if (i.cwd != null && !inside(i.cwd)) e.push(`install: cwd "${i.cwd}" must be a path inside the work folder`);
+  }
+  // Run by the factory on the commit QA tests (gates.mjs): a command that exits non-zero on a failure, in a folder of its repo.
+  const gateNames = new Set();
+  for (const g of rt.gates ?? []) {
+    const what = `gates: ${g.repo ?? '?'} · ${g.name ?? '?'}`;
+    // by name only: the factory picks a change's gates, and their folder, by the repo's name (gatesFor, layout)
+    if (def && !def.repos.some((r) => r.name === g.repo)) e.push(`gates: ${g.repo} is not one of the repositories (by name)`);
+    if (!isStr(g.name, 40) || !g.name.trim()) e.push('gates: each gate needs a name (up to 40 characters)');
+    else if (gateNames.has(`${g.repo}/${g.name}`)) e.push(`${what}: two gates have this name`);
+    gateNames.add(`${g.repo}/${g.name}`);
+    if (!isStr(g.run, 1000) || !g.run.trim()) e.push(`${what}: needs a command`);
+    if (g.cwd != null && !inside(g.cwd)) e.push(`${what}: cwd "${g.cwd}" must be a path inside the repo`);
+    if (g.minutes != null && (!Number.isInteger(g.minutes) || g.minutes < 1 || g.minutes > 120)) e.push(`${what}: minutes between 1 and 120`);
+    for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'cwd', 'minutes'].includes(k)) e.push(`${what}: unknown field "${k}"`);
   }
   for (const [k, v] of Object.entries(rt.env ?? {})) {
     if (!ENV_RE.test(k)) e.push(`env: ${k} is not an environment variable name`);

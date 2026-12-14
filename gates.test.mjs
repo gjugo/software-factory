@@ -1,0 +1,231 @@
+// The run setup's gates: run by the factory before QA (gates.mjs), and how QA's start uses them (project.mjs).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gateEnv, gateFailure, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
+import { createProject } from './project.mjs';
+import { validateRuntime } from './projects.mjs';
+import { gateSteps } from './prompts.mjs';
+
+const FACTORY = path.dirname(fileURLToPath(import.meta.url));
+const tmp = (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-gates-'));
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  return d;
+};
+
+test('a run setup’s gates: a repo of the project, a command, a folder inside the repo, 1–120 minutes', () => {
+  const def = { repos: [{ name: 'api', github: 'o/api' }] };
+  assert.deepEqual(validateRuntime({ gates: [{ repo: 'api', name: 'unit', run: 'npm test', cwd: 'server', minutes: 20 }] }, def), []);
+  const e = validateRuntime({
+    gates: [
+      { repo: 'web', name: 'unit', run: 'npm test' },
+      { repo: 'api', name: 'up', run: 'npm test', cwd: '../elsewhere' },
+      { repo: 'api', name: 'abs', run: 'npm test', cwd: '/etc' },
+      { repo: 'api', name: 'slow', run: 'npm test', minutes: 500 },
+      { repo: 'api', name: 'empty', run: '  ' },
+      { repo: 'api', name: 'odd', run: 'npm test', shell: 'zsh' },
+      { repo: 'api', name: 'up', run: 'npm test' },
+      { repo: 'o/api', name: 'slug', run: 'npm test' },
+    ],
+  }, def).join('\n');
+  assert.match(e, /web is not one of the repositories/);
+  assert.match(e, /o\/api is not one of the repositories/, 'by name: a gate named by its GitHub repo would never run');
+  assert.match(e, /cwd "\.\.\/elsewhere" must be a path inside the repo/);
+  assert.match(e, /cwd "\/etc" must be a path inside the repo/);
+  assert.match(e, /minutes between 1 and 120/);
+  assert.match(e, /api · empty: needs a command/);
+  assert.match(e, /unknown field "shell"/);
+  assert.match(e, /api · up: two gates have this name/);
+  assert.deepEqual(validateRuntime({ gates: 'npm test' }, def), ['gates: a list']);
+});
+
+test('a command’s exit code and the end of its output; a timeout kills it', async () => {
+  const ok = await runCommand('for i in $(seq 1 100); do echo line $i; done; echo err >&2');
+  assert.equal(ok.code, 0);
+  assert.equal(ok.tail.split('\n').length, 80);
+  assert.match(ok.tail, /line 100\nerr$/);
+  const bad = await runCommand('echo nope; exit 3');
+  assert.deepEqual([bad.code, bad.tail, bad.timedOut], [3, 'nope', false]);
+  const slow = await runCommand('sleep 5', { timeoutMs: 100 });
+  assert.match((await runCommand('true', { cwd: '/nonexistent/x' })).tail, /the folder \/nonexistent\/x doesn't exist/);
+  assert.ok(slow.timedOut && slow.code !== 0 && slow.ms < 3000);
+});
+
+test('what a command leaves running goes with it, and the result doesn’t wait for it', async () => {
+  const r = await runCommand('sleep 30 & echo started', { timeoutMs: 15_000 });
+  assert.deepEqual([r.code, r.tail, r.timedOut], [0, 'started', false]);
+  assert.ok(r.ms < 10_000, `took ${r.ms} ms`);
+});
+
+test('install first, then each gate in its repo’s folder; a gate failing once only is flaky', async (t) => {
+  const work = tmp(t);
+  fs.mkdirSync(path.join(work, 'web', 'app'), { recursive: true });
+  const rt = { install: [{ run: 'touch installed' }] };
+  const gates = [
+    { repo: 'api', name: 'where', run: 'test -f installed && pwd' }, // the root repo is the work folder itself
+    { repo: 'web', name: 'flaky', cwd: 'app', run: 'if [ -f once ]; then exit 0; fi; touch once; exit 1' },
+  ];
+  const notes = [];
+  const pids = [];
+  const run = await runGates({ rt, gates, work, rel: { api: '', web: 'web' }, env: process.env, note: (l) => notes.push(l), onSpawn: (pid) => pids.push(pid) });
+  assert.equal(run.ok, true);
+  assert.equal(pids.filter(Number.isInteger).length, 4, 'every command’s process group is reported: install, where, flaky twice');
+  assert.deepEqual(run.results.map((x) => [x.name, x.ok, x.flaky]), [['where', true, false], ['flaky', true, true]]);
+  assert.ok(notes.some((l) => /web · flaky: passed on a second run \(flaky\) in \d+s/.test(l)));
+
+  const broken = await runGates({ rt: { install: [{ run: 'echo no network; exit 7' }] }, gates, work, rel: {}, env: process.env });
+  assert.deepEqual([broken.ok, broken.results.length], [false, 0]);
+  assert.match(gateFailure(broken), /could not test your change: the install step "echo no network; exit 7" failed \(exit 7\)[\s\S]*no network/);
+});
+
+test('a red gate’s output goes back to the developer, fenced so its backticks can’t end the block', async (t) => {
+  const run = await runGates({ rt: {}, gates: [{ repo: 'api', name: 'unit', run: 'echo "expected \\`\\`\\`1\\`\\`\\` got 2"; exit 1' }], work: tmp(t), rel: { api: '' }, env: process.env });
+  assert.equal(run.ok, false);
+  assert.equal(run.results[0].exit, 1);
+  const why = gateFailure(run);
+  assert.match(why, /api · unit: `echo .*` exited 1/);
+  assert.match(why, /````\nexpected ```1``` got 2\n````/);
+});
+
+test('a stopped run kills the gate at once and says so', async (t) => {
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 100);
+  const started = Date.now();
+  const run = await runGates({ rt: {}, gates: [{ repo: 'api', name: 'long', run: 'sleep 20' }], work: tmp(t), rel: { api: '' }, env: process.env, signal: stop.signal });
+  assert.equal(run.stopped, true);
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('a gate gets no credential the factory holds, and the machine’s own variables', () => {
+  const env = gateEnv({ PATH: '/bin', JAVA_HOME: '/jdk', GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', AWS_SECRET_ACCESS_KEY: 's', NPM_TOKEN: 'n', DB_PASSWORD: 'p', SSH_AUTH_SOCK: '/agent', GIT_ASKPASS: '/ask', SSH_ASKPASS: '/ask' }, { FACTORY_TEST_DB: 'shop-test-ana' });
+  assert.deepEqual(env, { PATH: '/bin', JAVA_HOME: '/jdk', FACTORY_TEST_DB: 'shop-test-ana', CI: 'true' });
+});
+
+test('the gates of the changed repos; the same green commits are not run again', () => {
+  const rt = { gates: [{ repo: 'api', name: 'a' }, { repo: 'web', name: 'w' }] };
+  assert.deepEqual(gatesFor(rt, new Set(['web'])).map((g) => g.name), ['w']);
+  assert.deepEqual(gatesFor({}, new Set(['web'])), []);
+  assert.equal(gatesCurrent({ ok: true, heads: { 'o/api#7': 'abc' } }, { 'o/api#7': 'abc' }), true);
+  assert.equal(gatesCurrent({ ok: true, heads: { 'o/api#7': 'abc' } }, { 'o/api#7': 'def' }), false);
+  assert.equal(gatesCurrent({ ok: false, heads: { 'o/api#7': 'abc' } }, { 'o/api#7': 'abc' }), false);
+});
+
+test('with gates, neither QA nor the developer is told to run them in full; without, both run the repos’ gates', () => {
+  const none = gateSteps(undefined);
+  assert.match(none.QA_GATES, /Run each changed repo's gates/);
+  assert.match(none.DEV_GATES, /run each changed repo's gates on the final code/);
+  const some = gateSteps([{ repo: 'api', name: 'unit', run: 'npm test' }]);
+  assert.match(some.QA_GATES, /The factory ran the project's gates \(api · unit: npm test\)[\s\S]*Don't run them again/);
+  assert.match(some.DEV_GATES, /The factory runs the project's gates \(api · unit: npm test\) on your pushed commit before QA/);
+});
+
+// ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
+
+function qaSetup(t, gateRun, { job: extra = {}, prepare, install } = {}) {
+  const home = tmp(t);
+  const work = path.join(home, 'work');
+  fs.mkdirSync(path.join(work, 'api'), { recursive: true }); // repos side by side: api/ in the work folder
+  const dir = path.join(home, 'projects', 'shop');
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Date.now();
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+    jobs: { 7: { id: '7', repo: 'o/api', issue: 7, title: 'Gift cards', body: 'Sell them.', column: 'qa', branch: 'factory/issue-7-gift-cards', agent: 'ana', repos: ['api'], prs: [{ repo: 'o/api', number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN' }], runs: [], round: 0, createdAt: now, updatedAt: now, ghLabels: ['factory'], ...extra } },
+  }));
+  // claude: writes down that it ran, with its prompt, and exits (no report: QA tries again)
+  const claude = path.join(home, 'claude');
+  const ran = path.join(home, 'claude-ran');
+  fs.writeFileSync(claude, `#!/bin/sh\nfor a; do last="$a"; done\nprintf '%s' "$last" > ${JSON.stringify(ran)}\n`, { mode: 0o755 });
+  const calls = [];
+  const gh = new Proxy({}, { get: (_, name) => async (...args) => {
+    calls.push(name);
+    if (name === 'prView') return { state: 'OPEN', mergeable: 'MERGEABLE', headRefOid: 'abc', baseRefName: 'main' };
+    if (['downloadAttachments', 'openIssues', 'prsForBranch', 'openPrs'].includes(name)) return [];
+    return undefined;
+  } });
+  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }], ...(install && { install }) } };
+  const dirs = { logs: path.join(home, 'logs'), runs: path.join(home, 'runs'), evidence: path.join(home, 'evidence') };
+  for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
+  const ctx = {
+    config: { agents: ['ana', 'bruno'], port: 1, sessionMinutes: {}, maxFixRounds: 3, autoMerge: false, explore: {}, digest: {}, claude, model: '' },
+    FACTORY, HOME: home, DRY: false, dirs, redact: (s) => s.replaceAll('hunter2', '[redacted]'), IMPECCABLE: '', health: { tools: [] }, MAX_WORKERS: 4, runs: new Map(), busy: {},
+    preview: { current: () => null, stop: async () => undefined, index: 19 },
+    stopping: () => false, activeAgents: () => ['ana', 'bruno'], agentIndex: () => 2, changed: () => undefined, scheduleTick: () => undefined,
+    trimRuns: () => undefined, secretsFor: () => ({}), takenBases: () => new Set(), setWorkers: () => undefined, gh,
+  };
+  const p = createProject(def, ctx);
+  Object.assign(p.machines, { prepare: async () => (prepare?.(p), work), release: async () => undefined, env: () => ({}) });
+  const job = () => p.snapshot().jobs.find((j) => j.issue === 7);
+  return { p, job, ran, work, ctx };
+}
+
+async function until(ok, ms = 10_000) {
+  for (const end = Date.now() + ms; !ok() && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(ok(), 'timed out waiting');
+}
+
+test('a red gate sends the change back to the developer with its output, and no QA session starts', async (t) => {
+  const { p, job, ran } = qaSetup(t, 'echo "expected 2, got 3 (password hunter2)"; exit 1');
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.match(job().fixWhy, /ran the project's gates on your pushed commit and one failed[\s\S]*api · unit: .* exited 1[\s\S]*expected 2, got 3 \(password \[redacted\]\)/);
+  assert.equal(job().round, 1, 'a red gate counts as a failed round');
+  assert.equal(job().gates.ok, false);
+  assert.deepEqual(job().gates.heads, { 'o/api#9': 'abc' });
+  assert.equal(fs.existsSync(ran), false, 'claude never started');
+});
+
+test('a red gate after an earlier pass leaves nothing to approve: that pass was for other commits', async (t) => {
+  const { p, job } = qaSetup(t, 'exit 1', { job: { qa: { verdict: 'pass', round: 1, agent: 'ana', summary: 'fine', report: {} }, qaHeads: { 'o/api#9': 'old' } } });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.equal(job().qa, null);
+  const [real] = p.routeContext('/api/jobs/:n/approve', ['7']);
+  real.column = 'needs-you';
+  await assert.rejects(p.routes['POST /api/jobs/:n/approve']({}, real), /only a job that passed QA can be approved/);
+});
+
+test('an install step that fails tested nothing: it is yours, and costs the developer no round', async (t) => {
+  const { p, job, ran, work } = qaSetup(t, 'echo run >> gate-runs', { install: [{ run: 'echo 401 from the registry; exit 1' }] });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'needs-you' && !job().run);
+  assert.match(job().why, /^the gates couldn't run: the install step "echo 401 from the registry; exit 1" failed \(exit 1\)/);
+  assert.equal(job().round, 0);
+  assert.match(job().gates.tail, /401 from the registry/);
+  assert.equal(fs.existsSync(path.join(work, 'api', 'gate-runs')), false, 'no gate ran');
+  assert.equal(fs.existsSync(ran), false, 'claude never started');
+});
+
+test('stopped while its machine was prepared: no gate runs and the job stays where you put it', async (t) => {
+  const stopIt = (p) => {
+    const [real] = p.routeContext('/api/jobs/:n/stop', ['7']);
+    p.routes['POST /api/jobs/:n/stop']({}, real);
+  };
+  const { p, job, ran, work } = qaSetup(t, 'echo run >> gate-runs; exit 1', { prepare: stopIt });
+  p.pickWork('bruno')();
+  await until(() => !job().run);
+  assert.deepEqual([job().column, job().why, job().round], ['needs-you', 'stopped by you', 0]);
+  assert.equal(fs.existsSync(path.join(work, 'api', 'gate-runs')), false, 'the gate never ran');
+  assert.equal(fs.existsSync(ran), false, 'claude never started');
+});
+
+test('green gates go into QA’s task, and a retry on the same commits doesn’t run them again', async (t) => {
+  const { p, job, ran, work, ctx } = qaSetup(t, 'echo run >> gate-runs; echo all good');
+  p.pickWork('bruno')();
+  await until(() => fs.existsSync(ran) && !job().run);
+  const prompt = fs.readFileSync(ran, 'utf8');
+  assert.match(prompt, /The factory ran the gates on the commits you test, and they passed:\n- api · unit \(`echo run >> gate-runs; echo all good`\): passed in \d+s/);
+  const [runDir] = fs.readdirSync(ctx.dirs.runs);
+  assert.match(fs.readFileSync(path.join(ctx.dirs.runs, runDir, 'system.md'), 'utf8'), /3\. The factory ran the project's gates \(api · unit: .*\) on the commits you test/);
+  assert.equal(job().gates.ok, true);
+  // the session left no report: QA starts again on the same commits
+  assert.equal(job().column, 'qa');
+  fs.rmSync(ran);
+  p.pickWork('bruno')();
+  await until(() => fs.existsSync(ran) && !job().run);
+  assert.match(fs.readFileSync(ran, 'utf8'), /on an earlier QA start: the commits haven't changed since/);
+  assert.equal(fs.readFileSync(path.join(work, 'api', 'gate-runs'), 'utf8'), 'run\n', 'the gate ran once');
+});

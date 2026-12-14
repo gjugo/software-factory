@@ -64,6 +64,8 @@ THE REPORT: one ```json block:
    "forbiddenHosts":["\\.myapp\\.com$","staging\\.myapp"],
    "testAccounts":{"roles":["user","admin"]},
    "e2e":"From web: pnpm test:e2e [specs…], with E2E_PORT=$FACTORY_PORT_WEB",
+   "gates":[{"repo":"api","name":"unit + integration","run":"./mvnw -q verify","minutes":20},
+            {"repo":"web","name":"unit","run":"pnpm test --run"}],
    "notes":"markdown for every agent: how to build and test each repo, what to start for what, gotchas"},
  "brief":"markdown: what QA must check on this project (money, roles, locales, mobile, the domain's rules)",
  "security":"markdown: what the app is, its users and roles, auth, money and personal data it handles, external services, and the project-specific things a security review must check"}
@@ -71,7 +73,10 @@ Leave out of "runtime" what doesn't apply (no db, no services when the factory s
 lowercase letters and digits. Base ports must differ in their last two digits (8080 and 3080 would collide on some
 machine), also from the other projects' services, since the agents are shared. The db "dev" and "test" templates
 must contain {{agent}}, so every machine has databases of its own. "ready" is a path that answers once the service
-is up.
+is up. "gates" are the tests the factory runs itself on every change before QA, so neither QA nor the developer
+runs them in full: per repo, from its folder ("cwd" for a subfolder), a command that runs without asking anything,
+exits non-zero when a test fails, and needs no running app (a test database is fine: $FACTORY_TEST_DB). Take them
+from the repos' CLAUDE.md and CI; E2E stays in "e2e". "minutes" (default 30) is how long one may run.
 
 RULES
 - {{SHELL_RULE}}

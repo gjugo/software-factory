@@ -1540,7 +1540,7 @@ function actionHint(j, act) {
     case 'skip-plan': return 'Builds it from the issue as written. Asks you first';
     case 'plan-first': return 'A planner writes a plan for you to approve before anything is built';
     case 'send-back-open': return `A developer changes the code, with your note and QA’s last problems${phased ? '' : '. QA runs again after'}`;
-    case 'retry-qa': return 'Runs the checks and QA again on the same code, with no developer changing it first';
+    case 'retry-qa': return `Tests the code as it is again: the checks, unless they already passed on it, then QA. A developer goes first only if it conflicts with the ${featureOfPart(j) ? 'feature' : 'default'} branch`;
     case 'retry':
       if (!j.phases) return 'Carries on from where it stopped: the plan, unfinished work, or a new build';
       return prs && !phased ? 'Runs QA of the whole feature again, and allows another fix if its branch conflicts with the default branch' : 'Carries on with the plan’s phases from where they stopped';
@@ -1719,7 +1719,7 @@ function renderDetail() {
     ])}</div>
     ${j.why ? `<p class="why-line">${esc(cap(j.why))}</p>` : ''}
     ${j.run ? nowHtml(runNow(j.run), `<b>${esc(who(j.agent))}</b>`) : ''}
-    ${acts ? `<div class="actions">${acts}</div>${actionHints(j, acts)}` : ''}${sendBack}${revise}
+    ${acts ? `<div class="actions">${acts}</div>${sendBack || revise ? '' : actionHints(j, acts)}` : ''}${sendBack}${revise}
     <div class="tabbar"><div class="tabs" role="tablist">${tabs.map(([k, l, extra]) => `<button class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${issueTab === k}">${l}${extra}</button>`).join('')}</div>
       <button class="btn ghost icon-only sm" data-act="issue-full" aria-label="${fullLabel}" title="${fullLabel}${issueFull ? ' (Esc)' : ''}">${icon(issueFull ? 'shrink' : 'expand', 'sm')}</button></div>`);
 

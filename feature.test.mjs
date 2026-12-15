@@ -91,7 +91,7 @@ test("a together-phase's PR aimed at the default branch goes back once, then wai
   assert.match(first.sendBack, /o\/api#7 targets develop/);
   assert.match(first.sendBack, /gh pr edit 7 -R o\/api --base factory\/feature-16-gift-cards/);
   assert.doesNotMatch(first.sendBack, /o\/web#8/);
-  assert.match(baseCheck({ ...job, baseSentBack: true }, FEATURE).needsYou, /even after it was sent back/);
+  assert.match(baseCheck({ ...job, baseSentBack: true }, FEATURE).needsYou, /even after it was sent back: retarget it on GitHub, then Retry QA$/); // the button an issue with PRs has
   assert.equal(baseCheck({ ...job, prs: [job.prs[1]] }, FEATURE), null);
   assert.equal(baseCheck({ ...job, prs: [{ ...job.prs[0], state: 'MERGED' }] }, FEATURE), null);
 });

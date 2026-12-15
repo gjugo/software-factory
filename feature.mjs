@@ -61,7 +61,7 @@ export function baseCheck(job, feature) {
   const wrong = (job.prs ?? []).filter((p) => p.state !== 'MERGED' && p.base && p.base !== feature);
   if (!wrong.length) return null;
   const list = wrong.map((p) => `${refOf(p)} targets ${p.base}`).join(', ');
-  if (job.baseSentBack) return { needsYou: `${list}, not the feature branch ${feature}, even after it was sent back: retarget it on GitHub, then Try again` };
+  if (job.baseSentBack) return { needsYou: `${list}, not the feature branch ${feature}, even after it was sent back: retarget it on GitHub, then Retry QA` };
   const cmds = wrong.map((p) => `gh pr edit ${p.number} -R ${p.repo} --base ${feature}`).join('; ');
   return { sendBack: `This issue is a phase of a plan built on the feature branch ${feature}, so every pull request must target it, not the default branch: ${list}. Retarget each one (${cmds}), check that its diff against ${feature} is only this phase, and update its body if it says otherwise.` };
 }

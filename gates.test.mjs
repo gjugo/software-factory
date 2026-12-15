@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gateEnv, gateFailure, gateLines, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gateLines, gatePlan, gatesFor, laterNames, runCommand, runGates } from './gates.mjs';
 import { createProject } from './project.mjs';
 import { handleHook } from './terminal.mjs';
 import { validateRuntime } from './projects.mjs';
-import { gateSteps } from './prompts.mjs';
+import { gatesBlock, gateSteps } from './prompts.mjs';
 
 const FACTORY = path.dirname(fileURLToPath(import.meta.url));
 const tmp = (t) => {
@@ -209,9 +209,9 @@ test('the gates of the changed repos; the same green commits are not run again',
   const rt = { gates: [{ repo: 'api', name: 'a' }, { repo: 'web', name: 'w' }] };
   assert.deepEqual(gatesFor(rt, new Set(['web'])).map((g) => g.name), ['w']);
   assert.deepEqual(gatesFor({}, new Set(['web'])), []);
-  assert.equal(gatesCurrent({ ok: true, heads: { 'o/api#7': 'abc' } }, { 'o/api#7': 'abc' }), true);
-  assert.equal(gatesCurrent({ ok: true, heads: { 'o/api#7': 'abc' } }, { 'o/api#7': 'def' }), false);
-  assert.equal(gatesCurrent({ ok: false, heads: { 'o/api#7': 'abc' } }, { 'o/api#7': 'abc' }), false);
+  const passed = { ok: true, heads: { 'o/api#7': 'abc' }, results: [{ repo: 'api', name: 'a', ok: true }] };
+  const todo = (last, head) => gatePlan([rt.gates[0]], last, { 'o/api#7': head }).todo.length;
+  assert.deepEqual([todo(passed, 'abc'), todo(passed, 'def'), todo({ ...passed, ok: false }, 'abc'), todo(null, 'abc')], [0, 1, 1, 1]);
 });
 
 test('with gates, neither QA nor the developer is told to run them in full; without, both run the repos’ gates', () => {
@@ -220,12 +220,12 @@ test('with gates, neither QA nor the developer is told to run them in full; with
   assert.match(none.DEV_GATES, /run each changed repo's gates on the final code/);
   const some = gateSteps([{ repo: 'api', name: 'unit', run: 'npm test' }]);
   assert.match(some.QA_GATES, /The factory ran the project's gates \(api · unit: npm test\)[\s\S]*Don't run them again/);
-  assert.match(some.DEV_GATES, /The factory runs the project's gates \(api · unit: npm test\) on your pushed commit before QA/);
+  assert.match(some.DEV_GATES, /the factory runs the project's gates \(api · unit: npm test\) on your pushed commit before QA/);
 });
 
 // ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
 
-function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) {
+function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits, others = {}, config = {} } = {}) {
   const home = tmp(t);
   const work = path.join(home, 'work');
   fs.mkdirSync(path.join(work, 'api'), { recursive: true }); // repos side by side: api/ in the work folder
@@ -233,7 +233,7 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) 
   fs.mkdirSync(dir, { recursive: true });
   const now = Date.now();
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
-    jobs: { 7: { id: '7', repo: 'o/api', issue: 7, title: 'Gift cards', body: 'Sell them.', column: 'qa', branch: 'factory/issue-7-gift-cards', agent: 'ana', repos: ['api'], prs: [{ repo: 'o/api', number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN' }], runs: [], round: 0, createdAt: now, updatedAt: now, ghLabels: ['factory'], ...extra } },
+    jobs: { 7: { id: '7', repo: 'o/api', issue: 7, title: 'Gift cards', body: 'Sell them.', column: 'qa', branch: 'factory/issue-7-gift-cards', agent: 'ana', repos: ['api'], prs: [{ repo: 'o/api', number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN' }], runs: [], round: 0, createdAt: now, updatedAt: now, ghLabels: ['factory'], ...extra }, ...others },
   }));
   // claude: writes down that it ran, with its prompt, and exits (no report: QA tries again)
   const claude = path.join(home, 'claude');
@@ -247,11 +247,11 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) 
     if (['downloadAttachments', 'openIssues', 'openPrs'].includes(name)) return [];
     return undefined;
   } });
-  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [typeof gateRun === 'string' ? { repo: 'api', name: 'unit', run: gateRun } : gateRun], ...(install && { install }) } };
+  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [gateRun].flat().map((g) => (typeof g === 'string' ? { repo: 'api', name: 'unit', run: g } : g)), ...(install && { install }) } };
   const dirs = { logs: path.join(home, 'logs'), runs: path.join(home, 'runs'), evidence: path.join(home, 'evidence') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const ctx = {
-    config: { agents: ['ana', 'bruno'], port: 1, sessionMinutes: {}, maxFixRounds: 3, autoMerge: false, explore: {}, digest: {}, claude, model: '' },
+    config: { agents: ['ana', 'bruno'], port: 1, sessionMinutes: {}, maxFixRounds: 3, autoMerge: false, explore: {}, digest: {}, claude, model: '', ...config },
     FACTORY, HOME: home, DRY: false, dirs, redact: (s) => s.replaceAll('hunter2', '[redacted]'), IMPECCABLE: '', health: { tools: [] }, MAX_WORKERS: 4, runs: new Map(), busy: {},
     preview: { current: () => null, stop: async () => undefined, index: 19 },
     stopping: () => false, activeAgents: () => ['ana', 'bruno'], agentIndex: () => 2, changed: () => undefined, scheduleTick: () => undefined,
@@ -260,7 +260,7 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) 
   const p = createProject(def, ctx);
   Object.assign(p.machines, { prepare: async () => (prepare?.(p), work), release: async () => undefined, env: () => ({}) });
   const job = () => p.snapshot().jobs.find((j) => j.issue === 7);
-  return { p, job, ran, work, ctx };
+  return { p, job, ran, work, ctx, calls };
 }
 
 async function until(ok, ms = 10_000) {
@@ -435,4 +435,151 @@ test('db.port changed: the machines\' old servers stop, but not under a session 
   assert.equal(stops, 2);
   assert.equal(p.def.runtime.db.port, undefined);
   assert.ok(ctx.runs.size);
+});
+
+// ---------- gates left for later ----------
+
+const UNIT = { repo: 'api', name: 'unit', run: 'echo unit >> log' };
+const INTEGRATION = { repo: 'api', name: 'integration', run: 'echo integration >> log; [ ! -e red ]' };
+const PASSED = { verdict: 'pass', round: 1, agent: 'bruno', summary: 'fine', report: {} };
+const HEADS = { 'o/api#9': 'abc' };
+/** A job whose QA passed on abc with integration left for later. */
+const passedWithout = (over = {}) => ({
+  column: 'needs-you', later: ['integration'], qa: PASSED, qaHeads: HEADS,
+  gates: { heads: HEADS, at: 1, ok: true, results: [{ repo: 'api', name: 'unit', ok: true, ms: 1 }], skipped: [{ repo: 'api', name: 'integration' }] }, ...over,
+});
+const ranIn = (work) => (fs.existsSync(path.join(work, 'api', 'log')) ? fs.readFileSync(path.join(work, 'api', 'log'), 'utf8').trim().split('\n') : []);
+const act = (p, action, body = {}) => p.routes[`POST /api/jobs/:n/${action}`](body, p.routeContext('/api/jobs/:n', ['7'])[0]);
+
+test('which gates run: those left for later are skipped, and one that has no result on these commits still runs', () => {
+  const gates = [UNIT, INTEGRATION];
+  const names = ({ kept, todo, skipped }) => [kept, todo, skipped].map((l) => l.map((g) => g.name));
+  assert.deepEqual(names(gatePlan(gates, null, HEADS, ['integration'])), [[], ['unit'], ['integration']]);
+  const last = { ok: true, heads: HEADS, results: [{ repo: 'api', name: 'unit', ok: true }] };
+  assert.deepEqual(names(gatePlan(gates, last, HEADS, ['integration'])), [['unit'], [], ['integration']]);
+  assert.deepEqual(names(gatePlan(gates, last, HEADS)), [['unit'], ['integration'], []], 'ticked again: only that one');
+  assert.deepEqual(names(gatePlan(gates, last, { 'o/api#9': 'new' })), [[], ['unit', 'integration'], []], 'new commits: everything');
+  assert.throws(() => laterNames({ later: ['integration', 'rm -rf'] }, { gates }), /names of the project's gates/);
+  assert.throws(() => laterNames({ later: 'unit' }, { gates }), /names of the project's gates/);
+  assert.equal(laterNames({}, { gates }), null);
+});
+
+test('late and full in a run setup: true or false, and a pattern that can be used', () => {
+  const gate = (more) => validateRuntime({ gates: [{ repo: 'api', name: 'unit', run: 'npm test', ...more }] }, { repos: [{ name: 'api', github: 'o/api' }] }).join('\n');
+  assert.equal(gate({ late: true, full: 'npm test$' }), '');
+  assert.match(gate({ late: 'yes' }), /late must be true or false/);
+  for (const full of ['([', '', '.*', 'a\nb', 3]) assert.match(gate({ full }), /full must be a regular expression/, String(full));
+});
+
+test('QA starts without the gates left for later, and is told so; the developer too', async (t) => {
+  const { p, job, work, ran } = qaSetup(t, [UNIT, INTEGRATION], { job: { later: ['integration'] } });
+  p.pickWork('bruno')();
+  await until(() => fs.existsSync(ran) && !job().run);
+  assert.deepEqual(ranIn(work), ['unit']);
+  assert.deepEqual(job().gates.skipped, [{ repo: 'api', name: 'integration' }]);
+  assert.match(fs.readFileSync(ran, 'utf8'), /Left for later, at the manager's choice: api · integration/);
+  const steps = gateSteps([UNIT, INTEGRATION], { later: ['integration'], feature: 'factory/feature-1-x' });
+  assert.match(steps.DEV_GATES, /gates \(api · unit: [^)]*\)[\s\S]*Left for later[^.]*api · integration[\s\S]*when the whole feature is tested on factory\/feature-1-x/);
+  assert.match(steps.QA_GATES, /Don't run those suites or report them as missing/);
+  assert.match(gatesBlock({ results: [], skipped: [UNIT] }, false), /none runs in this round[\s\S]*Left for later/);
+});
+
+test('Approve with a gate left for later merges nothing: it runs first, alone, and then the change is yours again', async (t) => {
+  const { p, job, work, ran, calls } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout() });
+  await act(p, 'approve');
+  assert.equal(job().column, 'qa');
+  assert.ok(!calls.includes('prMerge'), 'nothing merged');
+  p.pickWork('bruno')();
+  await until(() => job().column === 'needs-you' && !job().run);
+  assert.equal(job().why, 'QA passed: approve to merge');
+  assert.deepEqual(ranIn(work), ['integration'], 'unit passed on these commits already');
+  assert.equal(fs.existsSync(ran), false, 'no session');
+  assert.deepEqual([job().gates.skipped, job().gates.results.map((x) => x.name), job().qa.verdict], [[], ['unit', 'integration'], 'pass']);
+  await act(p, 'approve');
+  assert.ok(calls.includes('prMerge'));
+  assert.equal(job().column, 'merged');
+});
+
+test('a gate left for later that fails goes to the developer, and stays in the rounds until it passes', async (t) => {
+  const { p, job, work } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout({ column: 'qa', lateRun: true }) });
+  fs.writeFileSync(path.join(work, 'api', 'red'), '');
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.match(job().fixWhy, /api · integration: .* exited 1/);
+  assert.deepEqual([job().qa, job().round, job().lateRun], [null, 1, undefined]);
+  // the next round: both run, before a QA session
+  p.routeContext('/api/jobs/:n', ['7'])[0].column = 'qa';
+  fs.rmSync(path.join(work, 'api', 'log'));
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.deepEqual(ranIn(work), ['unit', 'integration', 'integration']);
+});
+
+test('commits pushed after QA passed: the change is tested from the start, not only the gates left over', async (t) => {
+  const { p, job, work, ran } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout({ column: 'qa', lateRun: true, qaHeads: { 'o/api#9': 'old' }, gates: { ...passedWithout().gates, heads: { 'o/api#9': 'old' } } }) });
+  p.pickWork('bruno')();
+  await until(() => fs.existsSync(ran) && !job().run);
+  assert.deepEqual([ranIn(work), job().lateRun], [['unit'], undefined]);
+});
+
+test('their install fails: the pass stands, and Try again runs only them', async (t) => {
+  const { p, job, work } = qaSetup(t, [UNIT, INTEGRATION], { install: [{ run: '[ -e ok ]' }], job: passedWithout({ column: 'qa', lateRun: true }) });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'needs-you' && !job().run);
+  assert.match(job().why, /the tests left for the end couldn't run: the install step/);
+  assert.equal(job().gates.skipped.length, 1);
+  fs.writeFileSync(path.join(work, 'ok'), '');
+  await act(p, 'retry');
+  p.pickWork('bruno')();
+  await until(() => job().why === 'QA passed: approve to merge' && !job().run);
+  assert.deepEqual(ranIn(work), ['integration']);
+});
+
+test('auto-merge waits for the gates left for later too', async (t) => {
+  const { p, job, calls } = qaSetup(t, [UNIT, INTEGRATION], { config: { autoMerge: true }, job: passedWithout({ column: 'qa', lateRun: true }) });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'merged' && !job().run);
+  assert.equal(calls.filter((c) => c === 'prMerge').length, 1);
+});
+
+test('a phase lands on its feature branch without them; the whole feature runs everything but the late ones', async (t) => {
+  const FEATURE = 'factory/feature-5-x';
+  const parent = { id: '5', repo: 'o/api', issue: 5, title: 'X', body: '', column: 'phases', repos: [], prs: [], runs: [], round: 0, createdAt: 1, updatedAt: 1, ghLabels: ['factory'], later: ['integration'], feature: { branch: FEATURE, repos: {} }, phases: [{ n: 1, title: 'A', dependsOn: [], issue: 7 }, { n: 2, title: 'B', dependsOn: [1], issue: 8 }] };
+  const { p, job, calls } = qaSetup(t, [UNIT, INTEGRATION, { repo: 'api', name: 'e2e', run: 'true', late: true }], { job: passedWithout({ part: { of: 5, n: 1, total: 2, title: 'A' } }), others: { 5: parent } });
+  const whole = p.snapshot().jobs.find((j) => j.issue === 5);
+  assert.deepEqual(whole.later, ['e2e'], 'its own choice was for its phases');
+  p.routeContext('/api/jobs/:n', ['7'])[0].prs[0].url = 'https://github.com/o/api/pull/9';
+  await act(p, 'approve');
+  assert.notEqual(job().column, 'qa', 'not queued for the gates left over');
+  assert.match(job().why, /targets main, not the feature branch/, 'it went on to land (the fake PR aims at main)');
+  assert.ok(!calls.includes('prMerge'));
+});
+
+test('choosing the tests of an issue: names of its gates only, and not once it is finished', (t) => {
+  const { p, job } = qaSetup(t, [UNIT, INTEGRATION, { repo: 'api', name: 'e2e', run: 'true', late: true }]);
+  assert.deepEqual(job().later, ['e2e'], 'late ones wait unless ticked');
+  act(p, 'tests', { later: ['integration'] });
+  assert.deepEqual(job().later, ['integration']);
+  act(p, 'tests', { later: [] });
+  assert.deepEqual(job().later, []);
+  assert.throws(() => act(p, 'tests', { later: ['nope'] }), /names of the project's gates/);
+  assert.throws(() => act(p, 'tests', {}), /names of the project's gates/);
+  p.routeContext('/api/jobs/:n', ['7'])[0].column = 'merged';
+  assert.throws(() => act(p, 'tests', { later: [] }), /it is finished/);
+  assert.deepEqual(p.snapshot().tests.map((x) => [x.name, x.late, x.ms]), [['unit', false, null], ['integration', false, null], ['e2e', true, null]]);
+});
+
+test('a gate’s whole output is kept on disk without secrets, and the developer gets its end and where the rest is', async (t) => {
+  const { p, job } = qaSetup(t, { repo: 'api', name: '../../unit', run: 'for i in $(seq 1 200); do echo "line $i"; done; printf "pass hunter2"; exit 1' });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  const { log } = job().gates.results[0];
+  assert.match(path.relative(path.join(p.dir ?? '/', '/'), log), /runs\/[^/]+\/gates\/1-api-unit\.log$/);
+  await until(() => /redacted/.test(fs.readFileSync(log, 'utf8')));
+  const text = fs.readFileSync(log, 'utf8');
+  assert.match(text, /line 1\n[\s\S]*line 200\npass \[redacted\]/);
+  assert.doesNotMatch(text, /hunter2/);
+  assert.equal(text.match(/── gate /g).length, 2, 'both runs of it');
+  assert.ok(job().fixWhy.includes(log));
+  assert.ok(!job().fixWhy.includes('line 165\n') && job().fixWhy.includes('line 175\n'));
 });

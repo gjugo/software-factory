@@ -231,3 +231,22 @@ test('no docker container is stopped or removed, in any spelling; looking and ru
   assert.equal(bash('"$ROOT/scripts/dev.sh" stop api'), null);
   for (const c of ['ps', 'container ls', 'logs sf-shop-ana-db', 'exec sf-shop-ana-db psql -U postgres -c "select 1"']) assert.equal(bash(`docker ${c}`), null, c);
 });
+
+test('whole suites are the factory’s to run (FACTORY_SUITES); the tests of a change are not', () => {
+  const FACTORY_SUITES = 'mvnw?\\b(?!.*\\s-Dtest=).*\\s(test|verify)\\b\n([\npnpm( run)? test:e2e$';
+  const run = (c, role = 'dev') => bash(c, { FACTORY_SUITES, FACTORY_ROLE: role });
+  for (const c of [
+    './mvnw test', './mvnw -q clean test > "$FACTORY_TMP/unit.log" 2>&1; echo "exit $?"', 'cd api && DB_NAME="$FACTORY_TEST_DB" ./mvnw -q test -Pintegration-tests',
+    'timeout 900 ./mvnw verify', 'nohup ./mvnw test &', 'bash -c "./mvnw test"', '(cd api; mvn test)', 'E2E_PORT=3101 pnpm test:e2e', 'out=$(./mvnw test)',
+  ]) {
+    assert.match(run(c) ?? '', /the factory runs the whole suites/, c);
+    assert.match(run(c, 'qa') ?? '', /the factory runs the whole suites/, c);
+  }
+  for (const c of [
+    './mvnw test -Dtest=OrderTest,CartTest', 'DB_NAME="$FACTORY_TEST_DB" ./mvnw -q test -Pintegration-tests -Dtest="CartIT"', './mvnw -q -DskipTests compile', 'pnpm test:e2e e2e/cart.spec.ts',
+    'git commit -m "ran ./mvnw test"', 'echo "./mvnw test"', 'grep -rn "./mvnw test" docs', 'gh pr create --body "Unit: ./mvnw test" --title x', 'ps aux | grep "mvnw test"',
+    "cat > \"$FACTORY_TMP/body.md\" <<'EOF'\n- Unit `./mvnw test -Dtest=A`\nEOF",
+  ]) assert.equal(run(c), null, c);
+  assert.equal(bash('./mvnw test'), null, 'no pattern, no rule');
+  assert.equal(run('./mvnw test', 'setup'), null);
+});

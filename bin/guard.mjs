@@ -2,7 +2,7 @@
 // The factory's safety rules, in one place: a PreToolUse hook every agent session runs before each tool call.
 // Exit 2 blocks the call and tells the agent why. Agents otherwise run unattended with every permission.
 //
-// FACTORY_ROLE (dev | plan | qa | audit | ceo | setup), FACTORY_FORBIDDEN_HOSTS (the project's, one regex per line), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
+// FACTORY_ROLE (dev | plan | qa | audit | ceo | setup), FACTORY_FORBIDDEN_HOSTS and FACTORY_SUITES (the project's, one regex per line), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
 // FACTORY_MACHINE come from the session's env.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,11 +38,11 @@ function factoryFile(all, env) {
 }
 /** Hosts an agent must never send requests to: cloud hosting everywhere, plus the project's own (runtime.forbiddenHosts). */
 const CLOUD_HOSTS = /\.run\.app\b|\.web\.app\b|\.appspot\.com\b|\.firebaseapp\.com\b|\.herokuapp\.com\b|\.vercel\.app\b|\.netlify\.app\b|\.fly\.dev\b|digitalocean/i;
-/** The project's hosts, one regular expression per line of FACTORY_FORBIDDEN_HOSTS. A bad one is skipped. */
-function projectHosts(env) {
-  return String(env.FACTORY_FORBIDDEN_HOSTS ?? '').split('\n').filter(Boolean).flatMap((h) => {
+/** A variable's regular expressions, one per line. A bad one is skipped. */
+function patterns(lines, flags) {
+  return String(lines ?? '').split('\n').filter(Boolean).flatMap((h) => {
     try {
-      return [new RegExp(h, 'i')];
+      return [new RegExp(h, flags)];
     } catch {
       return [];
     }
@@ -54,7 +54,7 @@ function projectHosts(env) {
  */
 const forbiddenHost = (text, env) => {
   const hosts = [...text.matchAll(/(?:^|[\s"'=@/])([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=[:/\s"'?#]|$)/gi)].map((m) => m[1]);
-  return [CLOUD_HOSTS, ...projectHosts(env)].some((re) => re.test(text) || hosts.some((h) => re.test(h)));
+  return [CLOUD_HOSTS, ...patterns(env.FACTORY_FORBIDDEN_HOSTS, 'i')].some((re) => re.test(text) || hosts.some((h) => re.test(h)));
 };
 /** Commands that reach cloud infrastructure. */
 const CLOUD_CLIS = new Set(['gcloud', 'gsutil', 'bq', 'firebase', 'doctl', 'terraform', 'kubectl', 'ssh', 'scp', 'sftp', 'flyctl']);
@@ -387,10 +387,27 @@ function dockerWords(w) {
   return w.slice(1, i + 1);
 }
 
+/**
+ * Whether a simple command (shell words) runs a whole suite the factory runs itself (FACTORY_SUITES). The pattern has to
+ * match from the command's own name, after what a wrapper left before it (`timeout 600 ./mvnw test`): a command that
+ * only names one (a commit message, grep, echo) runs nothing.
+ */
+function runsSuite(w, suites) {
+  let k = 0;
+  while (k < w.length - 1 && /^-|^\d+[smhd]?$|^\w+=/.test(w[k])) k += 1;
+  const text = w.slice(k).join(' ');
+  return suites.some((re) => {
+    const at = text.search(re);
+    return at >= 0 && at < w[k].length;
+  });
+}
+
 function checkBash(command, role, env) {
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
 
   const cmds = commands(command);
+  const suites = ['dev', 'qa'].includes(role) ? patterns(env.FACTORY_SUITES) : [];
+  if (suites.length && cmds.some((w) => runsSuite(w, suites))) return 'the factory runs the whole suites itself, on the pushed commit: run only the tests related to the change, by name';
   for (const w of cmds) {
     const cmd = path.basename(w[0]);
     // git's own programs (git-push in `git --exec-path`) are git and their subcommand under one name

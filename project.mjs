@@ -14,7 +14,7 @@ import { createExplorer } from './explore.mjs';
 import { allLanded, approveTogether, builtTogether, baseCheck, baseOf as featureBaseOf, conflictFix, createFeatureBranches, deleteEmptyFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal, syncFeatureBranches } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
-import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gateNames, gatePlan, gatesFor, lateNames, laterNames, runGates } from './gates.mjs';
 import { createMachines } from './machines.mjs';
 import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, phaseMap, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, gatesBlock, gateSteps, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
@@ -469,7 +469,7 @@ export function createProject(initialDef, ctx) {
       QA_BRIEF: projectFile('brief.md', 'qa-brief.md'), SECURITY_RULES: read('security-rules.md'), SECURITY_BASELINE: projectFile('security-baseline.md', 'security-baseline.md'),
       SECURITY_NOTES: projectFile('security.md') || '(not described yet: work out what the app is from its code)', STACK: stack,
       FILE_WHERE: d.issues.mode === 'all' ? `any of ${issueRepos(d).join(', ')}: give each new issue a "repo" (the one whose code it mostly changes).` : `${d.issues.repo} (every issue goes there).`,
-      ...gateSteps(d.runtime?.gates), // QA_GATES, DEV_GATES
+      ...gateSteps(d.runtime?.gates, { later: o.job ? laterOf(o.job) : [], feature }), // QA_GATES, DEV_GATES
       PREVIEW_INDEX: ctx.preview.index, MACHINES: `${ctx.agentIndex(config.agents[0])}–${ctx.agentIndex(config.agents.at(-1))}`, LOCALS: d.repos.map((r) => `${r.name}: ${localPath(r) ?? '(none)'}`).join('; '),
     };
   }
@@ -746,7 +746,8 @@ export function createProject(initialDef, ctx) {
    * You approved the plan: the text as it stands now (yours, if you edited it on GitHub) is what gets built. A plan of
    * two or more phases is built together on a feature branch (`together`, the default) or each phase on its own.
    */
-  function approvePlan(job, how, { together = true } = {}) {
+  function approvePlan(job, how, { together = true, later = null } = {}) {
+    if (later) job.later = later;
     job.plan.text = currentPlanText(job) ?? job.plan.text;
     job.plan.approved = { at: Date.now(), how }; // what was approved is job.plan.text: an edit after this clears it
     const phases = planPhases(job.plan.text);
@@ -801,7 +802,7 @@ export function createProject(initialDef, ctx) {
         // filed before, its number never saved (GitHub made it, then the call failed; or a restart): the poll has it
         const before = Object.values(state.jobs).find((o) => o.repo === job.repo && !o.part && !['merged', 'closed'].includes(o.column) && String(o.body ?? '').startsWith(phaseMark(job.issue, p.n)));
         if (before) {
-          Object.assign(before, { part: { of: job.issue, n: p.n, total, title: p.title }, repos: job.repos ?? [] });
+          Object.assign(before, { part: { of: job.issue, n: p.n, total, title: p.title }, repos: job.repos ?? [], ...(job.later && { later: job.later }) });
           p.issue = before.issue;
           if (before.column === 'inbox') move(before, 'ready', `phase ${p.n} of ${total} of ${ref(job)}`);
           checkBlockers(before);
@@ -811,6 +812,7 @@ export function createProject(initialDef, ctx) {
         const { title, body } = phaseIssue({ parent: job, phase: phases[p.n - 1], total, deps }); // the plan is frozen once filed
         const column = deps.length ? 'blocked' : 'ready';
         const child = await fileIssue(job.repo, { title, body, labels: [label(), statusLabel(column)], column, repos: job.repos ?? [], part: { of: job.issue, n: p.n, total, title: p.title } });
+        if (job.later) child.later = job.later;
         p.issue = child.issue;
         checkBlockers(child);
         activity(`${ref(child)} filed: phase ${p.n} of ${total} of ${ref(job)}`);
@@ -1000,6 +1002,7 @@ export function createProject(initialDef, ctx) {
   function startBuild(job, agent) {
     Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null, recheck: false, gates: null, baseSentBack: false });
     delete job.landWait;
+    delete job.lateRun;
     move(job, 'building', `${agent} is building it`);
     launch({
       kind: 'build', role: 'dev', template: 'dev', agent, job, prompt: buildTask(job, parentOf(job)),
@@ -1271,6 +1274,7 @@ export function createProject(initialDef, ctx) {
     // sent back (by you, QA or a gate): a landing that waited for its checks waits no more, or it would land on its own
     // when the job is back in Needs you with the earlier QA's pass
     delete job.landWait;
+    delete job.lateRun;
     move(job, 'fixing', oneLine(why, 120));
   }
 
@@ -1298,7 +1302,7 @@ export function createProject(initialDef, ctx) {
 
   function startQa(job, agent) {
     job.qaAgent = agent;
-    move(job, 'qa', `${agent} is testing it`);
+    move(job, 'qa', job.lateRun ? `the factory is running the tests left for the end` : `${agent} is testing it`);
     const withPr = new Set(job.prs.map((p) => repoOf(p.repo)?.name));
     launch({
       kind: 'qa', role: 'qa', template: 'qa', agent, job, prompt: qaTask(job, parentOf(job)),
@@ -1308,13 +1312,14 @@ export function createProject(initialDef, ctx) {
         // the whole feature is tested with the default branch merged in; sent to a fix, or to you (still conflicting
         // after a fix), it is not tested
         const feature = job.feature && job.phases;
-        if (feature && ((await syncFeature(job, { own: true, log })) || job.column !== 'qa')) return true;
+        // (not before the tests left for the end: QA passed these commits, and a sync would move them)
+        if (feature && !job.lateRun && ((await syncFeature(job, { own: true, log })) || job.column !== 'qa')) return true;
         for (const p of job.prs) {
           const v = await gh.prView(p.repo, p.number);
           if (v.mergeable === 'CONFLICTING') {
             const b = prBase(job, p, v);
             log.push('system', `${p.repo}#${p.number} conflicts with ${b}: back to the developer first`);
-            sendToFix(job, `${p.repo}#${p.number} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve the conflicts, run the gates again and push.`);
+            sendToFix(job, `${p.repo}#${p.number} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve the conflicts, run the tests of what the merge touched and push.`);
             return true;
           }
         }
@@ -1323,7 +1328,7 @@ export function createProject(initialDef, ctx) {
         job.qaHeads = feature ? Object.fromEntries(await Promise.all(job.prs.map(async (p) => [`${p.repo}#${p.number}`, await gh.branchTip(p.repo, job.branch)]))) : await prHeads(job);
         return false;
       },
-      prepared: (m) => qaGates(job, agent, m),
+      prepared: (m) => qaGates(job, agent, { ...m, dir: path.join(ctx.dirs.runs, job.run, 'gates') }),
       after: (res, report, shots) => afterQa(job, agent, res, report, shots),
     });
   }
@@ -1331,29 +1336,45 @@ export function createProject(initialDef, ctx) {
   /**
    * The gates of the changed repos, run by the factory on QA's checkout (the commits in job.qaHeads) before its session.
    * Red: back to the developer with the output, and no QA session (true ends the run). Green: their results for QA's
-   * task. The same commits as a green run before (a QA retry) aren't run again.
+   * task. What passed on the same commits before (a QA retry) isn't run again. The gates you left for later (laterOf)
+   * are skipped; with job.lateRun (queueLate) this run is for those alone, and ends without a session either way.
    */
-  async function qaGates(job, agent, { cwd, index, log, note, out, onSpawn, signal }) {
+  async function qaGates(job, agent, { cwd, index, dir, log, note, out, onSpawn, signal }) {
     // stopped, closed or taken off the factory while its machine was prepared (nothing to kill then): it stays where
     // whoever did that put it, as after a session (launch → after)
     const moved = () => job.column !== 'qa' || removed || ctx.stopping();
     if (moved()) return true;
     const rt = def().runtime;
     const gates = gatesFor(rt, new Set(job.prs.map((p) => repoOf(p.repo)?.name)));
-    if (!gates.length) return '';
-    if (gatesCurrent(job.gates, job.qaHeads)) {
-      log.push('system', '── gates: they passed on these same commits before, not run again');
-      return gatesBlock(job.gates, true);
+    // QA's pass holds for the commits it tested: pushed to since, the change is tested again from the start
+    const late = !!job.lateRun && job.qa?.verdict === 'pass' && !!job.gates?.ok && JSON.stringify(job.gates.heads) === JSON.stringify(job.qaHeads);
+    if (!late) delete job.lateRun;
+    if (!gates.length) return late ? lateDone(job) : '';
+    // one that failed stays in the rounds until it passes, or the next fix would go through a whole QA to learn it is
+    // still broken; not for a phase that lands on a feature branch, which never needs it
+    const failing = featureOf(job) ? [] : (job.gates?.results ?? []).filter((x) => !x.ok).map((x) => x.name);
+    const { kept, todo, skipped } = gatePlan(gates, job.gates, job.qaHeads, late ? [] : laterOf(job).filter((n) => !failing.includes(n)));
+    if (skipped.length) log.push('system', `── gates left for later: ${gateNames(skipped)}`);
+    if (!todo.length) {
+      if (kept.length) log.push('system', '── gates: they passed on these same commits before, not run again');
+      job.gates = { heads: job.qaHeads, at: kept.length ? job.gates.at : Date.now(), ok: true, results: kept, skipped };
+      return late ? lateDone(job) : gatesBlock(job.gates, kept.length > 0);
     }
-    job.why = `the factory is running the gates, then ${agent} tests it`;
-    const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, before: job.gates?.results, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
+    job.why = late ? `the factory is running the tests left for the end: ${gateNames(todo)}` : `the factory is running the gates, then ${agent} tests it`;
+    const logs = gateLogs(dir);
+    const run = await runGates({ rt, gates: todo, logFor: logs.of, work: cwd, rel: layout(def()).rel, before: job.gates?.results, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) }).finally(logs.close);
     if (run.stopped || moved()) return true; // whoever stopped it has moved the job
     // a test's name that holds a secret isn't kept, and a list without it would be wrong: that gate then runs in full
     const clean = ({ tests, ...x }) => ({ ...x, tail: redact(x.tail), ...(tests?.every((n) => redact(n) === n) && { tests }) });
-    job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map(clean) };
+    // their install failed: what passed still stands, and Try again runs only these once more
+    if (late && run.error) {
+      needsYou(job, `the tests left for the end couldn't run: ${redact(run.error)}`);
+      return true;
+    }
+    job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, skipped, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: [...kept, ...run.results.map(clean)] };
     const again = job.recheck; // whatever the commits: the default branch may have been merged in meanwhile
     job.recheck = false; // once: your own Try again starts over
-    if (run.ok) return gatesBlock(job.gates, false);
+    if (run.ok) return late ? lateDone(job) : gatesBlock(job.gates, false);
     const red = run.results.filter((x) => !x.ok).map((x) => `${x.repo} · ${x.name}`).join(', ');
     activity(`the gates failed on ${ref(job)}: ${run.error ?? red}`);
     // an earlier round's pass was for other commits: left standing, Approve (or a landing waiting for its checks) would
@@ -1365,6 +1386,68 @@ export function createProject(initialDef, ctx) {
     else if (again) needsYou(job, `the gates failed again (${red}), and ${job.agent} found nothing to fix in the change`);
     else failedRound(job, 'the gates failed', gateFailure(job.gates), 'gates');
     return true;
+  }
+
+  /**
+   * The names of the gates a job's rounds leave out: the ones you unticked, or the run setup's `late` ones. A plan's
+   * whole feature has no say of its own (its choice was for its phases): everything runs but the `late` ones.
+   */
+  function laterOf(job) {
+    const rt = def().runtime;
+    const late = lateNames(rt);
+    if (job.phases || !job.later) return late;
+    return job.later.filter((n) => (rt?.gates ?? []).some((g) => g.name === n)); // one gone from the run setup since
+  }
+
+  /**
+   * Gates left for later have no result on the commits QA passed: they run now, before the default branch gets the
+   * change. A phase landing on a feature branch leaves them to the whole feature's QA. True when they are queued.
+   */
+  function queueLate(job) {
+    if (!job.gates?.skipped?.length || featureOf(job)) return false;
+    job.lateRun = true;
+    move(job, 'qa', `QA passed; before the merge, the tests left for the end: ${gateNames(job.gates.skipped)}`);
+    return true;
+  }
+
+  /** The gates left for the end passed too. True: the run ends here, with no session. */
+  async function lateDone(job) {
+    delete job.lateRun;
+    await qaPassed(job).catch((err) => needsYou(job, `QA passed, but the merge failed: ${oneLine(err.message, 200)}`));
+    return true;
+  }
+
+  /** QA passed and no gate is left: merged now (autoMerge), or yours to approve. */
+  async function qaPassed(job) {
+    if (config.autoMerge && !DRY) return mergeAll(job);
+    needsYou(job, 'QA passed: approve to merge');
+  }
+
+  /** The files in `dir` that keep each gate's whole output, secrets taken out line by line. */
+  function gateLogs(dir) {
+    const open = new Map();
+    const of = (g) => {
+      const key = `${g.repo}-${g.name}`.replace(/\W+/g, '-');
+      if (!open.has(g)) {
+        const file = path.join(dir, `${open.size + 1}-${key}.log`);
+        const log = new RunLog(file, redact);
+        let rest = '';
+        open.set(g, {
+          file,
+          write: (text) => {
+            const lines = (rest + text).split('\n');
+            rest = lines.pop();
+            if (lines.length) log.push('out', lines.join('\n'));
+          },
+          close: () => {
+            if (rest) log.push('out', rest);
+            log.close();
+          },
+        });
+      }
+      return open.get(g);
+    };
+    return { of, close: () => open.forEach((l) => l.close()) };
   }
 
   /** A failed round (QA's verdict or a red gate): back to the developer, or to you after config.maxFixRounds of them. */
@@ -1416,8 +1499,7 @@ export function createProject(initialDef, ctx) {
         delete job.landWait; // a new pass waits its own 30 minutes for its checks
         return landPhase(job);
       }
-      if (config.autoMerge && !DRY) return mergeAll(job);
-      return needsYou(job, 'QA passed: approve to merge');
+      return queueLate(job) ? undefined : qaPassed(job);
     }
     const problems = (report.problems ?? []).map((p) => `- ${p.repo ?? ''}: ${p.what}${p.fix ? ` → ${p.fix}` : ''}`);
     const sec = blocking.map((f) => `- [${f.severity}] ${f.title} (${f.location}): ${f.fix ?? ''}\n  Reproduction: ${f.reproduction ?? ''}`);
@@ -1473,6 +1555,8 @@ export function createProject(initialDef, ctx) {
    */
   async function mergeAll(job) {
     const feature = featureOf(job);
+    // the default branch never gets a change some gate hasn't passed, whoever asks for the merge
+    if (queueLate(job)) return;
     // a sync of the feature branch under way first: GitHub refuses a merge whose base moved under it
     if (feature) await syncing.get(parentOf(job)?.id)?.catch(() => undefined);
     // a landing waits on (retryLandings) only while its checks run: any other stop, or an error, ends the wait
@@ -1485,7 +1569,7 @@ export function createProject(initialDef, ctx) {
       if (v.state !== 'OPEN') return needsYou(job, `${key} is ${v.state.toLowerCase()}`);
       if (feature && v.baseRefName !== feature) return needsYou(job, `${key} targets ${v.baseRefName}, not the feature branch ${feature}: retarget it on GitHub, then retry QA`);
       const b = prBase(job, p, v);
-      if (v.mergeable === 'CONFLICTING') return sendToFix(job, `${key} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve, run the gates and push.`);
+      if (v.mergeable === 'CONFLICTING') return sendToFix(job, `${key} conflicts with ${b}. Merge origin/${b} into ${job.branch}, resolve, run the tests of what the merge touched and push.`);
       if (job.qaHeads?.[key] && job.qaHeads[key] !== v.headRefOid) return needsYou(job, `${key} changed after QA tested it: retry QA`);
       const checks = checksState(v);
       if (checks === 'pending') return feature ? waitForChecks(job, key, wait) : needsYou(job, `checks still running on ${key}: approve again when they are green`);
@@ -1865,13 +1949,27 @@ export function createProject(initialDef, ctx) {
     return { plan: { ...j.plan, phases, featureBranch: featureBranch(j), ...(phases.length > 1 && { phaseMap: phaseMap(phases) }) } };
   }
 
+  /** The gates by name, for choosing which run in every round: { name, late, repos, ms: how long they last took, or null }. */
+  function testsView() {
+    const gates = def().runtime?.gates ?? [];
+    const runs = Object.values(state.jobs).filter((j) => j.gates?.results).sort((a, b) => b.gates.at - a.gates.at);
+    // a whole run only: not one of just the failed tests, nor one cut short by a failure
+    const took = (g) => runs.flatMap((j) => j.gates.results).find((x) => x.repo === g.repo && x.name === g.name && x.ok && !x.again && !x.only)?.ms;
+    return [...new Set(gates.map((g) => g.name))].map((name) => {
+      const own = gates.filter((g) => g.name === name);
+      const ms = own.map(took).filter(Number.isFinite);
+      return { name, late: own.some((g) => g.late), repos: own.map((g) => g.repo), ms: ms.length ? ms.reduce((a, b) => a + b) : null };
+    });
+  }
+
   function snapshot() {
     const d = def();
     return {
       project: { ...d, issueRepos: issueRepos(d), childRepos: childRepos(d).map((r) => r.name), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
+      tests: testsView(),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
-      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, ...planView(j), ...(j.phases && { phaseMap: phaseMap(j.phases) }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), inPhases: featureInPhases(j), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
+      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, later: laterOf(j), ...planView(j), ...(j.phases && { phaseMap: phaseMap(j.phases) }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), inPhases: featureInPhases(j), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
       chat: recentChat(state.chat, 40),
       audits: state.audits,
       activity: state.activity.slice(0, 60),
@@ -1954,9 +2052,20 @@ export function createProject(initialDef, ctx) {
     // on its own (false)
     'POST /api/jobs/:n/approve-plan': (b, job) => {
       const together = approveTogether(b);
+      const later = laterNames(b, def().runtime);
       if (job.run || job.column !== 'plan-review') throw new Error('no plan waits for approval');
       activity(`${ref(job)}: plan approved by you${together ? '' : ', each phase on its own'}`);
-      approvePlan(job, 'on the dashboard', { together });
+      approvePlan(job, 'on the dashboard', { together, later });
+    },
+    // which gates wait for the end (later: their names); the next QA start goes by it. A choice among the saved run
+    // setup's gates: it makes the factory run nothing new, so it isn't Mac-only
+    'POST /api/jobs/:n/tests': (b, job) => {
+      const later = laterNames(b, def().runtime);
+      if (!later) throw new Error('later must be a list of the names of the project\'s gates');
+      if (done(job)) throw new Error('it is finished: nothing is left to test');
+      if (job.phases) throw new Error('its phases each have their own choice, and the whole feature gets every test');
+      job.later = later;
+      activity(`${ref(job)}: ${later.length ? `left for the end: ${later.join(', ')}` : 'every test runs in every round'}`);
     },
     'POST /api/jobs/:n/revise-plan': (b, job) => {
       // Not once there are pull requests: a new plan would have them rebuilt from scratch on the same branch.
@@ -2034,6 +2143,7 @@ export function createProject(initialDef, ctx) {
       if (job.run || !job.prs.length) throw new Error('nothing to test');
       if (featureInPhases(job)) throw new Error('its phases are still being built: the whole feature is tested once every phase has landed');
       job.qaRetries = 0;
+      delete job.lateRun; // all of it again, not only the gates left for the end
       move(job, 'qa', 'QA again, at your request');
     },
     'POST /api/jobs/:n/retry': async (b, job) => {

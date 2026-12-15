@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { attachmentLines } from './chatfiles.mjs';
 import { allLanded, builtTogether } from './feature.mjs';
-import { gateLines } from './gates.mjs';
+import { gateLines, gateNames } from './gates.mjs';
 import { layout, repoBy } from './projects.mjs';
 import { fill, joinLines } from './util.mjs';
 
@@ -121,11 +121,11 @@ export function fixTask(job, why, resumed, parent) {
     '',
     ...(bare ? [] : ['The pull requests:', prList(job), '']),
     bare
-      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. The step of your instructions that opens them does not apply here. Change only what the fix needs: the plan's phases are built as their own issues, so build none of them here. Run the gates again for what you changed. End with the JSON report ("prs" empty).`
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Open no pull request. The step of your instructions that opens them does not apply here. Change only what the fix needs: the plan's phases are built as their own issues, so build none of them here. Run the tests of what you changed again. End with the JSON report ("prs" empty).`
       // a plan built together, its phases still open: the factory opens the feature's draft PRs, never the developer
       : builtTogether(job) && !allLanded(job)
-      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`
-      : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the gates again for what you changed. End with the same JSON report as before, listing every PR.`,
+      ? `Fix it on ${job.branch} and push: git push origin ${job.branch}. Run the tests of what you changed again. End with the same JSON report as before, listing every PR.`
+      : `Fix it on the same branches (${job.branch}) and push: git push origin ${job.branch}. Don't open new pull requests, unless the fix needs a repo that has none yet. Run the tests of what you changed again. End with the same JSON report as before, listing every PR.`,
   ]);
 }
 
@@ -159,23 +159,28 @@ export function continueTask(job, why, resumed, parent) {
  * Step 3 of QA's and step 4 of the developer's instructions: with gates in the run setup the factory runs them on the
  * pushed commit before QA (gates.mjs), so neither runs them in full; without, each runs the repos' gates itself.
  */
-export function gateSteps(gates) {
+export function gateSteps(gates, { later = [], feature = null } = {}) {
   if (!gates?.length) {
     return {
       DEV_GATES: "Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.",
       QA_GATES: "Run each changed repo's gates as its CLAUDE.md says (E2E when the change calls for it).",
     };
   }
-  const list = gates.map((g) => `${g.repo} · ${g.name}: ${g.run}`).join('; ');
+  const show = (gs) => gs.map((g) => `${g.repo} · ${g.name}: ${g.run}`).join('; ');
+  const now = gates.filter((g) => !later.includes(g.name));
+  const rest = gates.filter((g) => later.includes(g.name));
+  const list = show(now) || 'none of them in this round';
+  const when = feature ? `when the whole feature is tested on ${feature}` : 'once QA has passed, before the merge';
+  const left = rest.length ? ` Left for later, at the manager's choice: ${show(rest)}. The factory runs them ${when}.` : '';
   return {
-    DEV_GATES: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed) and fix what you broke. The factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with its output: run one in full yourself only when your change could break it in ways the tests of what you changed don't show.`,
-    QA_GATES: `The factory ran the project's gates (${list}) on the commits you test before your session; your task has their results. Don't run them again: to look into something, run the single test. Run what they don't cover: the E2E specs the change calls for, and anything a changed repo's CLAUDE.md asks for that the list leaves out.`,
+    DEV_GATES: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed, by name) and fix what you broke. Never run a whole suite, whatever a repo's CLAUDE.md or the review below says: the factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with the failed tests and the file with its output.${left}${rest.length ? ' Run the tests in them that touch your change yourself; nothing else tests it against them before then.' : ''} In your report and the PRs, give the tests you ran, and that the factory runs the suites.`,
+    QA_GATES: `The factory ran the project's gates (${list}) on the commits you test before your session; your task has their results. Don't run them again: to look into something, run the single test. Run what they don't cover: the E2E specs the change calls for, and anything a changed repo's CLAUDE.md asks for that the list leaves out.${left}${rest.length ? " Don't run those suites or report them as missing; run the single tests in them you need." : ''} A developer who ran only the tests of their change did as told: that is no problem to report.`,
   };
 }
 
 /** The gates' results, for QA's task. */
 export const gatesBlock = (run, cached) =>
-  `\n\nThe factory ran the gates on the commits you test${cached ? ' (on an earlier QA start: the commits haven\'t changed since)' : ''}, and they passed:\n${gateLines(run.results)}`;
+  `\n\nThe factory ran the gates on the commits you test${cached ? ' (on an earlier QA start: the commits haven\'t changed since)' : ''}, and they passed:\n${gateLines(run.results) || '- (none runs in this round)'}${run.skipped?.length ? `\nLeft for later, at the manager's choice: ${gateNames(run.skipped)}.` : ''}`;
 
 export function qaTask(job, parent) {
   const plan = planBlock(job, parent);

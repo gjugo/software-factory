@@ -237,7 +237,7 @@ export async function syncFeatureBranches({ gh, repos, feature, now = Date.now()
 
 /** What the fix session of a parent whose feature branch conflicts with the default branch in `repos` is told. */
 export const conflictFix = (feature, repos) => joinLines([
-  ...repos.map((r) => `${r.github}: ${feature.branch} conflicts with ${r.defaultBranch}. Merge origin/${r.defaultBranch} into ${feature.branch}, resolve, run the gates and push.`),
+  ...repos.map((r) => `${r.github}: ${feature.branch} conflicts with ${r.defaultBranch}. Merge origin/${r.defaultBranch} into ${feature.branch}, resolve, run the tests of what the merge touched and push.`),
   '',
   `Merge, never rebase: git fetch origin, check out ${feature.branch} at origin/${feature.branch}, git merge origin/<default branch>, resolve, commit the merge, git push origin ${feature.branch}. A phase may land on ${feature.branch} meanwhile: if the push is refused, merge origin/${feature.branch} too and push again.`,
 ]);

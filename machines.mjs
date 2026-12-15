@@ -60,6 +60,8 @@ export function createMachines({ project, home, factoryDir }) {
       FACTORY_WORKDIR: workDir(name),
       FACTORY_TMP: tmp,
       FACTORY_FORBIDDEN_HOSTS: (def().runtime?.forbiddenHosts ?? []).join('\n'),
+      // whole suites only the factory runs (a gate's `full`): bin/guard.mjs refuses them to the developer and QA
+      FACTORY_SUITES: (def().runtime?.gates ?? []).map((g) => g.full).filter(Boolean).join('\n'),
       TMPDIR: tmp,
       ...runtimeEnv(def(), name, index),
       // long test runs (integration tests, E2E waiting for its lock) need more than Claude Code's 2-minute Bash default

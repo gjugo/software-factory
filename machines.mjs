@@ -332,19 +332,28 @@ export function createMachines({ project, home, factoryDir }) {
         throw err;
       }
     }
-    if (server) await ownPassword(c, u);
+    if (server && (await takesItsPassword(from, u))) await ownPassword(c, u);
     if (test && !(await exists(test))) await create(test);
   }
 
   /**
    * The source's roles overwrite the superuser's password with a stored one that may be wrong or unusable here: set back
    * to the server's own, each session, so one left broken is repaired too. Other roles keep what the source stored.
-   * Read inside the container, never on a command line.
+   * Read inside the container, never on a command line, and kept out of its log (a source run with log_statement=all).
    */
   const ownPassword = (container, admin) => dockerMust(['exec', container, 'sh', '-c', `[ -z "$POSTGRES_PASSWORD" ] || psql -q -v ON_ERROR_STOP=1 -U "$1" -d postgres <<'SQL'
+SET log_statement = 'none';
+SET log_min_duration_statement = -1;
+SET log_min_error_statement = 'panic';
 \\set password \`printenv POSTGRES_PASSWORD\`
 ALTER ROLE CURRENT_USER PASSWORD :'password';
 SQL`, 'sh', admin]);
+
+  /**
+   * Does the source accept its container's POSTGRES_PASSWORD, or any? One changed since the container was made does not,
+   * and then the stored one its roles brought is right. Asked at its own address: loopback is always trusted.
+   */
+  const takesItsPassword = async (container, admin) => (await docker(['exec', container, 'sh', '-c', `PGPASSWORD="$POSTGRES_PASSWORD" psql -w -h "$(hostname -i | cut -d' ' -f1)" -U "$1" -d postgres -c 'select 1'`, 'sh', admin])).code === 0;
 
   /** A command in one container into a command in another (or the same one), streamed: a dump can be larger than memory. */
   function pipe(from, out, to, into) {

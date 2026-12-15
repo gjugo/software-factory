@@ -112,6 +112,7 @@ if (cmd === 'createdb') { box.dbs.push(db); end(0); }
 if (cmd === 'dropdb') { box.dbs = box.dbs.filter((x) => x !== db); end(0); }
 if (cmd === 'psql' && a.includes('-tAc')) end(0, box.dbs.includes(/datname='(.*)'/.exec(db)[1]) ? '1' : '');
 if (cmd === 'psql') { (box.loaded ??= {})[db] = fs.readFileSync(0, 'utf8'); if (box.loaded[db] === 'roles') box.password = 'the source\\'s hash'; end(0); }
+if (cmd === 'sh' && /PGPASSWORD/.test(a[i + 3])) end(box.changed ? 2 : 0);
 if (cmd === 'sh' && /ALTER ROLE .* PASSWORD/.test(a[i + 3])) { box.password = box.Config.got; end(0); }
 end(0);
 `, { mode: 0o755 });
@@ -148,6 +149,7 @@ test('with db.port each machine gets its own Postgres, made like the source’s,
   assert.equal(c['sf-demo-ana-db'].Config.got, 'hunter2', 'the same password as yours');
   assert.equal(c['sf-demo-ana-db'].password, 'hunter2', 'and still so after the source\'s roles, whose stored password may be another or unusable here');
   assert.equal(docker.calls(/hunter2/).length, 0, 'never on a command line');
+  assert.equal(docker.calls(/ALTER ROLE/).length, docker.calls(/SET log_statement = 'none';[\s\S]*ALTER ROLE/).length, 'nor in the server\'s log, when it logs every statement');
 
   // the next session finds it as it is; stopped (a reboot), it is started again
   await m.prepare('ana', {}, 11);
@@ -183,6 +185,14 @@ test('a machine whose source changed is made again; a port another machine still
   await m.prepare('bruno', {}, 11);
   const { containers: c } = docker.read();
   assert.deepEqual([c['sf-demo-ana-db'].State.Running, c['sf-demo-bruno-db'].State.Running, c.pg.State.Running], [false, true, true]);
+});
+
+test('a source whose password changed since its container was made: its roles bring the right one, which stays', async (t) => {
+  const fx = fixture();
+  const docker = fakeDocker(t, fx);
+  docker.change((all) => (all.pg.changed = true));
+  await dbMachines(fx, 5432).m.prepare('ana', {}, 11);
+  assert.equal(docker.read().containers['sf-demo-ana-db'].password, 'the source\'s hash');
 });
 
 test('a Postgres that stops as it starts is said at once, with its own words', async (t) => {

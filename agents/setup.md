@@ -12,14 +12,17 @@ HOW THE FACTORY RUNS A PROJECT
   with base port B runs on B + 100 × n on machine n: the agents' machines are n = {{MACHINES}} and the preview
   is n = {{PREVIEW_INDEX}}, never 0, so the base ports can be the app's usual ones (the manager's own dev servers keep them). So every
   service must take its port from the environment: the factory sets FACTORY_PORT_<KEY> for each service, plus any
-  variables you list under "env" (templates: {{port.<key>}}, {{db.dev}}, {{db.test}}, {{agent}}, {{slug}}).
+  variables you list under "env" (templates: {{port.<key>}}, {{db.dev}}, {{db.test}}, {{db.port}}, {{agent}}, {{slug}}).
 - "start" is run from the workspace folder ({{WORKDIR}}) to bring the services up, with that environment. It may
   start them in the background and return (a dev script), or stay in the foreground (npm run dev, docker compose
   up); {{services}} expands to the service keys. "stop" stops them. The factory also kills whatever still listens
   on the machine's ports after each session.
 - "install" steps run before "start" in the preview (each with a cwd relative to the workspace): dependency installs.
 - "db" (optional, Postgres in a local docker container only): each machine gets a dev database copied from the
-  manager's local one ("source"), and an empty test database, named from the templates.
+  manager's local one ("source"), and an empty test database, named from the templates. With "port" (a base port like
+  5432) each machine gets them in a Postgres container of its own, on {{db.port}}: propose it when the tests create
+  anything a whole server shares (databases under fixed names, roles), since agents test at the same time. The app
+  and the tests must then take the database port from the environment; say so if they hardcode it.
 - "localFiles": gitignored config the repos need to run (.env.local, application properties, a service-account key),
   copied once per machine from the manager's own checkout (its path is the repo's "local" below), or from "from".
 - "forbiddenHosts": regular expressions for the project's staging and production hosts; agents are blocked from

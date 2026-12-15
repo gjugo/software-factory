@@ -177,11 +177,11 @@ export function createPreview({ config, openLog, onChange, activity }) {
     if (rt.db) {
       set({ step: `copying your database ${rt.db.source}` });
       note(`── fresh database from ${rt.db.source}`);
-      await machines.refreshDatabase(NAME);
+      await machines.refreshDatabase(NAME, index);
       if (mine !== gen) return;
     }
     set({ step: 'checking out the branches' });
-    const work = await machines.prepare(NAME, plan, note);
+    const work = await machines.prepare(NAME, plan, index, note);
     if (mine !== gen) return;
 
     const env = { ...process.env, ...machines.env(NAME, index), CI: 'true' }; // CI: no prompts, nobody to answer them

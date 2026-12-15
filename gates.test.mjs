@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gateEnv, gateFailure, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
 import { createProject } from './project.mjs';
+import { handleHook } from './terminal.mjs';
 import { validateRuntime } from './projects.mjs';
 import { gateSteps } from './prompts.mjs';
 
@@ -125,7 +126,7 @@ test('with gates, neither QA nor the developer is told to run them in full; with
 
 // ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
 
-function qaSetup(t, gateRun, { job: extra = {}, prepare, install } = {}) {
+function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) {
   const home = tmp(t);
   const work = path.join(home, 'work');
   fs.mkdirSync(path.join(work, 'api'), { recursive: true }); // repos side by side: api/ in the work folder
@@ -138,12 +139,13 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install } = {}) {
   // claude: writes down that it ran, with its prompt, and exits (no report: QA tries again)
   const claude = path.join(home, 'claude');
   const ran = path.join(home, 'claude-ran');
-  fs.writeFileSync(claude, `#!/bin/sh\nfor a; do last="$a"; done\nprintf '%s' "$last" > ${JSON.stringify(ran)}\n`, { mode: 0o755 });
+  fs.writeFileSync(claude, `#!/bin/sh\nfor a; do last="$a"; done\nprintf '%s' "$last" > ${JSON.stringify(ran)}\n${waits ? 'exec sleep 30\n' : ''}`, { mode: 0o755 });
   const calls = [];
   const gh = new Proxy({}, { get: (_, name) => async (...args) => {
     calls.push(name);
     if (name === 'prView') return { state: 'OPEN', mergeable: 'MERGEABLE', headRefOid: 'abc', baseRefName: 'main' };
-    if (['downloadAttachments', 'openIssues', 'prsForBranch', 'openPrs'].includes(name)) return [];
+    if (name === 'prsForBranch') return [{ number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN', isDraft: false, baseRefName: 'main' }];
+    if (['downloadAttachments', 'openIssues', 'openPrs'].includes(name)) return [];
     return undefined;
   } });
   const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }], ...(install && { install }) } };
@@ -228,4 +230,85 @@ test('green gates go into QA’s task, and a retry on the same commits doesn’t
   await until(() => fs.existsSync(ran) && !job().run);
   assert.match(fs.readFileSync(ran, 'utf8'), /on an earlier QA start: the commits haven't changed since/);
   assert.equal(fs.readFileSync(path.join(work, 'api', 'gate-runs'), 'utf8'), 'run\n', 'the gate ran once');
+});
+
+/** ana's fix session starts, and ends with this message: its Stop hook, as Claude Code calls it. */
+async function fixEnds(p, ctx, ran, message) {
+  p.pickWork('ana')();
+  await until(() => fs.existsSync(ran));
+  const dir = fs.readdirSync(ctx.dirs.runs).find((d) => fs.existsSync(path.join(ctx.dirs.runs, d, 'settings.json')));
+  const token = /hooks\/([\w-]+)/.exec(fs.readFileSync(path.join(ctx.dirs.runs, dir, 'settings.json'), 'utf8'))[1];
+  handleHook(token, { hook_event_name: 'Stop', last_assistant_message: message });
+}
+
+test('a red gate the developer finds nothing to fix in runs once more, costs no round, and then is yours', async (t) => {
+  const { p, job, work, ran, ctx } = qaSetup(t, 'echo run >> gate-runs; exit 1', { waits: true });
+  const go = async (agent, column) => {
+    p.pickWork(agent)();
+    await until(() => job().column === column && !job().run);
+  };
+  await go('bruno', 'fixing');
+  assert.equal(job().round, 1);
+  await fixEnds(p, ctx, ran, 'It passes here.\n```json\n{"summary":"nothing to fix","done":true}\n```');
+  await until(() => job().column === 'qa' && !job().run);
+  assert.match(job().why, /ana found nothing to fix: the gates run again/);
+  assert.equal(job().round, 0, 'the round is given back');
+  // the default branch merged in meanwhile moves the heads: still once
+  p.routeContext('/api/jobs/:n/approve', ['7'])[0].gates.heads = { 'o/api#9': 'older' };
+  await go('bruno', 'needs-you');
+  assert.match(job().why, /^the gates failed again \(api · unit\), and ana found nothing to fix/);
+  assert.equal(job().round, 0);
+  assert.equal(fs.readFileSync(path.join(work, 'api', 'gate-runs'), 'utf8'), 'run\n'.repeat(4), 'twice per start (a red gate is retried)');
+  // your own Try again starts over: red, it goes to the developer as any other
+  p.routeContext('/api/jobs/:n/approve', ['7'])[0].column = 'qa';
+  await go('bruno', 'fixing');
+  assert.equal(job().round, 1);
+});
+
+test('a fix that is there but not pushed, or a session with no report, is not "nothing to fix"', async (t) => {
+  for (const [message, ahead] of [['```json\n{"summary":"fixed","done":true}\n```', [{ repo: 'o/api', commits: 1 }]], ['I ran out of ideas.', []]]) {
+    const { p, job, ran, ctx } = qaSetup(t, 'exit 1', { waits: true });
+    p.machines.aheadOfMain = async (agent, branch, baseOf) => (assert.equal(baseOf(), `origin/${branch}`), ahead);
+    p.pickWork('bruno')();
+    await until(() => job().column === 'fixing' && !job().run);
+    await fixEnds(p, ctx, ran, message);
+    await until(() => job().column === 'needs-you' && !job().run);
+    assert.match(job().why, /pushed nothing/);
+    assert.equal(job().round, 1);
+  }
+});
+
+test('while the gates run, the dashboard can tell since when', async (t) => {
+  const { p, job, ctx } = qaSetup(t, 'sleep 1');
+  p.pickWork('bruno')();
+  const now = () => [...ctx.runs.values()][0]?.now;
+  await until(() => now()?.text === 'Running the gates');
+  assert.ok(Math.abs(Date.now() - now().at) < 5000, `at: ${now().at}`);
+  await until(() => !job().run);
+});
+
+test('db.port changed: the machines\' old servers stop, but not under a session that uses them', async (t) => {
+  const { p, job, ctx } = qaSetup(t, 'sleep 1');
+  let stops = 0;
+  p.machines.stopServers = async () => void (stops += 1);
+  const save = (port) => p.saveRuntime({ runtime: { ...p.def.runtime, db: { kind: 'postgres-docker', container: 'pg', user: 'u', source: 'shop', dev: 'shop_{{agent}}', ...(port && { port }) } } });
+  save(5432);
+  save(5432);
+  assert.equal(stops, 0, 'turned on, or saved again as it was: nothing to stop');
+  save(null);
+  p.pickWork('bruno')();
+  assert.throws(() => save(5432), /while no session/, 'first set under a session: it would be told of a server nobody made');
+  await until(() => !job().run);
+  save(5432);
+  stops = 0;
+  Object.assign(p.routeContext('/api/jobs/:n/approve', ['7'])[0], { column: 'qa', qaRetries: 0, gates: null });
+  p.pickWork('bruno')();
+  assert.throws(() => save(5433), /while no session or preview runs/);
+  assert.equal(p.def.runtime.db.port, 5432, 'not saved');
+  await until(() => !job().run);
+  save(5433);
+  save(null);
+  assert.equal(stops, 2);
+  assert.equal(p.def.runtime.db.port, undefined);
+  assert.ok(ctx.runs.size);
 });

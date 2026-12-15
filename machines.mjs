@@ -48,6 +48,20 @@ export function createMachines({ project, home, factoryDir }) {
 
   const ports = (index) => projectPorts(def(), index);
 
+  /**
+   * The whole suites only the factory runs (a gate's `full`), which bin/guard.mjs refuses to the developer and QA: a line
+   * each, "<its repo's folder in the work folder>\t<pattern>". A repo without one has a line too, with no pattern: the
+   * factory runs no suite there, so another repo's pattern must not refuse it.
+   */
+  function suites() {
+    const full = (def().runtime?.gates ?? []).filter((g) => g.full);
+    if (!full.length) return '';
+    return def().repos.flatMap(({ name }) => {
+      const own = full.filter((g) => g.repo === name).map((g) => g.full);
+      return (own.length ? own : ['']).map((p) => `${layout(def()).rel[name]}\t${p}`);
+    }).join('\n');
+  }
+
   function env(name, index) {
     const tmp = path.join(machineDir(name), 'tmp');
     fs.mkdirSync(tmp, { recursive: true });
@@ -60,8 +74,7 @@ export function createMachines({ project, home, factoryDir }) {
       FACTORY_WORKDIR: workDir(name),
       FACTORY_TMP: tmp,
       FACTORY_FORBIDDEN_HOSTS: (def().runtime?.forbiddenHosts ?? []).join('\n'),
-      // whole suites only the factory runs (a gate's `full`): bin/guard.mjs refuses them to the developer and QA
-      FACTORY_SUITES: (def().runtime?.gates ?? []).map((g) => g.full).filter(Boolean).join('\n'),
+      FACTORY_SUITES: suites(),
       TMPDIR: tmp,
       ...runtimeEnv(def(), name, index),
       // long test runs (integration tests, E2E waiting for its lock) need more than Claude Code's 2-minute Bash default

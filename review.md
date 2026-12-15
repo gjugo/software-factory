@@ -15,7 +15,8 @@ differs from this one, the repo's version wins.
    can't be skipped or set by the wrong party.
 4. The tests, cheapest tier first: unit always; integration and E2E as each repo's CLAUDE.md scales them. Steps 1–3
    edit code, so the gates run on what ships. When your instructions say the factory runs the project's gates
-   itself, run only the tests of what you changed, by name: whole suites are the factory's, on your pushed commit.
+   itself, run only the tests of what you changed, by name: whole suites are the factory's, on your pushed commit, in
+   the repos it has gates for. No test covers the change: report the tests as skipped, with that reason.
 Run the unit tests while you implement, as usual: step 4 is the final gate, not the only run. A fix made because of
 step 4 does not restart the loop: re-run the test tiers it affects.
 Each PR body gets an "### Adversarial review" section: one line per check — what ran, at what level, findings and how

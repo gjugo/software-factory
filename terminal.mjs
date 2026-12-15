@@ -46,6 +46,8 @@ export class RunLog {
     this.redact = redact;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     this.out = fs.createWriteStream(file, { flags: 'a' });
+    // a full disk: without a listener the error would end the factory, for the sake of a log
+    this.out.once('error', (err) => console.warn(`could not write ${file}: ${err.message}`)).on('error', () => undefined);
   }
   push(kind, text) {
     for (const t of this.redact(String(text)).replace(/\r/g, '').split('\n')) {

@@ -89,3 +89,13 @@ test('a build finished by a continue session is gated too', () => {
 test('a QA fix round is not gated', () => {
   assert.equal(reviewGate({ fixKind: null, devReview: [] }, 'fix'), null);
 });
+
+test('tests skipped with a reason count when the factory runs the suites: the developer may not', () => {
+  const skip = (result) => [...without('tests'), { check: 'tests', result }];
+  const gated = (result, kind) => reviewGate({ devReview: skip(result) }, kind ?? 'build', { gated: true });
+  assert.deepEqual(gated('skipped: copy only, no test covers it'), { missing: [], sendBack: false });
+  assert.deepEqual(gated('not run: nothing related, the factory runs the suites'), { missing: [], sendBack: false });
+  assert.deepEqual(gated('skipped'), { missing: ['tests (skipped without a reason)'], sendBack: true });
+  assert.deepEqual(reviewGate({ devReview: without('tests') }, 'build', { gated: true }), { missing: ['tests'], sendBack: true });
+  assert.deepEqual(missingChecks(skip('skipped: copy only')), ['tests'], 'without gates they always run');
+});

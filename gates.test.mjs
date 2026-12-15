@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gateEnv, gateFailure, gateLines, gatePlan, gatesFor, laterNames, runCommand, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gateLines, gatePlan, gatesFor, laterNames, runCommand, runGates, stillFailing } from './gates.mjs';
 import { createProject } from './project.mjs';
 import { handleHook } from './terminal.mjs';
 import { validateRuntime } from './projects.mjs';
@@ -484,7 +484,7 @@ test('QA starts without the gates left for later, and is told so; the developer 
 });
 
 test('Approve with a gate left for later merges nothing: it runs first, alone, and then the change is yours again', async (t) => {
-  const { p, job, work, ran, calls } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout() });
+  const { p, job, work, ran, calls, ctx } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout() });
   await act(p, 'approve');
   assert.equal(job().column, 'qa');
   assert.ok(!calls.includes('prMerge'), 'nothing merged');
@@ -493,6 +493,7 @@ test('Approve with a gate left for later merges nothing: it runs first, alone, a
   assert.equal(job().why, 'QA passed: approve to merge');
   assert.deepEqual(ranIn(work), ['integration'], 'unit passed on these commits already');
   assert.equal(fs.existsSync(ran), false, 'no session');
+  assert.equal(ctx.runs.get(job().runs.at(-1).id).ok, true, 'a finished run, not a failed one');
   assert.deepEqual([job().gates.skipped, job().gates.results.map((x) => x.name), job().qa.verdict], [[], ['unit', 'integration'], 'pass']);
   await act(p, 'approve');
   assert.ok(calls.includes('prMerge'));
@@ -532,6 +533,53 @@ test('their install fails: the pass stands, and Try again runs only them', async
   p.pickWork('bruno')();
   await until(() => job().why === 'QA passed: approve to merge' && !job().run);
   assert.deepEqual(ranIn(work), ['integration']);
+});
+
+test('a gate left for later and then taken out of the run setup holds nothing back', async (t) => {
+  const { p, job, calls } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout() });
+  p.def.runtime = {};
+  await act(p, 'approve');
+  p.pickWork('bruno')();
+  await until(() => job().column === 'needs-you' && !job().run);
+  await act(p, 'approve');
+  assert.deepEqual([job().column, calls.filter((c) => c === 'prMerge').length], ['merged', 1]);
+});
+
+test('sent back and nothing pushed: Try again still runs only the gates left for later', async (t) => {
+  const { p, job, work, ran } = qaSetup(t, [UNIT, INTEGRATION], { job: passedWithout() });
+  await act(p, 'retry'); // no lateRun on the job: the send-back took it off
+  p.pickWork('bruno')();
+  await until(() => job().why === 'QA passed: approve to merge' && !job().run);
+  assert.deepEqual([ranIn(work), fs.existsSync(ran)], [['integration'], false]);
+});
+
+test('one that failed stays in the rounds also after a round that ended with no result for it', async (t) => {
+  const { p, job, work } = qaSetup(t, [UNIT, INTEGRATION], { install: [{ run: '[ -e ok ]' }], job: { later: ['integration'], gates: { heads: { 'o/api#9': 'old' }, at: 1, ok: false, results: [], skipped: [], failing: [{ repo: 'api', name: 'integration' }] } } });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'needs-you' && !job().run);
+  assert.match(job().why, /the gates couldn't run: the install step/);
+  fs.writeFileSync(path.join(work, 'ok'), '');
+  await act(p, 'retry');
+  p.pickWork('bruno')();
+  await until(() => ranIn(work).includes('unit') && !job().run);
+  assert.deepEqual([ranIn(work), job().gates.failing], [['unit', 'integration'], []]);
+  assert.deepEqual(stillFailing([UNIT, INTEGRATION], [{ ...UNIT, ok: true }]).map((g) => g.name), ['integration']);
+});
+
+test('the whole feature pushed to since QA passed: the default branch is merged in before it is tested again', async (t) => {
+  const FEATURE = 'factory/feature-7-x';
+  const whole = { branch: FEATURE, feature: { branch: FEATURE, repos: { 'o/api': { created: true } } }, phases: [{ n: 1, title: 'A', dependsOn: [], issue: 8, merged: true }, { n: 2, title: 'B', dependsOn: [1], issue: 9, merged: true }] };
+  // the fake branch tip is undefined, so the commits QA passed are no longer there
+  const moved = qaSetup(t, [UNIT, { ...INTEGRATION, late: true }], { job: passedWithout({ ...whole, column: 'qa', lateRun: true }) });
+  moved.p.pickWork('bruno')();
+  await until(() => fs.existsSync(moved.ran) && !moved.job().run);
+  assert.ok(moved.calls.includes('mergeInto'), 'synced first');
+  // the same commits: only the gates left, and the branch stays as QA tested it
+  const heads = {};
+  const same = qaSetup(t, [UNIT, { ...INTEGRATION, late: true }], { job: passedWithout({ ...whole, column: 'qa', lateRun: true, qaHeads: heads, gates: { ...passedWithout().gates, heads } }) });
+  same.p.pickWork('bruno')();
+  await until(() => same.job().column === 'needs-you' && !same.job().run);
+  assert.deepEqual([same.calls.includes('mergeInto'), ranIn(same.work), same.job().why], [false, ['integration'], 'QA passed: approve to merge']);
 });
 
 test('auto-merge waits for the gates left for later too', async (t) => {
@@ -592,4 +640,19 @@ test('an earlier pass doesn’t stand for commits pushed since: QA of them stopp
   await until(() => !job().run);
   assert.deepEqual([job().column, job().qa], ['needs-you', null]);
   await assert.rejects(act(p, 'approve'), /only a job that passed QA can be approved/);
+});
+
+test('a changed repo with no gate: its suites are still the developer’s, and the developer is told so', () => {
+  const steps = (repos) => gateSteps([UNIT], { repos }).DEV_GATES;
+  assert.match(steps(['api', 'web', 'docs']), /The factory runs nothing in web, docs: when you change one of those, run its suites yourself/);
+  assert.doesNotMatch(steps(['api']), /The factory runs nothing in/);
+});
+
+test('a gate that never stops printing: its log stops growing, and says so', async (t) => {
+  const { p, job } = qaSetup(t, { repo: 'api', name: 'unit', run: 'yes "$(printf "x%.0s" $(seq 1 200))" | head -c 30000000; exit 1' });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run, 60_000);
+  const { log } = job().gates.results[0];
+  await until(() => /output cut here/.test(fs.readFileSync(log, 'utf8').slice(-200)));
+  assert.ok(fs.statSync(log).size < 21_000_000, String(fs.statSync(log).size));
 });

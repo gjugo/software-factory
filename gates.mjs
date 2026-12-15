@@ -96,6 +96,13 @@ export const gatesFor = (rt, repos) => (rt?.gates ?? []).filter((g) => repos.has
 /** The same gate, as a setup's entry or a result. */
 export const sameGate = (a, b) => a.repo === b.repo && a.name === b.name;
 
+/**
+ * The gates that failed and haven't passed since, after a run with `results`; `was`: those before it. A run can end
+ * with no result for one of them: its install failed, or another gate's failed tests ran first and failed again.
+ */
+export const stillFailing = (was, results) =>
+  [...was.filter((g) => !results.some((x) => sameGate(g, x))), ...results.filter((x) => !x.ok)].map(({ repo, name }) => ({ repo, name }));
+
 /** The names of the gates a project leaves out of the rounds unless you tick them (`late` in the run setup). */
 export const lateNames = (rt) => [...new Set((rt?.gates ?? []).filter((g) => g.late).map((g) => g.name))];
 

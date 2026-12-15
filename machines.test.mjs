@@ -228,3 +228,16 @@ test('without db.port the databases stay in your container; a copy that fails le
   assert.deepEqual([...c.pg.dbs].sort(), ['shop', 'shop-test-ana', 'shop_ana']);
   assert.equal(docker.calls(/ dropdb .* shop$/).length, 0);
 });
+
+test('the suites the guard refuses go out with the folder of their repo, and a repo without one is named too', () => {
+  const fx = fixture();
+  const suites = (root, gates) => {
+    const { def, m } = machinesFor(fx, root);
+    def.runtime.gates = gates;
+    return m.env('ana', 1).FACTORY_SUITES;
+  };
+  const gates = [{ repo: 'api', name: 'unit', run: 'npm test', full: 'npm test$' }, { repo: 'api', name: 'e2e', run: 'npm run e2e', full: 'npm run e2e$' }, { repo: 'ws', name: 'lint', run: 'npm run lint' }];
+  assert.equal(suites('ws', gates), '\t\napi\tnpm test$\napi\tnpm run e2e$');
+  assert.equal(suites(null, gates), 'ws\t\napi\tnpm test$\napi\tnpm run e2e$');
+  assert.equal(suites('ws', gates.slice(2)), '', 'no suite of the factory’s: nothing to refuse');
+});

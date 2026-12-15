@@ -4,7 +4,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentTerminal, describeTool, handleHook, hookSettings, refusal, sessionEnv, startSession } from './terminal.mjs';
+import { AgentTerminal, describeTool, handleHook, hookSettings, refusal, RunLog, sessionEnv, startSession } from './terminal.mjs';
 
 test('every tool call goes through the guard as well as the factory’s approval', () => {
   const s = hookSettings({ hookUrl: 'http://127.0.0.1:1/api/hooks/t', guardCommand: 'node guard.mjs', statuslineCommand: 'node sl.mjs' });
@@ -117,4 +117,18 @@ test('a talk you are in is not sent back for JSON that doesn’t parse', (t) => 
   fakeSession(t, { token: 'talk-test', talkingMs: 60_000 });
   const snippet = 'The runtime would look like:\n```json\n{"api": {{port.api}}}\n```\nShall I go on?';
   assert.deepEqual(handleHook('talk-test', { hook_event_name: 'Stop', last_assistant_message: snippet }), {});
+});
+
+test('a log that can’t be written doesn’t take the factory down with it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-log-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const said = t.mock.method(console, 'warn', () => undefined);
+  const log = new RunLog(dir, (s) => s); // a folder: the file can't be opened (a full disk fails the same way)
+  log.write('one\n');
+  await new Promise((r) => setTimeout(r, 100));
+  log.write('two\n');
+  log.close();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(log.lines.map((l) => l.t), ['one', 'two'], 'still there for whoever watches');
+  assert.equal(said.mock.callCount(), 1);
 });

@@ -1327,6 +1327,8 @@ const hexVar = (name) => cssVar(name).replace(/^#(\w)(\w)(\w)$/, '#$1$1$2$2$3$3'
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 const onMac = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
 const qaPassed = (j) => j.qa?.verdict === 'pass';
+// QA passed, and gates left for the end have still to run before it can merge (project.mjs queueLate)
+const testsLeft = (j) => qaPassed(j) && !featureOfPart(j) && j.gates?.skipped?.length > 0;
 const qaBadge = (qa) => `<span class="badge ${qa.verdict === 'pass' ? 'green' : 'red'}">${qa.verdict === 'pass' ? 'passed' : esc(qa.verdict)}</span>`;
 const placeholder = (ic, title, text, cls = '') => `<div class="placeholder ${cls}"><div>${icon(ic)}<h2>${title}</h2><p>${text}</p></div></div>`;
 const checked = (h) => (h.lastPoll ? `checked GitHub ${ago(h.lastPoll)} ago` : 'GitHub not checked yet');
@@ -1567,6 +1569,7 @@ function actionHint(j, act) {
     case 'send-back-open': return `A developer changes the code, with your note and QA’s last problems${phased ? '' : '. QA runs again after'}`;
     case 'retry-qa': return `Tests the code as it is again: the checks, unless they already passed on it, then QA. A developer goes first only if it conflicts with the ${featureOfPart(j) ? 'feature' : 'default'} branch`;
     case 'retry':
+      if (testsLeft(j)) return 'Runs the tests left for the end, on the code QA passed. Once they pass, you can approve';
       if (!j.phases) return 'Carries on from where it stopped: the plan, unfinished work, or a new build';
       return prs && !phased ? 'Runs QA of the whole feature again, and allows another fix if its branch conflicts with the default branch' : 'Carries on with the plan’s phases from where they stopped';
     case 'close': return 'Closes the issue without merging anything. Asks you first';
@@ -1581,9 +1584,14 @@ const actionAttrs = (j, act) => `data-act="${act}" data-n="${esc(j.id)}" title="
 
 /** The actions whose names don't say who works next, explained in the open where there is no hover for a tooltip. */
 function actionHints(j, acts) {
-  const rows = [['send-back-open', 'Send back'], ['retry-qa', 'Retry QA'], ['retry', 'Try again']].filter(([act]) => acts.includes(actionAttrs(j, act)));
+  const rows = [['send-back-open', 'Send back'], ['retry-qa', 'Retry QA'], ['retry', testsLeft(j) ? 'Run the tests left' : 'Try again']].filter(([act]) => acts.includes(actionAttrs(j, act)));
   return rows.length ? `<ul class="hint act-hints">${rows.map(([act, label]) => `<li><b>${label}:</b> ${esc(actionHint(j, act))}.</li>`).join('')}</ul>` : '';
 }
+
+/** What a change QA passed waits for: your approval, or first the tests left for the end. */
+const passedButton = (j, sz = '') => (testsLeft(j)
+  ? `<button class="btn primary${sz}" ${actionAttrs(j, 'retry')}>${icon('play', 'sm')}Run the tests left</button>`
+  : `<button class="btn primary${sz}" ${actionAttrs(j, 'approve')}>${icon('check', 'sm')}Approve and merge</button>`);
 
 // The decisions available on an issue, the same in the queue and in the detail pane.
 function actionButtons(j, { small = false, inSession = false } = {}) {
@@ -1591,7 +1599,7 @@ function actionButtons(j, { small = false, inSession = false } = {}) {
   const idle = !j.run, prs = j.prs.length > 0, phased = featureOpen(j);
   const reroute = idle && !small && !prs && !j.plan?.approved && !j.part, planned = PLANNED.includes(j.column); // project.mjs canReroute
   return [
-    j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" ${actionAttrs(j, 'approve')}>${icon('check', 'sm')}Approve and merge</button>` : '',
+    j.column === 'needs-you' && qaPassed(j) && (idle || !testsLeft(j)) ? passedButton(j, sz) : '',
     j.column === 'needs-you' && qaPassed(j) && small && prs ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="changes">${icon('diff', 'sm')}Changes</button>` : '',
     // A plan is approved where it can be read: the queue opens it, the detail pane approves it.
     j.column === 'plan-review' && small ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="plan">${icon('plan', 'sm')}Read plan</button>` : '',
@@ -3351,8 +3359,8 @@ function drawDigest(d, { t, j, stale, staleWhy, running, error, gen, chats, aski
         <p class="hint gap-xs">${NOISE_HINT[n.category] || ''}</p>${unfolded.has(foldId) ? (showDiff ? hunkList(d, n.hunks, hunks, mode) : `<ul class="cg-files gap">${nf.map((f) => `<li>${esc(shortRepo(f.repo))}/${esc(f.path)} ${counts(f)}</li>`).join('')}</ul>`) : ''}</details>`;
     }).join('')}</section>` : '';
 
-  const approve = j && j.column === 'needs-you' && qaPassed(j) ? `<section class="block"><div class="box cg-approve"><div class="grow"><span class="strong">${nDone === d.groups.length ? 'You have reviewed every group.' : `${nDone} of ${d.groups.length} groups reviewed.`}</span><p class="hint">QA passed. Approving merges the pull requests in order and closes the issue.</p></div>
-    <button class="btn primary" ${actionAttrs(j, 'approve')}>${icon('check', 'sm')}Approve and merge</button><button class="btn" ${actionAttrs(j, 'send-back-open')}>${icon('undo', 'sm')}Send back</button></div></section>` : '';
+  const approve = j && j.column === 'needs-you' && qaPassed(j) ? `<section class="block"><div class="box cg-approve"><div class="grow"><span class="strong">${nDone === d.groups.length ? 'You have reviewed every group.' : `${nDone} of ${d.groups.length} groups reviewed.`}</span><p class="hint">QA passed. ${testsLeft(j) ? 'The tests left for the end run first; then you can approve.' : 'Approving merges the pull requests in order and closes the issue.'}</p></div>
+    ${passedButton(j)}<button class="btn" ${actionAttrs(j, 'send-back-open')}>${icon('undo', 'sm')}Send back</button></div></section>` : '';
 
   const story = storyHtml(d, { t, children, chats, asking, hunks, viz });
   return `<section class="block">${stats}${staleNote}${summary}</section>${story}${look}<section class="block">${heading}${groupsHtml}</section>${noise}${approve}`;

@@ -159,7 +159,7 @@ export function continueTask(job, why, resumed, parent) {
  * Step 3 of QA's and step 4 of the developer's instructions: with gates in the run setup the factory runs them on the
  * pushed commit before QA (gates.mjs), so neither runs them in full; without, each runs the repos' gates itself.
  */
-export function gateSteps(gates, { later = [], feature = null } = {}) {
+export function gateSteps(gates, { later = [], feature = null, repos = [] } = {}) {
   if (!gates?.length) {
     return {
       DEV_GATES: "Then run each changed repo's gates on the final code as its CLAUDE.md says, and fix what you broke.",
@@ -171,9 +171,11 @@ export function gateSteps(gates, { later = [], feature = null } = {}) {
   const rest = gates.filter((g) => later.includes(g.name));
   const list = show(now) || 'none of them in this round';
   const when = feature ? `when the whole feature is tested on ${feature}` : 'once QA has passed, before the merge';
+  const bare = repos.filter((r) => !gates.some((g) => g.repo === r));
+  const own = bare.length ? ` The factory runs nothing in ${bare.join(', ')}: when you change one of those, run its suites yourself, as its CLAUDE.md says.` : '';
   const left = rest.length ? ` Left for later, at the manager's choice: ${show(rest)}. The factory runs them ${when}.` : '';
   return {
-    DEV_GATES: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed, by name) and fix what you broke. Never run a whole suite, whatever a repo's CLAUDE.md or the review below says: the factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with the failed tests and the file with its output.${left}${rest.length ? ' Run the tests in them that touch your change yourself; nothing else tests it against them before then.' : ''} In your report and the PRs, give the tests you ran, and that the factory runs the suites.`,
+    DEV_GATES: `Then run the quick checks of each changed repo on the final code (build, lint, the tests of what you changed, by name) and fix what you broke. Never run a whole suite, whatever a repo's CLAUDE.md or the review below says: the factory runs the project's gates (${list}) on your pushed commit before QA and sends a failure back to you with the failed tests and the file with its output.${left}${rest.length ? ' Run the tests in them that touch your change yourself; nothing else tests it against them before then.' : ''}${own} In your report and the PRs, give the tests you ran, and that the factory runs the suites.`,
     QA_GATES: `The factory ran the project's gates (${list}) on the commits you test before your session; your task has their results. Don't run them again: to look into something, run the single test. Run what they don't cover: the E2E specs the change calls for, and anything a changed repo's CLAUDE.md asks for that the list leaves out.${left}${rest.length ? " Don't run those suites or report them as missing; run the single tests in them you need." : ''} A developer who ran only the tests of their change did as told: that is no problem to report.`,
   };
 }

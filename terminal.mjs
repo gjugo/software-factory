@@ -56,7 +56,15 @@ export class RunLog {
       for (const fn of this.listeners) fn(line);
     }
   }
+  /** Raw output, in whatever pieces it comes: kept line by line, so a secret cut in two by a piece is still taken out. */
+  write(text) {
+    const lines = ((this.rest ?? '') + text).split('\n');
+    this.rest = lines.pop();
+    if (lines.length) this.push('out', lines.join('\n'));
+  }
   close() {
+    if (this.rest) this.push('out', this.rest);
+    this.rest = '';
     this.out.end();
   }
 }

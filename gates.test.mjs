@@ -459,9 +459,8 @@ test('which gates run: those left for later are skipped, and one that has no res
   assert.deepEqual(names(gatePlan(gates, last, HEADS, ['integration'])), [['unit'], [], ['integration']]);
   assert.deepEqual(names(gatePlan(gates, last, HEADS)), [['unit'], ['integration'], []], 'ticked again: only that one');
   assert.deepEqual(names(gatePlan(gates, last, { 'o/api#9': 'new' })), [[], ['unit', 'integration'], []], 'new commits: everything');
-  assert.throws(() => laterNames({ later: ['integration', 'rm -rf'] }, { gates }), /names of the project's gates/);
-  assert.throws(() => laterNames({ later: 'unit' }, { gates }), /names of the project's gates/);
-  assert.equal(laterNames({}, { gates }), null);
+  assert.throws(() => laterNames(['integration', 'rm -rf'], { gates }), /names of the project's gates/);
+  assert.throws(() => laterNames('unit', { gates }), /names of the project's gates/);
 });
 
 test('late and full in a run setup: true or false, and a pattern that can be used', () => {
@@ -566,7 +565,7 @@ test('choosing the tests of an issue: names of its gates only, and not once it i
   assert.throws(() => act(p, 'tests', {}), /names of the project's gates/);
   p.routeContext('/api/jobs/:n', ['7'])[0].column = 'merged';
   assert.throws(() => act(p, 'tests', { later: [] }), /it is finished/);
-  assert.deepEqual(p.snapshot().tests.map((x) => [x.name, x.late, x.ms]), [['unit', false, null], ['integration', false, null], ['e2e', true, null]]);
+  assert.deepEqual(p.snapshot().tests.map((x) => [x.name, x.repos, x.ms]), [['unit', ['api'], null], ['integration', ['api'], null], ['e2e', ['api'], null]]);
 });
 
 test('a gate’s whole output is kept on disk without secrets, and the developer gets its end and where the rest is', async (t) => {
@@ -582,4 +581,15 @@ test('a gate’s whole output is kept on disk without secrets, and the developer
   assert.equal(text.match(/── gate /g).length, 2, 'both runs of it');
   assert.ok(job().fixWhy.includes(log));
   assert.ok(!job().fixWhy.includes('line 165\n') && job().fixWhy.includes('line 175\n'));
+});
+
+test('an earlier pass doesn’t stand for commits pushed since: QA of them stopped, there is nothing to approve', async (t) => {
+  const old = { 'o/api#9': 'old' };
+  const { p, job, ran } = qaSetup(t, [UNIT, INTEGRATION], { waits: true, job: passedWithout({ column: 'qa', lateRun: true, qaHeads: old, gates: { ...passedWithout().gates, heads: old } }) });
+  p.pickWork('bruno')();
+  await until(() => fs.existsSync(ran));
+  await act(p, 'stop');
+  await until(() => !job().run);
+  assert.deepEqual([job().column, job().qa], ['needs-you', null]);
+  await assert.rejects(act(p, 'approve'), /only a job that passed QA can be approved/);
 });

@@ -93,18 +93,21 @@ export function gateEnv(base, machine) {
 /** The gates that apply to a change: those of the repos it touched (their names). */
 export const gatesFor = (rt, repos) => (rt?.gates ?? []).filter((g) => repos.has(g.repo));
 
-const same = (a, b) => a.repo === b.repo && a.name === b.name;
+/** The same gate, as a setup's entry or a result. */
+export const sameGate = (a, b) => a.repo === b.repo && a.name === b.name;
 
 /** The names of the gates a project leaves out of the rounds unless you tick them (`late` in the run setup). */
 export const lateNames = (rt) => [...new Set((rt?.gates ?? []).filter((g) => g.late).map((g) => g.name))];
 
-/** The names in a `later` list a request sent (the gates you unticked), or null when it has none: only names the run setup has. */
-export function laterNames(body, rt) {
-  if (body?.later === undefined) return null;
+/** The `later` list a request sent (the names of the gates you unticked): only names the run setup has. */
+export function laterNames(later, rt) {
   const names = new Set((rt?.gates ?? []).map((g) => g.name));
-  if (!Array.isArray(body.later) || body.later.some((n) => typeof n !== 'string' || !names.has(n))) throw new Error('later must be a list of the names of the project\'s gates');
-  return [...new Set(body.later)];
+  if (!Array.isArray(later) || later.some((n) => typeof n !== 'string' || !names.has(n))) throw new Error('later must be a list of the names of the project\'s gates');
+  return [...new Set(later)];
 }
+
+/** Same commits as the gates last ran on, and every one that ran passed. */
+export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.heads) === JSON.stringify(heads);
 
 /**
  * What a QA start does about `gates` (the change's), given what they last did (`last`: job.gates) on which commits.
@@ -113,10 +116,9 @@ export function laterNames(body, rt) {
  * Without `later`, todo is everything that hasn't passed on these commits.
  */
 export function gatePlan(gates, last, heads, later = []) {
-  const kept = last?.ok && JSON.stringify(last.heads) === JSON.stringify(heads) ? last.results.filter((x) => gates.some((g) => same(g, x))) : [];
-  const open = gates.filter((g) => !kept.some((x) => same(g, x)));
-  const todo = open.filter((g) => !later.includes(g.name));
-  return { kept, todo, skipped: open.filter((g) => !todo.includes(g)).map(({ repo, name }) => ({ repo, name })) };
+  const kept = gatesCurrent(last, heads) ? last.results.filter((x) => gates.some((g) => sameGate(g, x))) : [];
+  const open = gates.filter((g) => !kept.some((x) => sameGate(g, x)));
+  return { kept, todo: open.filter((g) => !later.includes(g.name)), skipped: open.filter((g) => later.includes(g.name)).map(({ repo, name }) => ({ repo, name })) };
 }
 
 /**
@@ -181,7 +183,7 @@ export async function runGates({ rt, gates, work, rel, env, before = [], out = (
     }
     return { ok: results.every((x) => x.ok), results };
   };
-  const of = (results, g) => results.find((x) => same(x, g));
+  const of = (results, g) => results.find((x) => sameGate(x, g));
   const known = gates.flatMap((g) => {
     const last = g.rerun && of(before, g);
     return last && !last.ok && last.tests ? [[g, last.tests]] : [];

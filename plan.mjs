@@ -346,6 +346,67 @@ export function planPhases(text) {
   });
 }
 
+const LANE = 0.3; // how wide a line passing a row of phases is, next to a phase's 1
+
+/**
+ * Where each phase goes in the build-order diagram, top to bottom: { width, rows, nodes: [{ n, row, x, after }],
+ * edges: [{ from, to, row, xs }] }. A phase sits one row below the last phase it waits for, so phases that can run at
+ * the same time share a row or have no line between them. `x` is a centre, in phase widths from the left; `after` lists
+ * what it waits for directly. A line already implied by others (1 → 3 beside 1 → 2 → 3) is left out. An edge has one x
+ * per row from its phase's `row` down: a line that passes a row gets a lane there, so it never runs behind a phase.
+ */
+export function phaseMap(phases) {
+  const at = new Map();
+  const above = new Map(); // phase → every phase it waits for, through others too
+  const rows = [];
+  for (const { n, dependsOn } of phases) {
+    const deps = (dependsOn ?? []).filter((d) => at.has(d)); // only earlier phases (planPhases)
+    const after = deps.filter((d) => !deps.some((o) => above.get(o).has(d)));
+    above.set(n, new Set(deps.flatMap((d) => [d, ...above.get(d)])));
+    const node = { n, after, w: 1, row: Math.max(-1, ...after.map((d) => at.get(d).row)) + 1, from: [] };
+    at.set(n, node);
+    (rows[node.row] ??= []).push(node);
+  }
+  const edges = [];
+  for (const node of at.values()) {
+    for (const d of node.after) {
+      const path = [at.get(d)];
+      for (let row = path[0].row + 1; row < node.row; row++) {
+        const lane = { n: node.n, w: LANE, row, from: [path.at(-1)] };
+        rows[row].push(lane);
+        path.push(lane);
+      }
+      node.from.push(path.at(-1));
+      edges.push({ from: d, to: node.n, path: [...path, node] });
+    }
+  }
+  const widthOf = (row) => row.reduce((sum, s) => sum + s.w, 0);
+  const width = Math.max(0, ...rows.map(widthOf));
+  for (const row of rows) {
+    // each wants to sit under what it comes from; neighbours that would overlap share the middle of what they want
+    for (const s of row) s.want = s.from.length ? s.from.reduce((sum, f) => sum + f.x, 0) / s.from.length : width / 2;
+    row.sort((a, b) => a.want - b.want || a.n - b.n);
+    const blocks = [];
+    let left = 0;
+    for (const s of row) {
+      s.left = left;
+      left += s.w;
+      let block = { slots: [s], start: s.want - s.w / 2 - s.left };
+      while (blocks.length && blocks.at(-1).start > block.start) {
+        const prev = blocks.pop(), size = prev.slots.length + block.slots.length;
+        block = { slots: [...prev.slots, ...block.slots], start: (prev.start * prev.slots.length + block.start * block.slots.length) / size };
+      }
+      blocks.push(block);
+    }
+    for (const { slots, start } of blocks) for (const s of slots) s.x = Math.min(Math.max(start, 0), width - left) + s.left + s.w / 2;
+  }
+  return {
+    width, rows: rows.length,
+    nodes: [...at.values()].map(({ n, row, x, after }) => ({ n, row, x, after })),
+    edges: edges.map(({ from, to, path }) => ({ from, to, row: path[0].row, xs: path.map((s) => s.x) })),
+  };
+}
+
 /** How a phase's issue body starts: what finds one filed before its number was saved. */
 export const phaseMark = (parent, n) => `Part of #${parent}: phase ${n} of `;
 

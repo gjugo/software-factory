@@ -282,6 +282,29 @@
   .linklist button.linkish { all: unset; cursor: pointer; display: flex; gap: 10px; align-items: center; width: 100%; }
   .linklist button.linkish:focus-visible { box-shadow: var(--focus); border-radius: var(--r-xs); }
   .linklist li:has(.linkish):hover { background: var(--surface-2); }
+  /* the phases of a plan in build order, top to bottom (phaseChart): what can run at the same time sits side by side */
+  .pm-wrap { overflow-x: auto; margin: 12px -4px 0; padding: 4px; }
+  .pm { position: relative; list-style: none; margin: 0; padding: 0; }
+  .pm-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .pm-lines path { fill: none; stroke: var(--line-control); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .pm-lines path.met { stroke: var(--green); }
+  .pm > li { --tone: var(--line-strong); --wash: var(--surface); position: absolute; transform: translateX(-50%); container-type: inline-size; }
+  @container (max-width: 200px) { .pm-ref { display: none; } } /* the badge needs the room; the node opens the issue */
+  .pm > .green { --tone: color-mix(in srgb, var(--green) 55%, var(--surface)); --wash: var(--green-soft); }
+  .pm > .violet { --tone: var(--agent); --wash: var(--agent-soft); }
+  .pm > .amber { --tone: var(--amber); --wash: var(--amber-soft); }
+  .pm > .red { --tone: var(--red); --wash: var(--red-soft); }
+  .pm-node { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; height: 100%; padding: 9px 11px; border: 1px solid var(--tone); border-radius: var(--r-md); background: linear-gradient(var(--wash), var(--wash)) var(--surface); }
+  .pm > .waits .pm-node { border-style: dashed; border-color: var(--line-control); }
+  button.pm-node { cursor: pointer; transition: border-color var(--dur-1) var(--ease); }
+  button.pm-node:hover { border-color: var(--text-3); }
+  button.pm-node:focus-visible { box-shadow: var(--focus); }
+  .pm-top { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; }
+  .pm-top .badge { margin-left: auto; }
+  .pm-title { font-weight: 550; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  /* the arrowhead of the lines that end at this phase */
+  .pm > .after::before { content: ""; position: absolute; left: 50%; top: -7px; translate: -50% 0; border: 5px solid transparent; border-top: 7px solid var(--line-control); border-bottom: 0; }
+  .pm > .after.met::before { border-top-color: var(--green); }
   .prose .linkish { all: unset; color: var(--accent-text); font-weight: 550; cursor: pointer; border-radius: var(--r-xs); }
   .prose .linkish:hover { text-decoration: underline; text-underline-offset: 2px; }
   .prose .linkish:focus-visible { box-shadow: var(--focus); }
@@ -1389,9 +1412,11 @@ function patch(el, html) {
   const keep = a && a !== el && el.contains(a) ? { sel: focusKey(a), s: a.selectionStart, e: a.selectionEnd } : null;
   const open = [...el.querySelectorAll('details[open][id]')].map((d) => d.id);
   const top = el.scrollTop;
+  const across = [...el.querySelectorAll('.pm-wrap')].map((d) => [d.id, d.scrollLeft]); // a wide phase diagram scrolls in its own box
   el.innerHTML = html;
   open.forEach((id) => { const d = document.getElementById(id); if (d) d.open = true; });
   el.scrollTop = top;
+  across.forEach(([id, left]) => { const d = left && document.getElementById(id); if (d) d.scrollLeft = left; });
   if (keep?.sel) { const n = el.querySelector(keep.sel); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(keep.s, keep.e); } catch {} } }
 }
 // A selector that finds the same control after a re-render: its id, or its action and the data it acts on.
@@ -1774,22 +1799,56 @@ function overviewTab(j) {
 const issueOf = (repo, n) => S.jobs.find((x) => x.repo === repo && x.issue === n);
 const issueLink = (o, text) => `<button class="linkish" data-act="issue" data-n="${esc(o.id)}">${text}</button>`;
 
+const PM_H = 84, PM_GAP = 40; // a phase's height and the room for the lines between two rows, px
+
+/**
+ * The phases in build order, top to bottom, with a line from each phase to the ones waiting for it. `map` is the server's
+ * layout (plan.mjs phaseMap); `phases` says how each shows: { n, title, label, tone, live, done, waits, job, ref }; `n` is the plan's issue.
+ * Not a Mermaid flowchart: the nodes are buttons with live badges, redrawn as the phases move. The lines are drawn in a box stretched to the width (x in phase widths, y in px), so nothing is measured.
+ */
+function phaseChart(map, phases, n) {
+  const nodes = new Map(map.nodes.map((m) => [m.n, { ...phases.find((p) => p.n === m.n), ...m }]));
+  const y = (row) => row * (PM_H + PM_GAP), pc = (x) => `${+(x / map.width * 100).toFixed(3)}%`;
+  const height = y(map.rows) - PM_GAP;
+  const line = ({ from, row, xs }) => {
+    const d = xs.slice(1).map((x, i) => {
+      const top = y(row + i) + PM_H, end = y(row + i + 1), mid = top + PM_GAP / 2, last = i === xs.length - 2;
+      return `C${xs[i]} ${mid} ${x} ${mid} ${x} ${last ? end - 5 : end}${last ? '' : `V${end + PM_H}`}`;
+    }).join('');
+    return `<path${nodes.get(from).done ? ' class="met"' : ''} d="M${xs[0]} ${y(row) + PM_H}${d}"/>`;
+  };
+  // lines still waited for go last, on top where they share a stretch with one that is met
+  const lines = [...map.edges].sort((a, b) => !!nodes.get(b.from).done - !!nodes.get(a.from).done).map(line).join('');
+  const items = [...nodes.values()].map((p) => {
+    const cls = [p.tone, p.waits && 'waits', p.after.length && 'after', p.after.every((d) => nodes.get(d).done) && 'met'].filter(Boolean).join(' ');
+    const order = p.after.length ? `Starts after phase ${listAnd(p.after)}` : 'Waits for no other phase';
+    const inner = `<span class="pm-top"><span>Phase ${p.n}</span>${p.ref ? `<span class="muted pm-ref">${esc(p.ref)}</span>` : ''}${p.label ? `<span class="badge ${p.tone}">${p.live ? '<span class="dot live"></span>' : ''}${esc(p.label)}</span>` : ''}</span><span class="pm-title">${esc(p.title)}</span>`;
+    const attrs = `class="pm-node" title="${esc(`${p.title}. ${order}`)}"`;
+    return `<li class="${cls}" style="left:${pc(p.x)};top:${y(p.row)}px;width:calc(${pc(1)} - 12px);height:${PM_H}px">${p.job ? `<button ${attrs} data-act="issue" data-n="${esc(p.job.id)}">${inner}</button>` : `<div ${attrs}>${inner}</div>`}</li>`;
+  }).join('');
+  return `<p class="hint">From top to bottom: a phase starts when every phase with a line into it is done. Two phases can be built at the same time, one agent each, unless lines lead down from one to the other, directly or through other phases.</p>
+    <div class="pm-wrap" id="pm-${domId(n)}"><div style="position:relative;height:${height}px;min-width:${map.width * 164}px;max-width:${map.width * 300}px">
+    <svg class="pm-lines" viewBox="0 0 ${map.width} ${height}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg><ol class="pm">${items}</ol></div></div>`;
+}
+const listAnd = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : `${a[0]}`);
+
 function phasesSection(j) {
   if (!j.phases?.length) return '';
   const done = j.phases.filter((p) => p.merged).length;
   const f = j.feature?.branch;
-  const items = j.phases.map((p) => {
+  const shown = j.phases.map((p) => {
     const k = p.issue ? issueOf(j.repo, p.issue) : null;
-    const [label, tone] = p.merged ? (f ? LANDED : STATES.merged) : k ? stateOf(k) : ['Not filed yet', ''];
-    const line = `<span class="muted">${p.n}</span><span class="grow">${esc(p.title)}</span>${p.issue ? `<span class="muted">${esc(k ? ref(k) : `#${p.issue}`)}</span>` : ''}<span class="badge ${tone}">${esc(label)}</span>`;
-    return `<li>${k ? issueLink(k, line) : line}</li>`;
-  }).join('');
+    // Blocked is red on the board; here the lines say what it waits for, and waiting its turn is no problem
+    const waits = !p.merged && (!k || k.column === 'blocked');
+    const [label, tone] = p.merged ? (f ? LANDED : STATES.merged) : !k ? ['Not filed yet', ''] : waits ? ['Waiting', ''] : stateOf(k);
+    return { n: p.n, title: p.title, label, tone, waits, done: p.merged, live: !!k?.run, job: k, ref: p.issue && (k ? ref(k) : `#${p.issue}`) };
+  });
   const hint = f
     ? `Each phase is its own issue, built from the feature branch <span class="mono">${esc(f)}</span> and landed on it after its own QA, not on ${esc(defaultBranch())}. When all have landed, one pull request per repo brings the whole feature to ${esc(defaultBranch())}: one QA, one Approve and merge. Closed before that, its open phases close with it.`
     : 'Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged; closed before that, its open phases close with it.';
   return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} ${f ? 'landed on the feature branch' : 'merged'}</span></h3>
     <p class="hint">${hint}</p>
-    <ul class="linklist gap">${items}</ul></section>`;
+    <div class="gap">${j.phaseMap ? phaseChart(j.phaseMap, shown, j.id) : '<p class="hint">Restart the factory to see the phases in build order.</p>'}</div></section>`;
 }
 
 /** A plan built together (it has a feature branch and phases). */
@@ -1869,6 +1928,8 @@ function planTab(j) {
       ${status ? `<p class="prose">${status}</p>` : ''}${PLANNED.includes(j.column) && !p.approved ? `<p class="hint gap">${planReason(j)}</p>` : ''}<p class="gap-lg">${onGithub}</p></section>
     ${repliesSection(p)}
     ${asking ? questionsPanel(j) : ''}
+    ${p.phaseMap ? `<section class="block"><h3>Build order <span class="muted">${p.phases.length} phases</span></h3>
+      ${phaseChart(p.phaseMap, p.phases, j.id)}</section>` : ''}
     ${images}
     <section class="block"><div class="plan-doc wide${reviewing ? ' reviewable' : ''}" data-n="${esc(j.id)}" data-v="${p.version}">${planDoc(asking ? withoutQuestions(p.text) : p.text)}</div></section>
     ${reviewing ? reviewBar(j) : ''}`;
@@ -2933,13 +2994,14 @@ const actions = {
     if (!j?.plan) return;
     const q = j.plan.questions ? `<p class="gap">The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
     // a plan of 2+ phases: together on one feature branch (preselected), or each phase on its own as before
-    const n = j.plan.phaseCount || 0;
+    const phases = j.plan.phases ?? [], n = phases.length || j.plan.phaseCount || 0; // phaseCount: a server not restarted since this page changed
     const choice = n > 1 ? `<p>The plan has ${n} phases. How should they reach ${esc(defaultBranch())}?</p>
       <div class="pq-choices" role="radiogroup" aria-label="How the phases reach the default branch">
         ${choiceRow({ name: 'apTogether', val: '1', checked: true, rec: true, label: 'Together on a feature branch', detailHtml: `Each phase lands on <span class="mono">${esc(j.plan.featureBranch || 'a feature branch')}</span> after its QA. When all have landed, one QA of the whole feature and one Approve and merge: one squash-merged PR per repo.` })}
         ${choiceRow({ name: 'apTogether', val: '0', label: 'Each phase on its own', detailHtml: `Each phase merges to ${esc(defaultBranch())} after its QA and your approval, as before.` })}
       </div>` : '';
-    const next = n > 1 ? 'The next free agent builds phase 1' : 'The next free agent builds it';
+    const first = phases.filter((p) => !p.dependsOn.length).map((p) => p.n);
+    const next = first.length > 1 ? `The next free agents build phases ${listAnd(first)}, at the same time,` : n > 1 ? 'The next free agent builds phase 1' : 'The next free agent builds it';
     if (!(await ask(`Approve plan v${j.plan.version} for ${ref(j)}?`, `${choice}<p>${next} as the plan stands on GitHub now, your edits included.</p>${q}${unsentNotes(j)}`, 'Approve plan', n > 1 ? 'choosing' : ''))) return;
     const body = n > 1 ? { together: $('confirmBody').querySelector('input[name="apTogether"]:checked')?.value !== '0' } : {};
     if (await post(`/api/jobs/${encodeURIComponent(j.id)}/approve-plan`, body, btn)) { dropPlanNotes(j); toast(`${ref(j)}: plan approved${body.together ? ' to be built together on a feature branch' : ''}, waiting for a free agent`); }

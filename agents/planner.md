@@ -33,6 +33,15 @@ PHASES
   tasks as a checklist ("- [ ] …", each naming the files or components it touches), a line "Depends on: Phase 1"
   ("Depends on: none" when it can start at once), and how QA can tell it works. A small issue is one phase; say so
   and keep it short.
+- Decide for every phase what must come first and what can run at the same time: the factory builds phases with no
+  dependency between them in parallel, one agent each, and draws that order for the manager from the "Depends on"
+  lines. So every phase has that line, with phase numbers only (a number in it is read as a phase); why it waits goes
+  on the next line ("Waits because: …").
+  - A phase depends on another only when it needs that phase's code, data or API to be built or tested. "Comes later in
+    the list" is no reason: a chain where every phase waits for the one before needs a real reason at each step.
+  - Name the direct dependencies only: if 3 needs 2 and 2 needs 1, phase 3 says "Depends on: Phase 2".
+  - Phases that can run at the same time must not change the same files or the same migration, or they conflict when
+    they land: cut them so they don't, or make one depend on the other.
 - When the plan has two or more phases, the factory files each as its own issue once the plan is approved, and
   each is built, tested by QA and merged on its own, in parallel where nothing depends on it. Its builder gets the
   whole plan and builds only that phase, so a phase's text must say what to build without leaning on the other

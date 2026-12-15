@@ -357,8 +357,7 @@ Neither shows in queue rows, on a phase issue or on a plan built in phases.
 A plan built in phases sits in its own column, **In phases** (violet: agents are building it), listed under In
 progress. Its Overview opens with a **Phases** block: "1 of 3 merged" in ink 3 beside
 the heading, a hint that each phase is its own issue and that this one closes when all are merged (closed before
-that, its open phases close with it), then a linklist row per phase (its number in ink 3, the title, `#N` in ink 3,
-the phase issue's state badge; the row opens that issue). Its **Close issue** confirm adds a paragraph naming the open
+that, its open phases close with it), then the **build order** diagram. Its **Close issue** confirm adds a paragraph naming the open
 phases that close with it. Its Plan tab's status says "Built in 3 phases, one issue each: see Overview."
 A plan built together adds, under Phases, a **Feature branch** block (no Pull requests block: it lists them): the
 branch in mono (ink 2, wrapping anywhere), then a linklist row per repo with the repo name (550 weight, a 9ch column)
@@ -377,6 +376,17 @@ The Feature branch rows' last part says how the repo stands with the default bra
 while the feature is open: "main merged 12m ago", "conflicts with main: being fixed" in red (without "being fixed"
 when no fix is under way), "could not merge main in" in amber (the error on hover), or "deleted: no commits of its own"
 after the merge; nothing before the first merge.
+
+### Build order
+The phases of a plan, top to bottom, under Phases in Overview and, before approval, in the Plan tab. A phase sits one row
+below the last phase it waits for; phases that can run at the same time sit side by side or have no line between them. A
+node is 84px tall, an 8px hairline box up to 288px wide: "Phase 3" and `#143` in 12px, the state badge at the right, the
+title in 550 on up to two lines; it opens the phase's issue. Its edge and wash take the state's hue: green landed or
+merged, violet while an agent has it (the badge's dot pulses while a session runs), amber needs you, neutral ready. A
+phase waiting its turn is neutral with a dashed edge and reads "Waiting": the board's red Blocked would report a problem.
+Lines are 1.5px in the control edge colour and turn green once the phase they come from is done; the arrowhead turns green
+when nothing is waited for any more. Before approval every node is neutral and has no badge. A node under 200px wide
+drops its `#143`; below 164px a phase the diagram scrolls sideways in its own box.
 
 ### Plan document
 The plan's markdown at a 76ch measure, with the wide parts (tables, code, diagrams) taking the pane's width. Section

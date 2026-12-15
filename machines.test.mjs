@@ -149,15 +149,11 @@ test('with db.port each machine gets its own Postgres, made like the source’s,
   assert.equal(c['sf-demo-ana-db'].password, 'hunter2', 'and still so after the source\'s roles, whose stored password may be another or unusable here');
   assert.equal(docker.calls(/hunter2/).length, 0, 'never on a command line');
 
-  // one whose password the roles replaced before this was fixed: the next session puts it right
-  docker.change((all) => (all['sf-demo-ana-db'].password = 'the source\'s hash'));
-  await m.prepare('ana', {}, 11);
-  assert.equal(docker.read().containers['sf-demo-ana-db'].password, 'hunter2');
-
   // the next session finds it as it is; stopped (a reboot), it is started again
   await m.prepare('ana', {}, 11);
-  docker.change((all) => (all['sf-demo-ana-db'].State.Running = false));
+  docker.change((all) => Object.assign(all['sf-demo-ana-db'], { State: { Running: false }, password: 'the source\'s hash' }));
   await m.prepare('ana', {}, 11);
+  assert.equal(docker.read().containers['sf-demo-ana-db'].password, 'hunter2', 'one left with the wrong password is put right');
   assert.deepEqual([docker.calls(/^run /).length, docker.calls(/^start /).length, docker.calls(/ createdb /).length], [2, 1, 4]);
 
   // another port: replaced, with a fresh copy

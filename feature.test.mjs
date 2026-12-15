@@ -244,7 +244,7 @@ test('a repo that fails to sync keeps its error and does not stop the others; a 
 
 test("the conflict fix names each repo's merge, and says merge, never rebase", () => {
   const text = conflictFix(fresh(), [def.repos[1]]);
-  assert.match(text, /o\/api: factory\/feature-16-gift-cards conflicts with develop\. Merge origin\/develop into factory\/feature-16-gift-cards, resolve, run the gates and push\./);
+  assert.match(text, /o\/api: factory\/feature-16-gift-cards conflicts with develop\. Merge origin\/develop into factory\/feature-16-gift-cards, resolve, run the tests of what the merge touched and push\./);
   assert.match(text, /Merge, never rebase/);
 });
 

@@ -93,8 +93,40 @@ export function gateEnv(base, machine) {
 /** The gates that apply to a change: those of the repos it touched (their names). */
 export const gatesFor = (rt, repos) => (rt?.gates ?? []).filter((g) => repos.has(g.repo));
 
-/** Same commits as the gates last ran on, and they all passed: nothing to run again. */
+/** The same gate, as a setup's entry or a result. */
+export const sameGate = (a, b) => a.repo === b.repo && a.name === b.name;
+
+/**
+ * The gates that failed and haven't passed since, after a run with `results`; `was`: those before it. A run can end
+ * with no result for one of them: its install failed, or another gate's failed tests ran first and failed again.
+ */
+export const stillFailing = (was, results) =>
+  [...was.filter((g) => !results.some((x) => sameGate(g, x))), ...results.filter((x) => !x.ok)].map(({ repo, name }) => ({ repo, name }));
+
+/** The names of the gates a project leaves out of the rounds unless you tick them (`late` in the run setup). */
+export const lateNames = (rt) => [...new Set((rt?.gates ?? []).filter((g) => g.late).map((g) => g.name))];
+
+/** The `later` list a request sent (the names of the gates you unticked): only names the run setup has. */
+export function laterNames(later, rt) {
+  const names = new Set((rt?.gates ?? []).map((g) => g.name));
+  if (!Array.isArray(later) || later.some((n) => typeof n !== 'string' || !names.has(n))) throw new Error('later must be a list of the names of the project\'s gates');
+  return [...new Set(later)];
+}
+
+/** Same commits as the gates last ran on, and every one that ran passed. */
 export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.heads) === JSON.stringify(heads);
+
+/**
+ * What a QA start does about `gates` (the change's), given what they last did (`last`: job.gates) on which commits.
+ * later: the names left for the end. todo: what runs now. kept: the results that stand, from a green run on these same
+ * commits. skipped: what has no result on them yet, and has to run before the default branch gets the change.
+ * Without `later`, todo is everything that hasn't passed on these commits.
+ */
+export function gatePlan(gates, last, heads, later = []) {
+  const kept = gatesCurrent(last, heads) ? last.results.filter((x) => gates.some((g) => sameGate(g, x))) : [];
+  const open = gates.filter((g) => !kept.some((x) => sameGate(g, x)));
+  return { kept, todo: open.filter((g) => !later.includes(g.name)), skipped: open.filter((g) => later.includes(g.name)).map(({ repo, name }) => ({ repo, name })) };
+}
 
 /**
  * Runs the install steps, then each gate, in a machine's work folder. rel: repo name → its folder inside `work`.
@@ -107,8 +139,9 @@ export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.h
  * before: the results of the round before. The tests that failed in it run first, and while one still fails nothing
  * else does (only: how many ran); once they pass, every gate runs in full. Every gate also runs when they fail a second
  * round running: one of them may be renamed or deleted by now, and would fail forever.
+ * logFor(gate): { file, write(text) } for a gate's whole output, every run of it; `file` goes into its result as `log`.
  */
-export async function runGates({ rt, gates, work, rel, env, before = [], out = () => {}, note = () => {}, onSpawn, signal }) {
+export async function runGates({ rt, gates, work, rel, env, before = [], out = () => {}, note = () => {}, logFor = () => null, onSpawn, signal }) {
   for (const step of rt.install ?? []) {
     note(`── install: ${step.cwd ? `${step.cwd}: ` : ''}${step.run}`);
     const r = await runCommand(step.run, { cwd: path.join(work, step.cwd ?? ''), env, onOutput: out, onSpawn, signal });
@@ -118,10 +151,13 @@ export async function runGates({ rt, gates, work, rel, env, before = [], out = (
   // One gate, run again when it fails. tests: run only these.
   const runGate = async (g, tests) => {
     const cwd = path.join(work, rel[g.repo] ?? g.repo, g.cwd ?? '');
-    const opts = { cwd, onOutput: out, onSpawn, signal };
+    const log = logFor(g);
+    const opts = { cwd, onOutput: (s) => (out(s), log?.write(s)), onSpawn, signal };
     const attempt = (names, why) => {
       const run = names ? g.rerun : g.run;
-      note(`── gate ${g.repo} · ${g.name}${why}: ${run}${names ? ` [${names.join(', ')}]` : ''}`);
+      const line = `── gate ${g.repo} · ${g.name}${why}: ${run}${names ? ` [${names.join(', ')}]` : ''}`;
+      note(line);
+      log?.write(`${line}\n`);
       return runCommand(run, { ...opts, env: names ? { ...env, [FAILED_ENV]: names.join(' ') } : env, timeoutMs: (g.minutes ?? GATE_MINUTES) * 60_000 });
     };
     let r = await attempt(tests, tests ? ' (first the tests that failed in the last round)' : '');
@@ -140,7 +176,7 @@ export async function runGates({ rt, gates, work, rel, env, before = [], out = (
     }
     if (r.stopped) return { stopped: true };
     const ok = r.code === 0;
-    const x = { repo: g.repo, name: g.name, run: tests ? g.rerun : g.run, ok, flaky: retried && ok, exit: r.code, ms: r.ms, timedOut: r.timedOut, tail: ok ? '' : r.tail, ...(!ok && names && { tests: names }), ...(retried && ok && names && { again: names.length }), ...(tests && { only: tests.length }) };
+    const x = { repo: g.repo, name: g.name, run: tests ? g.rerun : g.run, ok, flaky: retried && ok, exit: r.code, ms: r.ms, timedOut: r.timedOut, tail: ok ? '' : r.tail, ...(log && { log: log.file }), ...(!ok && names && { tests: names }), ...(retried && ok && names && { again: names.length }), ...(tests && { only: tests.length }) };
     note(`${ok ? '✓' : '✗'} ${g.repo} · ${g.name}: ${gateStatus(x)}`);
     return x;
   };
@@ -154,7 +190,7 @@ export async function runGates({ rt, gates, work, rel, env, before = [], out = (
     }
     return { ok: results.every((x) => x.ok), results };
   };
-  const of = (results, g) => results.find((x) => x.repo === g.repo && x.name === g.name);
+  const of = (results, g) => results.find((x) => sameGate(x, g));
   const known = gates.flatMap((g) => {
     const last = g.rerun && of(before, g);
     return last && !last.ok && last.tests ? [[g, last.tests]] : [];
@@ -201,17 +237,24 @@ const secs = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m${String(Math.r
 /** How a gate went, for the terminal and QA's task (dashboard.html → gatesSection says it the same way). */
 export const gateStatus = (x) => `${x.only ? `only the tests that failed before (${x.only}): ` : ''}${x.ok ? (x.again ? `passed once its failed tests (${x.again}) ran again on their own (flaky)` : x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`} in ${secs(x.ms)}`;
 
+/** "api · integration, web · e2e": gates by name. */
+export const gateNames = (gates) => gates.map((g) => `${g.repo} · ${g.name}`).join(', ');
+
 /** One line per gate, for QA's task: "- api · unit (`npm test`): passed in 4m12s". */
 export const gateLines = (results) => results.map((x) => `- ${x.repo} · ${x.name} (\`${x.run}\`): ${gateStatus(x)}`).join('\n');
 
+/** The last lines of a failure the developer is given: the rest is in the gate's log. */
+const FAILURE_LINES = 30;
+const lastLines = (tail) => fenced(String(tail ?? '').split('\n').slice(-FAILURE_LINES).join('\n'));
+
 /** What the developer is sent back with when a gate (or the install before them) failed. */
 export function gateFailure(run) {
-  if (run.error) return `The factory could not test your change: ${run.error}. Its output ends:\n\n${fenced(run.tail ?? '')}\n\nFix it, run the gates again and push.`;
+  if (run.error) return `The factory could not test your change: ${run.error}. Its output ends:\n\n${fenced(run.tail ?? '')}\n\nFix it and push: the factory runs the gates again.`;
   const failed = run.results.filter((x) => !x.ok);
-  const until = failed.every((x) => x.tests) ? 'those tests yourself until they pass' : 'that gate yourself until it passes';
+  const until = failed.every((x) => x.tests) ? 'those tests yourself until they pass' : 'the tests that failed yourself until they pass (not the whole suite: the factory runs that on your push)';
   const only = run.results.some((x) => x.only);
   const what = only ? 'the tests that failed in the last round, before the full gates,' : "the project's gates";
   return `The factory ran ${what} on your pushed commit and ${failed.length === 1 ? 'one failed' : `${failed.length} failed`}:\n\n${failed
-    .map((x) => `${x.repo} · ${x.name}: \`${x.run}\` ${x.timedOut ? 'timed out' : `exited ${x.exit}`}.${x.tests ? ` Failed: ${x.tests.join(', ')}.` : ''} The output ends:\n\n${fenced(x.tail)}`)
+    .map((x) => `${x.repo} · ${x.name}: \`${x.run}\` ${x.timedOut ? 'timed out' : `exited ${x.exit}`}.${x.tests ? ` Failed: ${x.tests.join(', ')}.` : ''} ${x.log ? `The whole output is in ${x.log}: search it instead of running the suite again. ` : ''}The output ends:\n\n${lastLines(x.tail)}`)
     .join('\n\n')}\n\nFix it, run ${until}, and push. If it fails for a reason outside this change (it passes when you run it, or the machine is at fault), push nothing and say what you found: the factory runs the gates once more.${only ? ' The same when one of those tests fails only because you renamed or deleted it: the full gates run then.' : ''}`;
 }

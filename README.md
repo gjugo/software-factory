@@ -135,7 +135,7 @@ The run setup (`project.json` → `runtime`, every field optional):
 | `db` | `{ kind: "postgres-docker", container, user, source, dev, test, port? }`: each machine gets a copy of your local `source` database and an empty test database; the `dev`/`test` name templates must contain `{{agent}}`. They are in your own `container`, unless `port` (a base port, e.g. 5432) gives each machine a Postgres of its own: container `sf-<slug>-<machine>-db`, made like yours (image, command, `POSTGRES_*`, roles; a source that needs a mounted config or password file can't be copied), on base + 100 × n of 127.0.0.1. Needed when the tests create anything a server shares (databases under fixed names, roles); the app and the tests must then take their port from `{{db.port}}` |
 | `localFiles` | `[{ repo, path, from? }]`: gitignored config copied once per machine, from your checkout or `from` |
 | `forbiddenHosts` | regular expressions for the project's staging and production, tried on a command's arguments and on each host in them; the guard blocks requests there |
-| `gates` | `[{ repo, name, run, failed?, rerun?, cwd?, minutes? }]`: the tests the factory runs itself before QA (see QA below), each from its repo's folder (`cwd`: a subfolder), at most `minutes` (default 30); a command that asks nothing, exits non-zero on a failure and needs no running app. `failed` prints the tests that just failed, one per line and nothing else on stdout (names or paths with no spaces or commas; a path in the checkout is made relative to the gate's folder), and `rerun` runs only those, from `$FACTORY_FAILED_TESTS` (separated by spaces). They are trusted: `run` must clear old reports before anything can fail; `failed` must exit non-zero when `run` stopped before every test ran, or failed for anything but those tests (the whole gate then runs again); `rerun` must build what it needs (after a fix it runs before `run`, maybe on another machine), take each name literally (`[id]` is a pattern to the shell, unless `set -f`, and to some runners) and fail when a test it is given doesn't exist |
+| `gates` | `[{ repo, name, run, failed?, rerun?, cwd?, minutes?, late?, full? }]`: the tests the factory runs itself before QA (see QA below), each from its repo's folder (`cwd`: a subfolder), at most `minutes` (default 30); a command that asks nothing, exits non-zero on a failure and needs no running app. `failed` prints the tests that just failed, one per line and nothing else on stdout (names or paths with no spaces or commas; a path in the checkout is made relative to the gate's folder), and `rerun` runs only those, from `$FACTORY_FAILED_TESTS` (separated by spaces). They are trusted: `run` must clear old reports before anything can fail; `failed` must exit non-zero when `run` stopped before every test ran, or failed for anything but those tests (the whole gate then runs again); `rerun` must build what it needs (after a fix it runs before `run`, maybe on another machine), take each name literally (`[id]` is a pattern to the shell, unless `set -f`, and to some runners) and fail when a test it is given doesn't exist. `late: true`: unticked by default (see QA below), for a slow suite such as full E2E (its `run` goes through `"$FACTORY_BIN/e2e.sh"`, the E2E lock, and `minutes` covers the wait for it). `full`: a regular expression for the commands that run this whole suite, starting with the command's own name and not matching a run of named tests or a build that runs none (Maven: `mvnw?\b(?!.*\s-D((it\.)?test=\|skipTests)).*\s(test\|verify)(\s\|$)`); the guard refuses them to the developer and QA in that repo's folder |
 | `e2e`, `notes` | what agents are told about E2E, and anything else they should know (also in the side-by-side `CLAUDE.md`) |
 | `testAccounts` | a hint that accounts exist; the accounts themselves are in `projects/<slug>/test-accounts.json` (chmod 600, shaped like `test-accounts.example.json`), read by agents only through `bin/account.mjs` |
 
@@ -233,7 +233,8 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   plan built together: against the feature branch, which it was built from) ("Part of
   owner/repo#N", sibling PRs, merge order).
   It reports the checks as `review` in its JSON. A build whose `review` leaves out `/simplify`, `/code-review`,
-  `/security-review` (run, or skipped with a reason) or the tests goes back to the same developer once, naming what
+  `/security-review` (run, or skipped with a reason) or the tests (skipped with a reason counts when the factory runs
+  the gates of every changed repo) goes back to the same developer once, naming what
   is missing (`reviewgate.mjs`; not a QA fix round). Still incomplete the second time, it goes on to QA, which is told
   the missing checks; QA also checks each PR body's `### Adversarial review` section against the report.
 - **QA** (`agents/qa.md`): another agent, fresh session: diffs, each repo's gates, the change exercised on its own
@@ -249,7 +250,15 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   goes straight back to the developer with its output, as a failed QA round, and no QA session starts (a fix session that finds nothing to fix and pushes nothing
   costs no round: the gates run once more, and red again the issue is yours); green, QA's task has the results and QA doesn't run
   them again, nor does the developer at the end of the build (it runs the tests of what it changed). A QA retry on
-  the same commits doesn't run them again. The issue's QA tab shows them.
+  the same commits doesn't run them again. The issue's QA tab shows them. Each gate's whole output (up to
+  20 MB) is in `runs/<session>/gates/`; the developer gets the failed tests, the last 30 lines and the file.
+  **Which gates run in every round** is your choice, by name: for a plan when you approve it (its phases take it over),
+  and for any phase or issue on its Overview until it is finished. By default all but the `late` ones do. An unticked one
+  runs once at the end: for a phase that lands on a feature branch, in the whole feature's QA (every round there runs all
+  but the `late` ones); otherwise after QA passes, alone and with no session, before you can approve (stopped, or their
+  install failing, **Run the tests left** starts them again). The whole feature's `late` ones run at that point too. The
+  default branch gets nothing while a gate left for later has no pass on the commits QA tested. One that fails then stays
+  in that issue's rounds until it passes.
 - **Images in issues** are downloaded with `gh`'s token before each session and handed to the agent as files.
 - **Fix**: a failed QA round goes back to the agent who built it, resuming its session. A conflict with the default
   branch goes back the same way before anyone tests.

@@ -19,11 +19,12 @@ const CHECKS = [
 /**
  * The checks a developer's `review` (their JSON report's list of {check, result}) leaves out, by name. An entry with
  * no result doesn't count; /security-review counts when it ran or was skipped with a reason, the others (review.md:
- * always) only when they ran.
+ * always) only when they ran. `gated`: the factory runs the suites of every changed repo, so for a change no test covers
+ * the developer has none to run: the tests count when skipped with a reason too.
  */
-export function missingChecks(review) {
+export function missingChecks(review, { gated = false } = {}) {
   const entries = (Array.isArray(review) ? review : []).map((e) => ({ check: str(e?.check), result: str(e?.result) })).filter((e) => e.result);
-  return CHECKS.flatMap(({ name, is, unreasoned }) => {
+  return CHECKS.flatMap(({ name, is, unreasoned = gated && name === 'tests' ? 'tests (skipped without a reason)' : null }) => {
     const found = entries.filter((e) => is(e.check));
     if (!found.length) return [name];
     if (unreasoned) return found.every((e) => bareSkip(e.result)) ? [unreasoned] : [];
@@ -45,8 +46,8 @@ export function mergeReview(before, after) {
  * send-back's own report is still incomplete, the job goes on to QA with `missing` named.
  * `kind` is afterDev's ('build' | 'fix'); `job.fixKind` says what a fix was for.
  */
-export function reviewGate(job, kind) {
+export function reviewGate(job, kind, { gated = false } = {}) {
   if (kind !== 'build' && !['continue', 'review'].includes(job.fixKind)) return null;
-  const missing = missingChecks(job.devReview);
+  const missing = missingChecks(job.devReview, { gated });
   return { missing, sendBack: missing.length > 0 && job.fixKind !== 'review' };
 }

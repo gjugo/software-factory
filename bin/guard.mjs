@@ -2,7 +2,7 @@
 // The factory's safety rules, in one place: a PreToolUse hook every agent session runs before each tool call.
 // Exit 2 blocks the call and tells the agent why. Agents otherwise run unattended with every permission.
 //
-// FACTORY_ROLE (dev | plan | qa | audit | ceo | setup), FACTORY_FORBIDDEN_HOSTS (the project's, one regex per line), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
+// FACTORY_ROLE (dev | plan | qa | audit | ceo | setup), FACTORY_FORBIDDEN_HOSTS (the project's, one regex per line), FACTORY_SUITES (a repo's folder, a tab and a regex per line), FACTORY_WORKDIR, FACTORY_TMP, FACTORY_OUT (the run's output folder) and
 // FACTORY_MACHINE come from the session's env.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,11 +38,11 @@ function factoryFile(all, env) {
 }
 /** Hosts an agent must never send requests to: cloud hosting everywhere, plus the project's own (runtime.forbiddenHosts). */
 const CLOUD_HOSTS = /\.run\.app\b|\.web\.app\b|\.appspot\.com\b|\.firebaseapp\.com\b|\.herokuapp\.com\b|\.vercel\.app\b|\.netlify\.app\b|\.fly\.dev\b|digitalocean/i;
-/** The project's hosts, one regular expression per line of FACTORY_FORBIDDEN_HOSTS. A bad one is skipped. */
-function projectHosts(env) {
-  return String(env.FACTORY_FORBIDDEN_HOSTS ?? '').split('\n').filter(Boolean).flatMap((h) => {
+/** A variable's regular expressions, one per line. A bad one is skipped. */
+function patterns(lines, flags) {
+  return String(lines ?? '').split('\n').filter(Boolean).flatMap((h) => {
     try {
-      return [new RegExp(h, 'i')];
+      return [new RegExp(h, flags)];
     } catch {
       return [];
     }
@@ -54,7 +54,7 @@ function projectHosts(env) {
  */
 const forbiddenHost = (text, env) => {
   const hosts = [...text.matchAll(/(?:^|[\s"'=@/])([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=[:/\s"'?#]|$)/gi)].map((m) => m[1]);
-  return [CLOUD_HOSTS, ...projectHosts(env)].some((re) => re.test(text) || hosts.some((h) => re.test(h)));
+  return [CLOUD_HOSTS, ...patterns(env.FACTORY_FORBIDDEN_HOSTS, 'i')].some((re) => re.test(text) || hosts.some((h) => re.test(h)));
 };
 /** Commands that reach cloud infrastructure. */
 const CLOUD_CLIS = new Set(['gcloud', 'gsutil', 'bq', 'firebase', 'doctl', 'terraform', 'kubectl', 'ssh', 'scp', 'sftp', 'flyctl']);
@@ -84,7 +84,10 @@ export function check(call, env = process.env) {
 
   // Bash is not the only tool that runs a command line: Monitor does too, and opens WebSockets
   if (typeof input.ws?.url === 'string' && forbiddenHost(input.ws.url, env)) return 'requests go only to your machine’s local stack, never to staging or production';
-  if (tool === 'Bash' || (tool !== 'Skill' && typeof input.command === 'string')) return checkBash(String(input.command ?? ''), role, env);
+  if (tool === 'Bash' || (tool !== 'Skill' && typeof input.command === 'string')) {
+    const command = String(input.command ?? '');
+    return checkBash(command, role, env) ?? checkSuites(command, role, env, call.cwd ?? env.FACTORY_WORKDIR ?? '.');
+  }
   return null;
 }
 
@@ -208,8 +211,10 @@ function ansiC(text, i) {
  * and newlines, quotes and backslashes taken out (`"push"`, `pu\sh`, $'push' and `-C "my dir"` read as push and as one
  * word), a backslash-newline joining its lines, and redirections (2>&1, &> log, > "a log", << EOF) left out. A
  * here-document's body is read as command lines of its own. A $(…), ${…} or `…` stays in its word, unexpanded.
+ * live: only what the shell runs, for a rule that must not refuse a mere mention (a pull request's text): a comment is
+ * left out, and a here-document's body unless a shell reads it; the commands in a $(…), <(…) or `…` are added.
  */
-export function shellCommands(text) {
+export function shellCommands(text, live = false) {
   const cmds = [];
   let words = [];
   let cur = '';
@@ -230,6 +235,10 @@ export function shellCommands(text) {
     words = [];
   };
   const substitution = (c, next) => (c === '$' && (next === '(' || next === '{')) || c === '`';
+  const readInside = (i, j) => {
+    if (live && text[i] === '`') cmds.push(...shellCommands(text.slice(i + 1, j), live));
+    else if (live && text[i + 1] === '(') cmds.push(...shellCommands(text.slice(i + 2, j), live));
+  };
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];
     const next = text[i + 1] ?? '';
@@ -240,6 +249,7 @@ export function shellCommands(text) {
       else if (substitution(c, next)) {
         const j = substEnd(text, i);
         cur += text.slice(i, j + 1);
+        readInside(i, j);
         i = j;
       } else cur += c;
     } else if (c === "'") {
@@ -263,6 +273,7 @@ export function shellCommands(text) {
     } else if (substitution(c, next) || ((c === '<' || c === '>') && next === '(')) {
       const j = substEnd(text, i);
       cur += text.slice(i, j + 1);
+      readInside(i, j);
       i = j;
       word = true;
     } else if (c === '<' || c === '>' || (c === '&' && next === '>')) {
@@ -281,14 +292,15 @@ export function shellCommands(text) {
       endCommand();
       if (c !== '\n' || !heredocs.length) continue;
       const [bodies, j] = heredocBodies(text, i, heredocs.splice(0));
-      for (const body of bodies) cmds.push(...shellCommands(body));
+      const run = !live || cmds.at(-1)?.some((x) => SHELLS.has(path.basename(x)));
+      if (run) for (const body of bodies) cmds.push(...shellCommands(body, live));
       i = j - 1;
     } else if (c === '#' && !word && !target) {
       // a comment: read as a line of its own, so a quote in it (it's) hides nothing after it, and its words join no
       // command (a shell that took # literally would still run what the guard checked)
       endCommand();
       const e = lineEnd(text, i);
-      cmds.push(...shellCommands(text.slice(i + 1, e)));
+      if (!live) cmds.push(...shellCommands(text.slice(i + 1, e)));
       i = e - 1;
     } else if (c === ' ' || c === '\t') endWord();
     else {
@@ -387,6 +399,65 @@ function dockerWords(w) {
   return w.slice(1, i + 1);
 }
 
+/** A word before the command that another one runs: an option, a duration, VAR=x, a wrapper, a shell, the E2E lock. */
+const leadsIn = (x) => /^-|^[\d.]+[smhd]?$|^\w+=/.test(x) || [WRAPPERS, SHELLS].some((s) => s.has(path.basename(x))) || path.basename(x) === 'e2e.sh';
+
+/**
+ * Whether a simple command (shell words) runs a whole suite the factory runs itself (FACTORY_SUITES). The pattern has to
+ * match from the command's own name, after what runs it (`timeout 600 ./mvnw test`, `bash mvnw test`, `e2e.sh pnpm
+ * test:e2e`): a command that only names one (a commit message, grep, echo) runs nothing.
+ */
+function runsSuite(w, suites) {
+  let k = 0;
+  while (k < w.length - 1 && leadsIn(w[k])) k += 1;
+  const text = w.slice(k).join(' ');
+  const name = text.split(/\s/)[0].length;
+  return suites.some((re) => {
+    const at = text.search(re);
+    return at >= 0 && at < name;
+  });
+}
+
+/** The command line a simple command hands to another shell (sh -c, bash -lc, eval), if it does. */
+function handedOn(w) {
+  const cmd = path.basename(w[0]);
+  if (cmd === 'eval') return w.slice(1).join(' ');
+  const flag = SHELLS.has(cmd) ? w.findIndex((x, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x)) : -1;
+  return flag > 0 ? w.slice(flag + 1).find((x) => !x.startsWith('-')) : undefined;
+}
+
+/** Where `cd` (w: its words) goes from `dir`; null when only the shell can tell. */
+function cdTo(w, dir, env) {
+  const to = (w.slice(1).find((x) => !/^-./.test(x)) ?? '~').replace(/^~(?=\/|$)/, os.homedir()).replace(/\$\{?(\w+)\}?/g, (m, v) => env[v] ?? m);
+  return to === '-' || SUBSTITUTED.test(to) || (dir === null && !path.isAbsolute(to)) ? null : path.resolve(dir ?? '/', to);
+}
+
+/** The patterns of the suites the factory runs in `dir`'s repo (the innermost one); all of them when that isn't known. */
+function suitesIn(dir, env) {
+  const rows = String(env.FACTORY_SUITES ?? '').split('\n').filter(Boolean).map((l) => {
+    const tab = l.indexOf('\t');
+    return { repo: tab < 0 ? null : path.resolve(env.FACTORY_WORKDIR ?? '.', l.slice(0, tab)), re: l.slice(tab + 1) };
+  });
+  const holds = (repo) => repo && dir && (dir === repo || dir.startsWith(`${repo}${path.sep}`));
+  const repo = rows.map((r) => r.repo).filter(holds).sort((a, b) => b.length - a.length)[0];
+  return patterns(rows.filter((r) => !repo || !r.repo || r.repo === repo).map((r) => r.re).join('\n'));
+}
+
+/** The whole suites the factory runs itself (FACTORY_SUITES) are not for the developer and QA, in the repos it runs them in. */
+function checkSuites(command, role, env, cwd) {
+  if (!env.FACTORY_SUITES || !['dev', 'qa'].includes(role)) return null;
+  let dir = cwd;
+  for (const words of shellCommands(command, true)) {
+    const w = dropPrefixes(words);
+    if (path.basename(w[0] ?? '') === 'e2e.sh') w.shift();
+    if (!w.length) continue;
+    if (w[0] === 'cd' || w[0] === 'pushd') dir = cdTo(w, dir, env);
+    const inner = handedOn(w);
+    if (inner ? checkSuites(inner, role, env, dir) : runsSuite(w, suitesIn(dir, env))) return 'the factory runs the whole suites itself, on the pushed commit: run only the tests related to the change, by name';
+  }
+  return null;
+}
+
 function checkBash(command, role, env) {
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
 
@@ -402,8 +473,7 @@ function checkBash(command, role, env) {
     // a command named by a substitution or variable ($G push, $(which git) push) is whatever it expands to
     if (SUBSTITUTED.test(w[0]) && w.includes('push')) return 'spell out git: no $(…), `…` or variable in its place';
     // a command line handed to another shell (sh -c, bash -lc, eval) is checked as one
-    const flag = SHELLS.has(cmd) ? w.findIndex((x, n) => n > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x)) : -1;
-    const inner = flag > 0 ? w.slice(flag + 1).find((x) => !x.startsWith('-')) : cmd === 'eval' ? w.slice(1).join(' ') : null;
+    const inner = handedOn(w);
     if (inner) {
       const why = checkBash(inner, role, env);
       if (why) return why;

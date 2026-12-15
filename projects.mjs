@@ -164,6 +164,16 @@ export function validateProject(def) {
   return e;
 }
 
+/** A gate's `full`: one usable pattern per line of FACTORY_SUITES, and not one that would refuse every command. */
+function isSuitePattern(p) {
+  if (!isStr(p, 300) || !p.trim() || p.includes('\n')) return false;
+  try {
+    return !new RegExp(p).test('');
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Problems with a runtime (what the setup agent proposes, or you edit), as sentences. takenBases: base % 100 of the
  * other projects' ports (basePorts) — the agents are shared, so machine n of two projects must not land on the same port.
@@ -223,7 +233,9 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
     else if (g.rerun != null && !String(g.rerun).includes(FAILED_ENV)) e.push(`${what}: rerun must use $${FAILED_ENV}`);
     if (g.cwd != null && !inside(g.cwd)) e.push(`${what}: cwd "${g.cwd}" must be a path inside the repo`);
     if (g.minutes != null && (!Number.isInteger(g.minutes) || g.minutes < 1 || g.minutes > 120)) e.push(`${what}: minutes between 1 and 120`);
-    for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'failed', 'rerun', 'cwd', 'minutes'].includes(k)) e.push(`${what}: unknown field "${k}"`);
+    if (g.late != null && typeof g.late !== 'boolean') e.push(`${what}: late must be true or false`);
+    if (g.full != null && !isSuitePattern(g.full)) e.push(`${what}: full must be a regular expression on one line (up to 300 characters) that doesn't match an empty command`);
+    for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'failed', 'rerun', 'cwd', 'minutes', 'late', 'full'].includes(k)) e.push(`${what}: unknown field "${k}"`);
   }
   for (const [k, v] of Object.entries(rt.env ?? {})) {
     if (!ENV_RE.test(k)) e.push(`env: ${k} is not an environment variable name`);

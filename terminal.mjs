@@ -46,6 +46,8 @@ export class RunLog {
     this.redact = redact;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     this.out = fs.createWriteStream(file, { flags: 'a' });
+    // a full disk: without a listener the error would end the factory, for the sake of a log
+    this.out.once('error', (err) => console.warn(`could not write ${file}: ${err.message}`)).on('error', () => undefined);
   }
   push(kind, text) {
     for (const t of this.redact(String(text)).replace(/\r/g, '').split('\n')) {
@@ -56,7 +58,15 @@ export class RunLog {
       for (const fn of this.listeners) fn(line);
     }
   }
+  /** Raw output, in whatever pieces it comes: kept line by line, so a secret cut in two by a piece is still taken out. */
+  write(text) {
+    const lines = ((this.rest ?? '') + text).split('\n');
+    this.rest = lines.pop();
+    if (lines.length) this.push('out', lines.join('\n'));
+  }
   close() {
+    if (this.rest) this.push('out', this.rest);
+    this.rest = '';
     this.out.end();
   }
 }

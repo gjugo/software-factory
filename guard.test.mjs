@@ -231,3 +231,45 @@ test('no docker container is stopped or removed, in any spelling; looking and ru
   assert.equal(bash('"$ROOT/scripts/dev.sh" stop api'), null);
   for (const c of ['ps', 'container ls', 'logs sf-shop-ana-db', 'exec sf-shop-ana-db psql -U postgres -c "select 1"']) assert.equal(bash(`docker ${c}`), null, c);
 });
+
+test('whole suites are the factory’s to run (FACTORY_SUITES); the tests of a change are not', () => {
+  const FACTORY_SUITES = 'mvnw?\\b(?!.*\\s-D((it\\.)?test=|skipTests)).*\\s(test|verify)(\\s|$)\n([\npnpm( run)? test:e2e$';
+  const run = (c, role = 'dev') => bash(c, { FACTORY_SUITES, FACTORY_ROLE: role });
+  for (const c of [
+    './mvnw test', './mvnw -q clean test > "$FACTORY_TMP/unit.log" 2>&1; echo "exit $?"', 'cd api && DB_NAME="$FACTORY_TEST_DB" ./mvnw -q test -Pintegration-tests',
+    'timeout 900 ./mvnw verify', 'nohup ./mvnw test &', 'bash -c "./mvnw test"', '(cd api; mvn test)', 'E2E_PORT=3101 pnpm test:e2e', 'out=$(./mvnw test)',
+    // the way agents are told to run E2E, and a script handed to a shell
+    'cd web && "$FACTORY_BIN/e2e.sh" pnpm test:e2e 2>&1 | tail -50', 'bash "$FACTORY_BIN/e2e.sh" pnpm test:e2e', 'sh mvnw test', 'timeout 1.5h ./mvnw test', 'bash <<EOF\n./mvnw test\nEOF', 'echo "$(./mvnw test)"',
+  ]) {
+    assert.match(run(c) ?? '', /the factory runs the whole suites/, c);
+    assert.match(run(c, 'qa') ?? '', /the factory runs the whole suites/, c);
+  }
+  for (const c of [
+    './mvnw test -Dtest=OrderTest,CartTest', 'DB_NAME="$FACTORY_TEST_DB" ./mvnw -q test -Pintegration-tests -Dtest="CartIT"', './mvnw -q -DskipTests compile', 'pnpm test:e2e e2e/cart.spec.ts',
+    'git commit -m "ran ./mvnw test"', 'echo "./mvnw test"', 'grep -rn "./mvnw test" docs', 'gh pr create --body "Unit: ./mvnw test" --title x', 'ps aux | grep "mvnw test"',
+    "cat > \"$FACTORY_TMP/body.md\" <<'EOF'\n- Unit `./mvnw test -Dtest=A`\nEOF",
+    '"$FACTORY_BIN/e2e.sh" pnpm test:e2e e2e/cart.spec.ts', './mvnw -q test-compile', './mvnw verify -Dit.test=CartIT', './mvnw verify -DskipTests',
+    // a pull request or a commit that says who runs the suite
+    "gh pr create --title x --body \"$(cat <<'EOF'\n## Tests\n- the factory runs `./mvnw test`\nEOF\n)\"", 'gh pr create --title x --body "The factory runs \\`./mvnw test\\`"',
+    "git commit -m 'Speed up `./mvnw test`'", 'git commit -m "Faster suite (./mvnw test)"', "cat > \"$FACTORY_TMP/body.md\" <<'EOF'\n```\n./mvnw test\n```\nEOF", "# ./mvnw test is the factory's\nls",
+  ]) assert.equal(run(c), null, c);
+  assert.equal(bash('./mvnw test'), null, 'no pattern, no rule');
+  assert.equal(run('./mvnw test', 'setup'), null);
+});
+
+test('a suite is refused where the factory runs it, not in a repo it runs nothing in', () => {
+  // as machines.env writes it: every repo's folder, with the pattern of a gate that has one
+  const at = (command, env = {}, cwd) => check({ tool_name: 'Bash', cwd, tool_input: { command } }, { FACTORY_ROLE: 'qa', FACTORY_WORKDIR: '/w', FACTORY_SUITES: 'api\tnpm (run )?test$\nweb\t', ...env });
+  for (const c of ['cd api && npm test', 'cd /w/api/src && npm test', 'cd "$FACTORY_WORKDIR/api"; npm test', 'cd web && npm ci && cd ../api && npm test', 'bash -c "cd api && npm test"', 'cd api && bash -c "npm test"', '"$FACTORY_BIN/e2e.sh" bash -c "cd api && npm test"', 'eval "cd api; npm test"']) {
+    assert.match(at(c) ?? '', /the factory runs the whole suites/, c);
+  }
+  for (const c of ['cd web && npm test', '(cd web && npm test)', 'cd /w/web; npm test 2>&1 | tail', 'cd "$FACTORY_WORKDIR/web" && npm test', 'bash -c "cd web && npm test"', 'cd web && bash -c "npm test"']) assert.equal(at(c), null, c);
+  assert.equal(at('npm test', {}, '/w/web'), null, 'where the session already is');
+  assert.match(at('npm test', {}, '/w/api') ?? '', /whole suites/);
+  // which repo it is can't be told: refused
+  for (const c of ['npm test', 'cd "$SOMEWHERE" && npm test', 'cd - && npm test']) assert.match(at(c) ?? '', /whole suites/, c);
+  // a root repo holds the others: the innermost one counts
+  const root = { FACTORY_SUITES: '\tnpm (run )?test$\nweb\t' };
+  assert.match(at('npm test', root) ?? '', /whole suites/);
+  assert.equal(at('cd web && npm test', root), null);
+});

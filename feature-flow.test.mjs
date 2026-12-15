@@ -267,7 +267,7 @@ test('a conflict with the default branch sends the plan to a fix on its feature 
   await until(() => job(16).column === 'fixing' && !job(17).run);
   assert.equal(job(17).column, 'ready'); // its build waits for the fix instead
   assert.equal(job(16).branch, FEATURE); // the fix session works on, and may push, the feature branch
-  assert.match(job(16).fixWhy, /o\/api: factory\/feature-16-gift-cards conflicts with main\. Merge origin\/main into factory\/feature-16-gift-cards, resolve, run the gates and push\./);
+  assert.match(job(16).fixWhy, /o\/api: factory\/feature-16-gift-cards conflicts with main\. Merge origin\/main into factory\/feature-16-gift-cards, resolve, run the tests of what the merge touched and push\./);
   assert.ok(job(16).feature.repos['o/api'].conflict.sent);
   // while the plan is being fixed (its session running), its phases in Ready are not started
   raw(16).run = 'fix-session';

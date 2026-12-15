@@ -1412,9 +1412,11 @@ function patch(el, html) {
   const keep = a && a !== el && el.contains(a) ? { sel: focusKey(a), s: a.selectionStart, e: a.selectionEnd } : null;
   const open = [...el.querySelectorAll('details[open][id]')].map((d) => d.id);
   const top = el.scrollTop;
+  const across = [...el.querySelectorAll('.pm-wrap')].map((d) => [d.id, d.scrollLeft]); // a wide phase diagram scrolls in its own box
   el.innerHTML = html;
   open.forEach((id) => { const d = document.getElementById(id); if (d) d.open = true; });
   el.scrollTop = top;
+  across.forEach(([id, left]) => { const d = left && document.getElementById(id); if (d) d.scrollLeft = left; });
   if (keep?.sel) { const n = el.querySelector(keep.sel); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(keep.s, keep.e); } catch {} } }
 }
 // A selector that finds the same control after a re-render: its id, or its action and the data it acts on.
@@ -1801,10 +1803,10 @@ const PM_H = 84, PM_GAP = 40; // a phase's height and the room for the lines bet
 
 /**
  * The phases in build order, top to bottom, with a line from each phase to the ones waiting for it. `map` is the server's
- * layout (plan.mjs phaseMap); `phases` says how each shows: { n, title, label, tone, live, done, waits, job, ref }.
+ * layout (plan.mjs phaseMap); `phases` says how each shows: { n, title, label, tone, live, done, waits, job, ref }; `n` is the plan's issue.
  * Not a Mermaid flowchart: the nodes are buttons with live badges, redrawn as the phases move. The lines are drawn in a box stretched to the width (x in phase widths, y in px), so nothing is measured.
  */
-function phaseChart(map, phases) {
+function phaseChart(map, phases, n) {
   const nodes = new Map(map.nodes.map((m) => [m.n, { ...phases.find((p) => p.n === m.n), ...m }]));
   const y = (row) => row * (PM_H + PM_GAP), pc = (x) => `${+(x / map.width * 100).toFixed(3)}%`;
   const height = y(map.rows) - PM_GAP;
@@ -1824,8 +1826,8 @@ function phaseChart(map, phases) {
     const attrs = `class="pm-node" title="${esc(`${p.title}. ${order}`)}"`;
     return `<li class="${cls}" style="left:${pc(p.x)};top:${y(p.row)}px;width:calc(${pc(1)} - 12px);height:${PM_H}px">${p.job ? `<button ${attrs} data-act="issue" data-n="${esc(p.job.id)}">${inner}</button>` : `<div ${attrs}>${inner}</div>`}</li>`;
   }).join('');
-  return `<p class="hint">From top to bottom: a phase starts when every phase with a line into it is done. Phases with no line between them can be built at the same time, one agent each.</p>
-    <div class="pm-wrap"><div style="position:relative;height:${height}px;min-width:${map.width * 164}px;max-width:${map.width * 300}px">
+  return `<p class="hint">From top to bottom: a phase starts when every phase with a line into it is done. Two phases can be built at the same time, one agent each, unless lines lead down from one to the other, directly or through other phases.</p>
+    <div class="pm-wrap" id="pm-${domId(n)}"><div style="position:relative;height:${height}px;min-width:${map.width * 164}px;max-width:${map.width * 300}px">
     <svg class="pm-lines" viewBox="0 0 ${map.width} ${height}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg><ol class="pm">${items}</ol></div></div>`;
 }
 const listAnd = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : `${a[0]}`);
@@ -1846,7 +1848,7 @@ function phasesSection(j) {
     : 'Each phase is its own issue, built, tested and merged on its own. This issue closes when all are merged; closed before that, its open phases close with it.';
   return `<section class="block"><h3>Phases <span class="muted">${done} of ${j.phases.length} ${f ? 'landed on the feature branch' : 'merged'}</span></h3>
     <p class="hint">${hint}</p>
-    <div class="gap">${j.phaseMap ? phaseChart(j.phaseMap, shown) : '<p class="hint">Restart the factory to see the phases in build order.</p>'}</div></section>`;
+    <div class="gap">${j.phaseMap ? phaseChart(j.phaseMap, shown, j.id) : '<p class="hint">Restart the factory to see the phases in build order.</p>'}</div></section>`;
 }
 
 /** A plan built together (it has a feature branch and phases). */
@@ -1927,7 +1929,7 @@ function planTab(j) {
     ${repliesSection(p)}
     ${asking ? questionsPanel(j) : ''}
     ${p.phaseMap ? `<section class="block"><h3>Build order <span class="muted">${p.phases.length} phases</span></h3>
-      ${phaseChart(p.phaseMap, p.phases)}</section>` : ''}
+      ${phaseChart(p.phaseMap, p.phases, j.id)}</section>` : ''}
     ${images}
     <section class="block"><div class="plan-doc wide${reviewing ? ' reviewable' : ''}" data-n="${esc(j.id)}" data-v="${p.version}">${planDoc(asking ? withoutQuestions(p.text) : p.text)}</div></section>
     ${reviewing ? reviewBar(j) : ''}`;
@@ -2992,7 +2994,7 @@ const actions = {
     if (!j?.plan) return;
     const q = j.plan.questions ? `<p class="gap">The plan still lists ${plural(j.plan.questions, 'open question')}; the builder takes its recommendations for them.</p>` : '';
     // a plan of 2+ phases: together on one feature branch (preselected), or each phase on its own as before
-    const phases = j.plan.phases ?? [], n = phases.length;
+    const phases = j.plan.phases ?? [], n = phases.length || j.plan.phaseCount || 0; // phaseCount: a server not restarted since this page changed
     const choice = n > 1 ? `<p>The plan has ${n} phases. How should they reach ${esc(defaultBranch())}?</p>
       <div class="pq-choices" role="radiogroup" aria-label="How the phases reach the default branch">
         ${choiceRow({ name: 'apTogether', val: '1', checked: true, rec: true, label: 'Together on a feature branch', detailHtml: `Each phase lands on <span class="mono">${esc(j.plan.featureBranch || 'a feature branch')}</span> after its QA. When all have landed, one QA of the whole feature and one Approve and merge: one squash-merged PR per repo.` })}

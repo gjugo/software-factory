@@ -91,8 +91,11 @@ export function gateEnv(base, machine) {
 /** The gates that apply to a change: those of the repos it touched (their names). */
 export const gatesFor = (rt, repos) => (rt?.gates ?? []).filter((g) => repos.has(g.repo));
 
+/** The same commits: PR → head, as prHeads gives them. */
+export const sameHeads = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 /** Same commits as the gates last ran on, and they all passed: nothing to run again. */
-export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.heads) === JSON.stringify(heads);
+export const gatesCurrent = (last, heads) => !!last?.ok && sameHeads(last.heads, heads);
 
 /**
  * Runs the install steps, then each gate, in a machine's work folder. rel: repo name → its folder inside `work`.
@@ -100,8 +103,9 @@ export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.h
  * command's process group, as it starts. Returns
  * { ok, stopped, results: [{ repo, name, run, ok, flaky, exit, ms, timedOut, tail }], error }: error is set when an
  * install step failed (nothing was tested). A gate that fails is run once more; passing then, it counts as flaky.
+ * passed: results of an earlier run on the same commits, kept as they are: those gates aren't run again.
  */
-export async function runGates({ rt, gates, work, rel, env, out = () => {}, note = () => {}, onSpawn, signal }) {
+export async function runGates({ rt, gates, passed = [], work, rel, env, out = () => {}, note = () => {}, onSpawn, signal }) {
   for (const step of rt.install ?? []) {
     note(`── install: ${step.cwd ? `${step.cwd}: ` : ''}${step.run}`);
     const r = await runCommand(step.run, { cwd: path.join(work, step.cwd ?? ''), env, onOutput: out, onSpawn, signal });
@@ -110,6 +114,12 @@ export async function runGates({ rt, gates, work, rel, env, out = () => {}, note
   }
   const results = [];
   for (const g of gates) {
+    const kept = passed.find((x) => x.repo === g.repo && x.name === g.name && x.run === g.run);
+    if (kept) {
+      note(`✓ ${g.repo} · ${g.name}: passed on these same commits before, not run again`);
+      results.push(kept);
+      continue;
+    }
     const cwd = path.join(work, rel[g.repo] ?? g.repo, g.cwd ?? '');
     const attempt = (again) => {
       note(`── gate ${g.repo} · ${g.name}${again ? ' (again: it failed once)' : ''}: ${g.run}`);

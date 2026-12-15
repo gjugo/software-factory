@@ -34,10 +34,9 @@ export async function cloneRepo(repo, dest) {
 
 /**
  * project: { def, dir } (the definition may change while the server runs: it is read on every call).
- * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock). indexOf(name): a
- * machine's number, for the port of its own Postgres.
+ * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock).
  */
-export function createMachines({ project, home, factoryDir, indexOf = () => 0 }) {
+export function createMachines({ project, home, factoryDir }) {
   const def = () => project.def;
   const machineDir = (name) => path.join(project.dir, 'machines', name);
   const workDir = (name) => path.join(machineDir(name), 'work', def().slug);
@@ -72,9 +71,10 @@ export function createMachines({ project, home, factoryDir, indexOf = () => 0 })
    * Puts every worktree where the task needs it. `plan[repoName]` is { branch, from } (check out `branch` from `from`),
    * { branch, from, keep: true, owner } (the local `branch` as it is, unless `from` has commits it lacks: unpushed work
    * stays; on another machine than `owner`'s, `owner`'s local branch is fetched first) or { detach: <ref> }.
-   * Repos missing from the plan are detached at their default branch. Returns the session's working folder.
+   * Repos missing from the plan are detached at their default branch. `index`: the machine's, for its own Postgres.
+   * Returns the session's working folder.
    */
-  async function prepare(name, plan, note = () => undefined) {
+  async function prepare(name, plan, index, note = () => undefined) {
     const d = def();
     fs.mkdirSync(path.join(machineDir(name), 'repos'), { recursive: true });
     fs.mkdirSync(workDir(name), { recursive: true });
@@ -111,7 +111,7 @@ export function createMachines({ project, home, factoryDir, indexOf = () => 0 })
     }
     if (!d.root) writeWorkspaceNote(name);
     copyLocalFiles(name);
-    await ensureDatabases(name, note);
+    await ensureDatabases(name, index, note);
     return workDir(name);
   }
 
@@ -261,12 +261,11 @@ export function createMachines({ project, home, factoryDir, indexOf = () => 0 })
    * The machine's own Postgres, up and answering: like the source's container (image, command, POSTGRES_* settings), on
    * its own port of this laptop only. One made for another port or image is replaced: it holds only copies.
    */
-  async function ensureServer(name, note) {
+  async function ensureServer(name, { container, port }, note) {
     const { source, container: from, user } = def().runtime.db;
-    const { container, port } = dbServer(def(), name, indexOf(name));
-    const like = await inspect(from);
+    const [like, found] = await Promise.all([inspect(from), inspect(container)]);
     if (!like) throw new Error(`there is no docker container ${from} to copy ${source} from`);
-    let have = await inspect(container);
+    let have = found;
     if (have && have.Config.Labels?.[OWNER] !== project.dir) throw new Error(`a docker container ${container} exists that this factory didn't make: rename or remove it`);
     if (have && (have.HostConfig.PortBindings?.['5432/tcp']?.[0]?.HostPort !== String(port) || have.Config.Image !== like.Config.Image)) {
       note(`replacing ${name}'s Postgres (${container}): its port or image changed`);
@@ -291,23 +290,21 @@ export function createMachines({ project, home, factoryDir, indexOf = () => 0 })
     throw new Error(`${name}'s Postgres (${container}) did not answer within a minute: docker logs ${container}`);
   }
 
-  async function ensureDatabases(name, note, refresh = false) {
+  async function ensureDatabases(name, index, note, refresh = false) {
     const db = def().runtime?.db;
     if (!db || SOLO_AGENTS.has(name)) return; // they only read code
     const { dev, test } = dbNames(def(), name);
     const { container: from, user: u, source } = db;
     // Never the source itself: a refresh drops the machine's database first.
     if ([dev, test].includes(source)) throw new Error(`${name}'s database name is the source database ${source}: fix runtime.db in the project's settings`);
-    const c = dbServer(def(), name, indexOf(name)) ? await ensureServer(name, note) : from;
+    const server = dbServer(def(), name, index);
+    if (db.port != null && !server) throw new Error(`no machine number for ${name}: its own Postgres has no port`); // never the shared one instead
+    const c = server ? await ensureServer(name, server, note) : from;
     const exists = async (n) => (await dockerMust(['exec', c, 'psql', '-U', u, '-d', 'postgres', '-tAc', `select 1 from pg_database where datname='${n}'`])).trim() === '1';
     // --force: a service that is still shutting down may hold a connection
-    const drop = () => dockerMust(['exec', c, 'dropdb', '--force', '-U', u, dev]);
-    let have = await exists(dev);
-    if (refresh && have) {
-      await drop();
-      have = false;
-    }
-    if (!have) {
+    const drop = () => dockerMust(['exec', c, 'dropdb', '--if-exists', '--force', '-U', u, dev]);
+    if (refresh) await drop();
+    if (!(await exists(dev))) {
       note(`copying database ${source} → ${dev}${c === from ? '' : ` in ${c}`}…`);
       await dockerMust(['exec', c, 'createdb', '-U', u, dev]);
       try {
@@ -359,7 +356,7 @@ export function createMachines({ project, home, factoryDir, indexOf = () => 0 })
   /** A runtime command with this machine's {{port.x}}, {{services}}, {{db.dev}}… filled in. */
   const fillFor = (text, name, index) => fill(text, machineVars(def(), name, index));
 
-  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, resetLayout, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), stopServers, machineDir };
+  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, resetLayout, refreshDatabase: (name, index) => ensureDatabases(name, index, () => undefined, true), stopServers, machineDir };
 }
 
 /** Stops whatever listens on these ports. */

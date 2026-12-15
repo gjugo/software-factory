@@ -184,15 +184,19 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
   if (misshapen) return e;
   const keys = new Set();
   const used = new Set();
+  // Machine n gets base + 100n: two bases within 100 of each other's multiples would collide.
+  const checkBase = (what, base) => {
+    const same = `${what}: base port ${base} collides with`;
+    if (!Number.isInteger(base) || base < 1024 || base > 60000) e.push(`${what}: base port between 1024 and 60000`);
+    else if (used.has(base % 100)) e.push(`${same} another of this project's (same last two digits)`);
+    else if (takenBases.has(base % 100)) e.push(`${same} a port of another project (same last two digits): the agents are shared`);
+    else used.add(base % 100);
+  };
   for (const s of rt.services ?? []) {
     if (!KEY_RE.test(s.key ?? '')) e.push(`service key "${s.key}": lowercase letters and digits, starting with a letter`);
     if (keys.has(s.key)) e.push(`two services are called ${s.key}`);
     keys.add(s.key);
-    if (!Number.isInteger(s.base) || s.base < 1024 || s.base > 60000) e.push(`${s.key}: base port between 1024 and 60000`);
-    // Machine n gets base + 100n: two bases within 100 of each other's multiples would collide.
-    else if (used.has(s.base % 100)) e.push(`${s.key}: base port ${s.base} collides with another service's (same last two digits)`);
-    else if (takenBases.has(s.base % 100)) e.push(`${s.key}: base port ${s.base} collides with a service of another project (same last two digits): the agents are shared`);
-    else used.add(s.base % 100);
+    checkBase(s.key, s.base);
     if (s.ready != null && !/^\/[\w./?=&%-]*$/.test(s.ready)) e.push(`${s.key}: ready must be a path like /health`);
     if (s.label != null && !isStr(s.label, 60)) e.push(`${s.key}: label too long`);
   }
@@ -232,11 +236,8 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
       // the manager's own when the name is the source's.
       else if (!d[f].includes('{{agent}}')) e.push(`db.${f}: must contain {{agent}}, so each machine has its own database`);
     }
-    if (d.port != null) {
-      if (!Number.isInteger(d.port) || d.port < 1024 || d.port > 60000) e.push('db.port: base port between 1024 and 60000');
-      else if (used.has(d.port % 100)) e.push(`db.port: base port ${d.port} collides with a service's (same last two digits)`);
-      else if (takenBases.has(d.port % 100)) e.push(`db.port: base port ${d.port} collides with a port of another project (same last two digits): the agents are shared`);
-    } else if (Object.values(rt.env ?? {}).some((v) => String(v).includes('{{db.port}}'))) e.push('env: {{db.port}} needs db.port, the base port of each machine\'s own Postgres');
+    if (d.port != null) checkBase('db.port', d.port);
+    else if (Object.values(rt.env ?? {}).some((v) => String(v).includes('{{db.port}}'))) e.push('env: {{db.port}} needs db.port, the base port of each machine\'s own Postgres');
   }
   for (const f of rt.localFiles ?? []) {
     if (def && !repoBy(def, f.repo)) e.push(`localFiles: ${f.repo} is not one of the repositories`);

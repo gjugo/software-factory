@@ -14,7 +14,7 @@ import { createExplorer } from './explore.mjs';
 import { allLanded, approveTogether, builtTogether, baseCheck, baseOf as featureBaseOf, conflictFix, createFeatureBranches, deleteEmptyFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal, syncFeatureBranches } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
-import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates, sameHeads } from './gates.mjs';
 import { createMachines } from './machines.mjs';
 import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, gatesBlock, gateSteps, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
@@ -43,7 +43,7 @@ export function createProject(initialDef, ctx) {
   const CHAT_FILES = path.join(project.dir, 'chat-files'); // the manager's attachments (chatfiles.mjs)
   const dirs = { evidence: path.join(project.dir, 'evidence'), audits: path.join(project.dir, 'audits'), digests: path.join(project.dir, 'digests') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
-  const machines = createMachines({ project, home: HOME, factoryDir: FACTORY, indexOf: (name) => (SOLO.has(name) ? 0 : name === 'preview' ? ctx.preview.index : ctx.agentIndex(name)) });
+  const machines = createMachines({ project, home: HOME, factoryDir: FACTORY });
   const label = () => def().label;
   const gh = ctx.gh ?? createGithub({ label }); // ctx.gh: a test's fake
   const PLAN_LABEL = () => `${label()}:plan`; // plan first: you put it on an issue, or the CEO does at triage
@@ -503,7 +503,7 @@ export function createProject(initialDef, ctx) {
         if (o.before && (await o.before(log))) aborted = true;
         else {
           await cleanBranches(o.agent, log);
-          cwd = await machines.prepare(o.agent, o.plan ?? {}, (t) => log.push('system', t));
+          cwd = await machines.prepare(o.agent, o.plan ?? {}, index, (t) => log.push('system', t));
           // Work the factory does itself on the prepared machine before the session (QA: the gates), its output in the
           // session's terminal. true: it ended the run (handled already, as `before` does); else text for the prompt.
           if (o.prepared) {
@@ -1072,7 +1072,7 @@ export function createProject(initialDef, ctx) {
     // round doesn't count. Red again, it is yours (qaGates).
     if (kind === 'fix' && !pushed && job.fixKind === 'gates' && res.ok && !inPhases) {
       job.round = Math.max(0, job.round - 1);
-      job.gatesAgain = job.gates?.heads;
+      job.gates.recheck = true;
       return move(job, 'qa', `${agent} found nothing to fix: the gates run again`);
     }
     if (kind === 'fix' && !pushed && job.fixKind !== 'review' && !(inPhases && (await featureGrew(job)))) return needsYou(job, 'the fix session pushed nothing');
@@ -1344,10 +1344,12 @@ export function createProject(initialDef, ctx) {
       log.push('system', '── gates: they passed on these same commits before, not run again');
       return gatesBlock(job.gates, true);
     }
-    const again = JSON.stringify(job.gatesAgain) === JSON.stringify(job.qaHeads); // once: your own Try again later starts over
-    delete job.gatesAgain;
+    const again = job.gates?.recheck && sameHeads(job.gates.heads, job.qaHeads);
+    if (job.gates) delete job.gates.recheck; // once: your own Try again later starts over
     job.why = `the factory is running the gates, then ${agent} tests it`;
-    const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
+    // the others passed on these commits already, as for a QA retry (gatesCurrent)
+    const passed = again ? job.gates.results.filter((x) => x.ok) : [];
+    const run = await runGates({ rt, gates, passed, work: cwd, rel: layout(def()).rel, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
     if (run.stopped || moved()) return true; // whoever stopped it has moved the job
     job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map((x) => ({ ...x, tail: redact(x.tail) })) };
     if (run.ok) return gatesBlock(job.gates, false);
@@ -1818,7 +1820,13 @@ export function createProject(initialDef, ctx) {
     // The other projects' ports: the agents are shared, so their machines must not collide (saveProject can't see them).
     const clash = next.runtime ? validateRuntime(next.runtime, next, ctx.takenBases(SLUG)).filter((x) => x.includes('another project')) : [];
     if (clash.length) throw new Error(clash.join('; '));
+    // The machines' own servers are on the old base port, which another project may now take: they stop, and the next
+    // session replaces them. Not under a session or preview that uses them.
+    const port = def().runtime?.db?.port;
+    const moved = port != null && port !== next.runtime?.db?.port;
+    if (moved && ([...runs.values()].some((r) => r.project === SLUG && !r.endedAt) || ctx.preview.current()?.project === SLUG)) throw new Error('change db.port while no session or preview runs on this project');
     setDef(next); // validates
+    if (moved) machines.stopServers().catch((err) => activity(`✗ could not stop the machines' old Postgres containers: ${oneLine(err.message)}`));
     for (const [name, text] of [['brief.md', brief], ['security.md', security]]) if (typeof text === 'string') fs.writeFileSync(path.join(project.dir, name), `${text.trim()}\n`);
     readNotes();
     if (state.setup) state.setup = { ...state.setup, proposal: null, errors: [] };
@@ -2081,7 +2089,7 @@ export function createProject(initialDef, ctx) {
       if (!config.agents.includes(name)) throw new Error(`${name} is not one of the agents`);
       if (busy[busyKey(name)]) throw new Error(`${name} is working`);
       if (!def().runtime?.db) throw new Error('this project has no database to copy');
-      await machines.refreshDatabase(name);
+      await machines.refreshDatabase(name, ctx.agentIndex(name));
       activity(`${name}'s database copied again from ${def().runtime.db.source}`);
     },
     'POST /api/setup/stop': () => runs.get(state.setup?.runId)?.handle?.kill('stopped by you'),

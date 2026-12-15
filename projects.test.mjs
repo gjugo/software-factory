@@ -128,7 +128,7 @@ test('db.port gives each machine its own Postgres: container, port and env, and 
   assert.ok(basePorts(def.runtime).includes(5432), 'other projects see it taken');
   assert.match(validateRuntime(def.runtime, def, new Set([32])).join(' '), /db\.port: .*another project/);
   def.runtime.db.port = 5480; // the api is on 8080
-  assert.match(validateRuntime(def.runtime, def).join(' '), /db\.port: .*collides with a service's/);
+  assert.match(validateRuntime(def.runtime, def).join(' '), /db\.port: .*collides with another of this project's/);
   def.runtime.db.port = '5432';
   assert.match(validateRuntime(def.runtime, def).join(' '), /db\.port: base port between/);
   delete def.runtime.db.port;
@@ -143,7 +143,7 @@ test('a runtime list given as text or an object is reported, not thrown on or cr
 
 test("a service whose machines would share ports with another project's is refused (the agents are shared)", () => {
   const rt = { services: [{ key: 'web', base: 3100 }] };
-  assert.match(validateRuntime(rt, collie(), new Set([0])).join(' '), /collides with a service of another project/);
+  assert.match(validateRuntime(rt, collie(), new Set([0])).join(' '), /collides with a port of another project/);
   assert.deepEqual(validateRuntime(rt, collie(), new Set([80])), []);
 });
 

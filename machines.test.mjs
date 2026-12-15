@@ -39,7 +39,7 @@ function machinesFor(fx, root) {
     runtime: { services: [{ key: 'api', base: 8080 }], localFiles: [{ repo: 'api', path: '.env.local' }] },
   };
   const project = { def, dir: path.join(fx.root, 'home', 'projects', def.slug) };
-  return { def, m: createMachines({ project, home: path.join(fx.root, 'home'), factoryDir: fx.root }) };
+  return { def, project, m: createMachines({ project, home: path.join(fx.root, 'home'), factoryDir: fx.root }) };
 }
 
 test('nested layout: the root repo is the work folder, the other repo inside it and ignored by it', async () => {
@@ -123,18 +123,17 @@ end(0);
 }
 
 function dbMachines(fx, port) {
-  const { def } = machinesFor(fx, null);
-  def.runtime.db = { kind: 'postgres-docker', container: 'pg', user: 'postgres', source: 'shop', dev: 'shop_{{agent}}', test: 'shop-test-{{agent}}', ...(port && { port }) };
-  const project = { def, dir: path.join(fx.root, 'home', 'projects', def.slug) };
-  return { def, project, m: createMachines({ project, home: path.join(fx.root, 'home'), factoryDir: fx.root, indexOf: (n) => ({ ana: 11, bruno: 12 })[n] ?? 0 }) };
+  const made = machinesFor(fx, null);
+  made.def.runtime.db = { kind: 'postgres-docker', container: 'pg', user: 'postgres', source: 'shop', dev: 'shop_{{agent}}', test: 'shop-test-{{agent}}', ...(port && { port }) };
+  return made;
 }
 
 test('with db.port each machine gets its own Postgres, made like the source’s, with a copy of the source in it', async (t) => {
   const fx = fixture();
   const docker = fakeDocker(t, fx);
   const { def, project, m } = dbMachines(fx, 5432);
-  await m.prepare('ana', {});
-  await m.prepare('bruno', {});
+  await m.prepare('ana', {}, 11);
+  await m.prepare('bruno', {}, 12);
   const { containers: c } = docker.read();
   assert.deepEqual(Object.keys(c), ['pg', 'sf-demo-ana-db', 'sf-demo-bruno-db']);
   assert.deepEqual(c['sf-demo-ana-db'].dbs, ['shop_ana', 'shop-test-ana']);
@@ -145,16 +144,18 @@ test('with db.port each machine gets its own Postgres, made like the source’s,
   assert.equal(docker.calls(/hunter2/).length, 0, 'never on a command line');
 
   // the next session finds it as it is; stopped (a reboot), it is started again
-  await m.prepare('ana', {});
+  await m.prepare('ana', {}, 11);
   docker.change((all) => (all['sf-demo-ana-db'].State.Running = false));
-  await m.prepare('ana', {});
+  await m.prepare('ana', {}, 11);
   assert.deepEqual([docker.calls(/^run /).length, docker.calls(/^start /).length, docker.calls(/ createdb /).length], [2, 1, 4]);
 
   // another port: replaced, with a fresh copy
   def.runtime.db.port = 5433;
-  await m.prepare('ana', {});
+  await m.prepare('ana', {}, 11);
   assert.equal(docker.calls(/^rm -f -v sf-demo-ana-db$/).length, 1);
   assert.equal(docker.read().containers['sf-demo-ana-db'].HostConfig.PortBindings['5432/tcp'][0].HostPort, '6533');
+
+  await assert.rejects(m.prepare('ana', {}), /no machine number for ana/, 'never the shared container instead');
 
   // the project leaves the factory: its servers stop, yours doesn't
   docker.change((all) => (all.other = { Config: { Labels: { 'software-factory.project': `${project.dir}-2` } }, HostConfig: {}, State: { Running: true }, dbs: [] }));
@@ -167,7 +168,7 @@ test('a container of that name the factory didn’t make is left alone, and said
   const docker = fakeDocker(t, fx);
   const { m } = dbMachines(fx, 5432);
   docker.change((all) => (all['sf-demo-ana-db'] = { Config: { Image: 'x', Labels: null }, HostConfig: {}, State: { Running: true }, dbs: ['mine'] }));
-  await assert.rejects(m.prepare('ana', {}), /sf-demo-ana-db exists that this factory didn't make/);
+  await assert.rejects(m.prepare('ana', {}, 11), /sf-demo-ana-db exists that this factory didn't make/);
   assert.deepEqual(docker.read().containers['sf-demo-ana-db'].dbs, ['mine']);
 });
 
@@ -176,11 +177,11 @@ test('without db.port the databases stay in your container; a copy that fails le
   const docker = fakeDocker(t, fx);
   const { m } = dbMachines(fx);
   process.env.DUMP_FAILS = '1';
-  await assert.rejects(m.prepare('ana', {}));
+  await assert.rejects(m.prepare('ana', {}, 11));
   assert.deepEqual(docker.read().containers.pg.dbs, ['shop']);
   delete process.env.DUMP_FAILS;
-  await m.prepare('ana', {});
-  await m.refreshDatabase('ana');
+  await m.prepare('ana', {}, 11);
+  await m.refreshDatabase('ana', 11);
   const { containers: c } = docker.read();
   assert.deepEqual(Object.keys(c), ['pg']);
   assert.deepEqual([...c.pg.dbs].sort(), ['shop', 'shop-test-ana', 'shop_ana']);

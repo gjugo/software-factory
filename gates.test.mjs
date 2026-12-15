@@ -126,7 +126,7 @@ test('with gates, neither QA nor the developer is told to run them in full; with
 
 // ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
 
-function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) {
+function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits, gates = [] } = {}) {
   const home = tmp(t);
   const work = path.join(home, 'work');
   fs.mkdirSync(path.join(work, 'api'), { recursive: true }); // repos side by side: api/ in the work folder
@@ -148,7 +148,7 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) 
     if (['downloadAttachments', 'openIssues', 'openPrs'].includes(name)) return [];
     return undefined;
   } });
-  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }], ...(install && { install }) } };
+  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }, ...gates], ...(install && { install }) } };
   const dirs = { logs: path.join(home, 'logs'), runs: path.join(home, 'runs'), evidence: path.join(home, 'evidence') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const ctx = {
@@ -233,7 +233,7 @@ test('green gates go into QA’s task, and a retry on the same commits doesn’t
 });
 
 test('a red gate the developer finds nothing to fix in runs once more, costs no round, and then is yours', async (t) => {
-  const { p, job, work, ran, ctx } = qaSetup(t, 'echo run >> gate-runs; exit 1', { waits: true });
+  const { p, job, work, ran, ctx } = qaSetup(t, 'echo run >> gate-runs; exit 1', { waits: true, gates: [{ repo: 'api', name: 'lint', run: 'echo run >> lint-runs' }] });
   const go = async (agent, column) => {
     p.pickWork(agent)();
     await until(() => job().column === column && !job().run);
@@ -253,6 +253,8 @@ test('a red gate the developer finds nothing to fix in runs once more, costs no 
   assert.match(job().why, /^the gates failed again \(api · unit\), and ana found nothing to fix/);
   assert.equal(job().round, 0);
   assert.equal(fs.readFileSync(path.join(work, 'api', 'gate-runs'), 'utf8'), 'run\n'.repeat(4), 'twice per start (a red gate is retried)');
+  assert.equal(fs.readFileSync(path.join(work, 'api', 'lint-runs'), 'utf8'), 'run\n', 'the gate that passed on these commits is not run again');
+  assert.deepEqual(job().gates.results.map((x) => [x.name, x.ok]), [['unit', false], ['lint', true]]);
   // your own Try again starts over: red, it goes to the developer as any other
   p.routeContext('/api/jobs/:n/approve', ['7'])[0].column = 'qa';
   await go('bruno', 'fixing');
@@ -266,4 +268,23 @@ test('while the gates run, the dashboard can tell since when', async (t) => {
   await until(() => now()?.text === 'Running the gates');
   assert.ok(Math.abs(Date.now() - now().at) < 5000, `at: ${now().at}`);
   await until(() => !job().run);
+});
+
+test('db.port changed: the machines\' old servers stop, but not under a session that uses them', async (t) => {
+  const { p, job, ctx } = qaSetup(t, 'sleep 1');
+  let stops = 0;
+  p.machines.stopServers = async () => void (stops += 1);
+  const save = (port) => p.saveRuntime({ runtime: { ...p.def.runtime, db: { kind: 'postgres-docker', container: 'pg', user: 'u', source: 'shop', dev: 'shop_{{agent}}', ...(port && { port }) } } });
+  save(5432);
+  save(5432);
+  assert.equal(stops, 0, 'turned on, or saved again as it was: nothing to stop');
+  p.pickWork('bruno')();
+  assert.throws(() => save(5433), /while no session or preview runs/);
+  assert.equal(p.def.runtime.db.port, 5432, 'not saved');
+  await until(() => !job().run);
+  save(5433);
+  save(null);
+  assert.equal(stops, 2);
+  assert.equal(p.def.runtime.db.port, undefined);
+  assert.ok(ctx.runs.size);
 });

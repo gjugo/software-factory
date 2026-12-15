@@ -299,6 +299,10 @@ Restrained and solid; label text, optional 14–16px leading icon, 6px gap.
 - **Ghost:** transparent, ink 2; used for icon-only top-bar buttons (square at tap size).
 - **Small:** 26px tall, 12px text, used inline in queue rows.
 - **Disabled / busy:** 50% / 70% opacity; busy shows the progress cursor.
+- **What it does:** every action on an issue has a tooltip saying what happens next (`actionHint`, one text per action).
+  Where nothing hovers (`hover: none`), the detail pane lists *Send back*, *Retry QA* and *Try again* under the buttons,
+  12px ink 2 with the name in ink: their names don't say whether a developer or QA works next. The list makes way while
+  a note form is open: the pane's head doesn't scroll, so on a phone both would push the form's buttons off the screen.
 
 ### Badges
 Pills, 20px tall, 11.5px / 500, soft tint with the hue as text; neutral is surface 2 on ink 2. May lead with a 7px dot (pulsing when live) or a 14px icon. Used for pipeline state, run state, finding scope and global flags.

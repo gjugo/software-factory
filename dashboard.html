@@ -197,6 +197,10 @@
   .detail-meta .badge { margin-right: 8px; }
   .why-line { margin: 10px 0 0; color: var(--text-2); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .hint.act-hints { display: none; margin-top: 10px; padding: 0; list-style: none; color: var(--text-2); }
+  .act-hints li + li { margin-top: 4px; }
+  .act-hints b { color: var(--text); font-weight: 550; }
+  @media (hover: none) { .hint.act-hints { display: block; } }
   .tabs { display: flex; gap: 2px; margin-top: 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
   /* the issue's tab bar: the tabs scroll sideways, the full-screen toggle stays put at the right */
   .tabbar { display: flex; align-items: center; gap: 8px; margin-top: 16px; border-bottom: 1px solid var(--line); }
@@ -1525,30 +1529,62 @@ function renderTop() {
     </span>${agents}${flags ? `<span class="flags">${flags}</span>` : ''}`);
 }
 
+/** What an action on an issue does, as its handler in project.mjs does it: the button's tooltip, and a line on touch screens. */
+function actionHint(j, act) {
+  const phased = featureOpen(j), prs = j.prs.length > 0;
+  switch (act) {
+    case 'approve': return `Merges its pull requests${featureOfPart(j) ? ' into the feature branch' : ''} and closes the issue. Asks you first`;
+    case 'approve-plan': return 'Accepts the plan, so it can be built';
+    case 'revise-open': return 'Sends the plan back to the planner with your note, for a new version';
+    case 'discuss-plan': return 'Opens a live session where you talk the plan through with the planner';
+    case 'skip-plan': return 'Builds it from the issue as written. Asks you first';
+    case 'plan-first': return 'A planner writes a plan for you to approve before anything is built';
+    case 'send-back-open': return `A developer changes the code, with your note and QA’s last problems${phased ? '' : '. QA runs again after'}`;
+    case 'retry-qa': return `Tests the code as it is again: the checks, unless they already passed on it, then QA. A developer goes first only if it conflicts with the ${featureOfPart(j) ? 'feature' : 'default'} branch`;
+    case 'retry':
+      if (!j.phases) return 'Carries on from where it stopped: the plan, unfinished work, or a new build';
+      return prs && !phased ? 'Runs QA of the whole feature again, and allows another fix if its branch conflicts with the default branch' : 'Carries on with the plan’s phases from where they stopped';
+    case 'close': return 'Closes the issue without merging anything. Asks you first';
+    case 'watch': return 'Opens the agent’s live session';
+    case 'stop': return 'Stops the agent now; the issue then waits for you. Asks you first';
+    default: return '';
+  }
+}
+
+/** What makes a button act on an issue, with its tooltip. */
+const actionAttrs = (j, act) => `data-act="${act}" data-n="${esc(j.id)}" title="${esc(actionHint(j, act))}"`;
+
+/** The actions whose names don't say who works next, explained in the open where there is no hover for a tooltip. */
+function actionHints(j, acts) {
+  const rows = [['send-back-open', 'Send back'], ['retry-qa', 'Retry QA'], ['retry', 'Try again']].filter(([act]) => acts.includes(actionAttrs(j, act)));
+  return rows.length ? `<ul class="hint act-hints">${rows.map(([act, label]) => `<li><b>${label}:</b> ${esc(actionHint(j, act))}.</li>`).join('')}</ul>` : '';
+}
+
 // The decisions available on an issue, the same in the queue and in the detail pane.
 function actionButtons(j, { small = false, inSession = false } = {}) {
   const sz = small ? ' sm' : '';
   const idle = !j.run, prs = j.prs.length > 0, phased = featureOpen(j);
   const reroute = idle && !small && !prs && !j.plan?.approved && !j.part, planned = PLANNED.includes(j.column); // project.mjs canReroute
   return [
-    j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button>` : '',
+    j.column === 'needs-you' && qaPassed(j) ? `<button class="btn primary${sz}" ${actionAttrs(j, 'approve')}>${icon('check', 'sm')}Approve and merge</button>` : '',
     j.column === 'needs-you' && qaPassed(j) && small && prs ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="changes">${icon('diff', 'sm')}Changes</button>` : '',
     // A plan is approved where it can be read: the queue opens it, the detail pane approves it.
     j.column === 'plan-review' && small ? `<button class="btn${sz}" data-act="tab-open" data-n="${esc(j.id)}" data-tab="plan">${icon('plan', 'sm')}Read plan</button>` : '',
-    j.column === 'plan-review' && idle && !small ? `<button class="btn primary${sz}" data-act="approve-plan" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve plan</button>
-      <button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise</button>
-      <button class="btn${sz}" data-act="discuss-plan" data-n="${esc(j.id)}">${icon('chat', 'sm')}Discuss</button>` : '',
+    j.column === 'plan-review' && idle && !small ? `<button class="btn primary${sz}" ${actionAttrs(j, 'approve-plan')}>${icon('check', 'sm')}Approve plan</button>
+      <button class="btn${sz}" ${actionAttrs(j, 'revise-open')} aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise</button>
+      <button class="btn${sz}" ${actionAttrs(j, 'discuss-plan')}>${icon('chat', 'sm')}Discuss</button>` : '',
     // the routing is yours: skip a plan the CEO (or a label) asked for, or ask for one before it is built
-    reroute && planned ? `<button class="btn${sz}" data-act="skip-plan" data-n="${esc(j.id)}">Build without plan</button>` : '',
-    reroute && ['ready', 'blocked'].includes(j.column) ? `<button class="btn${sz}" data-act="plan-first" data-n="${esc(j.id)}">${icon('plan', 'sm')}Plan first</button>` : '',
+    reroute && planned ? `<button class="btn${sz}" ${actionAttrs(j, 'skip-plan')}>Build without plan</button>` : '',
+    reroute && ['ready', 'blocked'].includes(j.column) ? `<button class="btn${sz}" ${actionAttrs(j, 'plan-first')}>${icon('plan', 'sm')}Plan first</button>` : '',
     // where the server takes it (feature.mjs sendBackRefusal); a plan In phases sends a fix back from its preview box
-    idle && prs && ['needs-you', 'qa', 'fixing'].includes(j.column) ? `<button class="btn${sz}" data-act="send-back-open" data-n="${esc(j.id)}" aria-expanded="${sendBackOpen === j.id}">${icon('undo', 'sm')}Send back</button>` : '',
-    idle && prs && !phased && !(small && qaPassed(j)) ? `<button class="btn${sz}" data-act="retry-qa" data-n="${esc(j.id)}">Retry QA</button>` : '',
-    idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" data-act="revise-open" data-n="${esc(j.id)}" aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise plan</button>` : '',
-    idle && j.column === 'needs-you' && !qaPassed(j) ? `<button class="btn${sz}" data-act="retry" data-n="${esc(j.id)}">Try again</button>` : '',
-    idle && j.column === 'needs-you' && !small ? `<button class="btn${sz}" data-act="close" data-n="${esc(j.id)}">${icon('x', 'sm')}Close issue</button>` : '',
-    j.run && !inSession ? `<button class="btn${sz}" data-act="watch" data-n="${esc(j.id)}">${icon('terminal', 'sm')}Watch</button>` : '',
-    j.run && !small ? `<button class="btn danger${sz}" data-act="stop" data-n="${esc(j.id)}">${icon('stop', 'sm')}Stop</button>` : '',
+    idle && prs && ['needs-you', 'qa', 'fixing'].includes(j.column) ? `<button class="btn${sz}" ${actionAttrs(j, 'send-back-open')} aria-expanded="${sendBackOpen === j.id}">${icon('undo', 'sm')}Send back</button>` : '',
+    idle && prs && !phased && !(small && qaPassed(j)) ? `<button class="btn${sz}" ${actionAttrs(j, 'retry-qa')}>Retry QA</button>` : '',
+    idle && j.column === 'needs-you' && !qaPassed(j) && !prs && j.plan?.text && !j.plan.approved ? `<button class="btn${sz}" ${actionAttrs(j, 'revise-open')} aria-expanded="${reviseOpen === j.id}">${icon('undo', 'sm')}Revise plan</button>` : '',
+    // with pull requests it would only be Retry QA again, except for a plan in phases (project.mjs: its conflicts get another fix)
+    idle && j.column === 'needs-you' && !qaPassed(j) && (!prs || j.phases) ? `<button class="btn${sz}" ${actionAttrs(j, 'retry')}>Try again</button>` : '',
+    idle && j.column === 'needs-you' && !small ? `<button class="btn${sz}" ${actionAttrs(j, 'close')}>${icon('x', 'sm')}Close issue</button>` : '',
+    j.run && !inSession ? `<button class="btn${sz}" ${actionAttrs(j, 'watch')}>${icon('terminal', 'sm')}Watch</button>` : '',
+    j.run && !small ? `<button class="btn danger${sz}" ${actionAttrs(j, 'stop')}>${icon('stop', 'sm')}Stop</button>` : '',
     j.column === 'needs-info' ? `<a class="btn${sz}" href="${esc(j.url)}" target="_blank" rel="noopener">Reply on GitHub${icon('external', 'sm')}</a>` : '',
   ].join('');
 }
@@ -1683,7 +1719,7 @@ function renderDetail() {
     ])}</div>
     ${j.why ? `<p class="why-line">${esc(cap(j.why))}</p>` : ''}
     ${j.run ? nowHtml(runNow(j.run), `<b>${esc(who(j.agent))}</b>`) : ''}
-    ${acts ? `<div class="actions">${acts}</div>` : ''}${sendBack}${revise}
+    ${acts ? `<div class="actions">${acts}</div>${sendBack || revise ? '' : actionHints(j, acts)}` : ''}${sendBack}${revise}
     <div class="tabbar"><div class="tabs" role="tablist">${tabs.map(([k, l, extra]) => `<button class="tab" role="tab" data-act="tab" data-tab="${k}" aria-selected="${issueTab === k}">${l}${extra}</button>`).join('')}</div>
       <button class="btn ghost icon-only sm" data-act="issue-full" aria-label="${fullLabel}" title="${fullLabel}${issueFull ? ' (Esc)' : ''}">${icon(issueFull ? 'shrink' : 'expand', 'sm')}</button></div>`);
 
@@ -3225,7 +3261,7 @@ function drawDigest(d, { t, j, stale, staleWhy, running, error, gen, chats, aski
     }).join('')}</section>` : '';
 
   const approve = j && j.column === 'needs-you' && qaPassed(j) ? `<section class="block"><div class="box cg-approve"><div class="grow"><span class="strong">${nDone === d.groups.length ? 'You have reviewed every group.' : `${nDone} of ${d.groups.length} groups reviewed.`}</span><p class="hint">QA passed. Approving merges the pull requests in order and closes the issue.</p></div>
-    <button class="btn primary" data-act="approve" data-n="${esc(j.id)}">${icon('check', 'sm')}Approve and merge</button><button class="btn" data-act="send-back-open" data-n="${esc(j.id)}">${icon('undo', 'sm')}Send back</button></div></section>` : '';
+    <button class="btn primary" ${actionAttrs(j, 'approve')}>${icon('check', 'sm')}Approve and merge</button><button class="btn" ${actionAttrs(j, 'send-back-open')}>${icon('undo', 'sm')}Send back</button></div></section>` : '';
 
   const story = storyHtml(d, { t, children, chats, asking, hunks, viz });
   return `<section class="block">${stats}${staleNote}${summary}</section>${story}${look}<section class="block">${heading}${groupsHtml}</section>${noise}${approve}`;

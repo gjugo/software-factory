@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { check } from './bin/guard.mjs';
-import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, phaseIssue, planCall, planComment, planPhases, planWhy, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersText, commentsText, intakeIssueBody, MAX_QUESTIONS, phaseIssue, planCall, planComment, phaseMap, planPhases, planWhy, planIntake, planFromComment, planComments, planImages, planQuestions, planReplies, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { buildTask, ceoTask, planTask, qaTask } from './prompts.mjs';
 import { sessionEnv } from './terminal.mjs';
 
@@ -319,4 +319,49 @@ test('a report written wrong says why it can’t be read; one left out says noth
   assert.equal(whyNoReport({ error: '', text: broken }), r.error);
   assert.equal(whyNoReport({ error: 'timeout', text: broken }), 'timeout');
   assert.equal(whyNoReport({ error: '', text: 'Done.' }), 'no JSON');
+});
+
+// ---------- the build order of the phases ----------
+
+const mapOf = (...deps) => phaseMap(deps.map((dependsOn, i) => ({ n: i + 1, dependsOn })));
+
+test('phaseMap: a phase sits below what it waits for, parallel phases share a row', () => {
+  const m = mapOf([], [1], [2], [3], [2]); // 5 waits for 2 only, so it runs beside 3
+  assert.deepEqual(m.nodes.map((p) => [p.n, p.row]), [[1, 0], [2, 1], [3, 2], [4, 3], [5, 2]]);
+  assert.equal(m.width, 2);
+  const x = Object.fromEntries(m.nodes.map((p) => [p.n, p.x]));
+  assert.deepEqual([x[1], x[2], x[3], x[5]], [1, 1, 0.5, 1.5]);
+  assert.equal(x[4], x[3]); // under the one it waits for, not between 3 and 5
+});
+
+test('phaseMap: a chain is one column, independent phases one row', () => {
+  assert.deepEqual(mapOf([], [1], [2]).nodes.map((p) => [p.row, p.x]), [[0, 0.5], [1, 0.5], [2, 0.5]]);
+  assert.deepEqual(mapOf([], [], []).nodes.map((p) => [p.row, p.x]), [[0, 0.5], [0, 1.5], [0, 2.5]]);
+  assert.deepEqual(phaseMap([]), { width: 0, rows: 0, nodes: [], edges: [] });
+  assert.deepEqual(phaseMap([{ n: 1 }, { n: 2, dependsOn: [1, 9] }]).nodes.map((p) => p.after), [[], [1]]); // no list, an unknown phase
+});
+
+test('phaseMap: a line others imply is left out', () => {
+  assert.deepEqual(mapOf([], [1], [1, 2]).edges.map((e) => [e.from, e.to]), [[1, 2], [2, 3]]);
+  assert.deepEqual(mapOf([], [1], [2], [1, 3]).nodes[3].after, [3]); // implied through two others
+});
+
+test('phaseMap: nothing overlaps, and a line passing a row never runs behind a phase', () => {
+  // every plan of 5 phases
+  for (let bits = 0; bits < 1 << 10; bits++) {
+    let b = bits;
+    const deps = [1, 2, 3, 4, 5].map((n) => Array.from({ length: n - 1 }, (_, i) => i + 1).filter(() => { const on = b & 1; b >>= 1; return on; }));
+    const m = mapOf(...deps);
+    const at = new Map(m.nodes.map((p) => [p.n, p]));
+    for (const p of m.nodes) {
+      assert.ok(p.x >= 0.5 - 1e-9 && p.x <= m.width - 0.5 + 1e-9, `${JSON.stringify(deps)}: ${p.n} inside`);
+      for (const q of m.nodes) if (q.n > p.n && q.row === p.row) assert.ok(Math.abs(p.x - q.x) >= 1 - 1e-9, `${JSON.stringify(deps)}: ${p.n} and ${q.n} apart`);
+    }
+    for (const e of m.edges) {
+      assert.equal(e.row + e.xs.length - 1, at.get(e.to).row);
+      e.xs.slice(1, -1).forEach((x, i) => {
+        for (const p of m.nodes) if (p.row === e.row + 1 + i) assert.ok(Math.abs(p.x - x) >= 0.6, `${JSON.stringify(deps)}: ${e.from} to ${e.to} clears ${p.n}`);
+      });
+    }
+  }
 });

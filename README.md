@@ -197,7 +197,7 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   `factory:plan-approved` label. What the comment says when you approve is what gets built; an edit after approval
   sends it back to Plan review. A plan with two or more phases (each a `#### Phase N: title` with a `Depends on:`
   line) is filed on approval as one issue per phase ("Part of #N", "Depends on" the phases before it), in parallel
-  where nothing waits; each phase's builder gets the whole plan and builds only its phase. **Approve plan** asks how
+  where nothing waits (the Plan tab draws that order before you approve, Overview while the phases are built); each phase's builder gets the whole plan and builds only its phase. **Approve plan** asks how
   the phases reach the default branch (the label approves with the first):
   - **Together on a feature branch** (the default): the factory first creates `factory/feature-<id>-<title>` in every
     repo, from its default branch (a failure waits in Needs you; Try again creates the rest). Each phase is built from

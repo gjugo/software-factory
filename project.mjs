@@ -16,7 +16,7 @@ import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS }
 import { allMerged, namedPrs } from './landed.mjs';
 import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates } from './gates.mjs';
 import { createMachines } from './machines.mjs';
-import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
+import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, phaseMap, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, gatesBlock, gateSteps, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
 import { childRepos, dbNames, dbServer, hasRuntime, issueRepos, jobId, layout, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
@@ -1855,14 +1855,23 @@ export function createProject(initialDef, ctx) {
 
   // ---------- the dashboard ----------
 
+  /**
+   * A plan waiting for review, with what the dashboard shows of its phases: their number and featureBranch (the approve
+   * dialog offers "together" for 2+) and, for 2+, their build order.
+   */
+  function planView(j) {
+    if (!j.plan?.text || j.column !== 'plan-review') return {};
+    const phases = planPhases(j.plan.text).map(({ body, ...p }) => p);
+    return { plan: { ...j.plan, phaseCount: phases.length, featureBranch: featureBranch(j), ...(phases.length > 1 && { phases, phaseMap: phaseMap(phases) }) } };
+  }
+
   function snapshot() {
     const d = def();
     return {
       project: { ...d, issueRepos: issueRepos(d), childRepos: childRepos(d).map((r) => r.name), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
       pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
-      // plan.phaseCount: the approve dialog offers "together" for a plan of 2+ phases, naming its featureBranch
-      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, ...(j.plan?.text && j.column === 'plan-review' && { plan: { ...j.plan, phaseCount: planPhases(j.plan.text).length, featureBranch: featureBranch(j) } }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), inPhases: featureInPhases(j), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
+      jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, ...planView(j), ...(j.phases && { phaseMap: phaseMap(j.phases) }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), inPhases: featureInPhases(j), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
       chat: recentChat(state.chat, 40),
       audits: state.audits,
       activity: state.activity.slice(0, 60),

@@ -1348,7 +1348,9 @@ export function createProject(initialDef, ctx) {
     job.why = `the factory is running the gates, then ${agent} tests it`;
     const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, before: job.gates?.results, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
     if (run.stopped || moved()) return true; // whoever stopped it has moved the job
-    job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map((x) => ({ ...x, tail: redact(x.tail) })) };
+    // a test's name that holds a secret isn't kept, and a list without it would be wrong: that gate then runs in full
+    const clean = ({ tests, ...x }) => ({ ...x, tail: redact(x.tail), ...(tests?.every((n) => redact(n) === n) && { tests }) });
+    job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map(clean) };
     const again = job.recheck; // whatever the commits: the default branch may have been merged in meanwhile
     job.recheck = false; // once: your own Try again starts over
     if (run.ok) return gatesBlock(job.gates, false);

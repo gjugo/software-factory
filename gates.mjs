@@ -14,10 +14,11 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 /**
  * Runs `command` with bash in its own process group. Resolves { code, tail, ms, timedOut, stopped }: tail is the last
- * lines of its output (stdout and stderr together). `signal` stops it at once (the whole group). onSpawn(pid): the
- * group's id, for whoever has to stop it after a crash of the factory.
+ * lines of its output (stdout and stderr together). onStdout(text): stdout alone and whole, for a command whose output
+ * is data. `signal` stops it at once (the whole group). onSpawn(pid): the group's id, for whoever has to stop it after a
+ * crash of the factory.
  */
-export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_000, onOutput = () => {}, onSpawn = () => {}, signal } = {}) {
+export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_000, onOutput = () => {}, onStdout = () => {}, onSpawn = () => {}, signal } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     let buf = ''; // the end of the output: only its last lines are kept
@@ -44,6 +45,7 @@ export function runCommand(command, { cwd, env, timeoutMs = GATE_MINUTES * 60_00
       s.setEncoding('utf8');
       s.on('data', take);
     }
+    p.stdout.on('data', onStdout);
     let settled = false;
     let drain = null;
     const done = (code) => {
@@ -100,7 +102,7 @@ export const gatesCurrent = (last, heads) => !!last?.ok && JSON.stringify(last.h
  * command's process group, as it starts. Returns
  * { ok, stopped, results: [{ repo, name, run, ok, flaky, exit, ms, timedOut, tail, tests?, only? }], error }: error is
  * set when an install step failed (nothing was tested). A gate that fails is run once more; passing then, it counts as
- * flaky. With `failed` and `rerun` in the gate, only the tests that failed run again (tests: their names).
+ * flaky. With `failed` and `rerun` in the gate, only the tests that failed run again (tests: their names, of a red one).
  * before: the results of the round before. The tests that failed in it run first, and while one still fails nothing
  * else does (only: how many ran); once they pass, every gate runs in full.
  */
@@ -117,23 +119,24 @@ export async function runGates({ rt, gates, work, rel, env, before = [], out = (
     const attempt = (names, why) => {
       const run = names ? g.rerun : g.run;
       note(`── gate ${g.repo} · ${g.name}${why}: ${run}${names ? ` [${names.join(', ')}]` : ''}`);
-      return runCommand(run, { ...opts, env: names ? { ...env, [FAILED_ENV]: names.join(',') } : env, timeoutMs: (g.minutes ?? GATE_MINUTES) * 60_000 });
+      return runCommand(run, { ...opts, env: names ? { ...env, [FAILED_ENV]: names.join(' ') } : env, timeoutMs: (g.minutes ?? GATE_MINUTES) * 60_000 });
     };
     let r = await attempt(tests, tests ? ' (first the tests that failed in the last round)' : '');
     let names = tests;
     // a timeout isn't run again: the second run would take as long
     const retried = r.code !== 0 && !r.timedOut && !r.stopped;
     if (retried) {
-      if (!names && g.failed && g.rerun) {
-        const list = await runCommand(g.failed, { ...opts, env, timeoutMs: 60_000 });
+      if (!names && g.failed) {
+        let printed = '';
+        const list = await runCommand(g.failed, { ...opts, env, timeoutMs: 60_000, onStdout: (s) => (printed = (printed + s).slice(0, MAX_LIST)) });
         if (list.stopped) return { stopped: true };
-        names = failedTests(list);
+        names = list.code === 0 ? failedTests(printed) : null;
       }
       r = await attempt(names, names ? ' (again, only the tests that failed)' : ' (again: it failed once)');
     }
     if (r.stopped) return { stopped: true };
     const ok = r.code === 0;
-    const x = { repo: g.repo, name: g.name, run: tests ? g.rerun : g.run, ok, flaky: retried && ok, exit: r.code, ms: r.ms, timedOut: r.timedOut, tail: ok ? '' : r.tail, ...(names && (retried || tests) && { tests: names }), ...(tests && { only: tests.length }) };
+    const x = { repo: g.repo, name: g.name, run: tests ? g.rerun : g.run, ok, flaky: retried && ok, exit: r.code, ms: r.ms, timedOut: r.timedOut, tail: ok ? '' : r.tail, ...(!ok && names && { tests: names }), ...(tests && { only: tests.length }) };
     note(`${ok ? '✓' : '✗'} ${g.repo} · ${g.name}: ${gateStatus(x)}`);
     return x;
   };
@@ -148,28 +151,26 @@ export async function runGates({ rt, gates, work, rel, env, before = [], out = (
     return { ok: results.every((x) => x.ok), results };
   };
   const known = gates.flatMap((g) => {
-    const last = g.failed && g.rerun && before.find((x) => !x.ok && x.repo === g.repo && x.name === g.name);
-    return last?.tests?.length ? [[g, last.tests]] : [];
+    const last = g.rerun && before.find((x) => !x.ok && x.repo === g.repo && x.name === g.name);
+    return last?.tests ? [[g, last.tests]] : [];
   });
-  if (known.length) {
-    const first = await runAll(known);
-    if (!first.ok) return first;
-  }
-  return runAll(gates.map((g) => [g, null]));
+  const first = await runAll(known);
+  return first.ok ? runAll(gates.map((g) => [g])) : first;
 }
 
-/** The variable a gate's `rerun` command gets the tests in, comma-separated. */
-const FAILED_ENV = 'FACTORY_FAILED_TESTS';
+/** The variable a gate's `rerun` command gets the tests in, separated by spaces. */
+export const FAILED_ENV = 'FACTORY_FAILED_TESTS';
+const MAX_LIST = 32_768; // characters of `failed`'s output: as long as this, it may have been cut short
 const MAX_FAILED = 40; // more than these: something broader broke, and the whole gate runs again
 
 /**
  * The names a gate's `failed` command printed, one per line, or null: then the whole gate runs again. Anything that
- * isn't plainly a test's name or path (a warning, a name with a space) makes it null, since leaving a failed test out
- * would let the gate pass without it. The PR's code can write this output: it only ever goes into a variable.
+ * isn't plainly a test's name or path (a warning, a name with a space or a comma) makes it null, since leaving a failed
+ * test out would let the gate pass without it. So does a list too long to keep whole. The PR's code can write this output: it only ever goes into a variable.
  */
-function failedTests({ code, tail }) {
-  const names = [...new Set(tail.split('\n').map((l) => l.trim()).filter(Boolean))];
-  return code === 0 && names.length && names.length <= MAX_FAILED && names.every((n) => /^[\w.@/([][\w.$@/#()[\]-]{0,299}$/.test(n)) ? names : null;
+function failedTests(printed) {
+  const names = [...new Set(printed.replace(ANSI, '').split('\n').map((l) => l.trim()).filter(Boolean))];
+  return printed.length < MAX_LIST && names.length && names.length <= MAX_FAILED && names.every((n) => /^[\w.@/([][\w.$@/#()[\]:+=-]{0,299}$/.test(n)) ? names : null;
 }
 
 const secs = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s` : `${Math.round(ms / 1000)}s`);
@@ -184,8 +185,9 @@ export const gateLines = (results) => results.map((x) => `- ${x.repo} · ${x.nam
 export function gateFailure(run) {
   if (run.error) return `The factory could not test your change: ${run.error}. Its output ends:\n\n${fenced(run.tail ?? '')}\n\nFix it, run the gates again and push.`;
   const failed = run.results.filter((x) => !x.ok);
+  const until = failed.every((x) => x.tests) ? 'those tests yourself until they pass' : 'that gate yourself until it passes';
   const what = run.results.some((x) => x.only) ? 'the tests that failed in the last round, before the full gates,' : "the project's gates";
   return `The factory ran ${what} on your pushed commit and ${failed.length === 1 ? 'one failed' : `${failed.length} failed`}:\n\n${failed
     .map((x) => `${x.repo} · ${x.name}: \`${x.run}\` ${x.timedOut ? 'timed out' : `exited ${x.exit}`}.${x.tests ? ` Failed: ${x.tests.join(', ')}.` : ''} The output ends:\n\n${fenced(x.tail)}`)
-    .join('\n\n')}\n\nFix it, run ${failed.every((x) => x.tests) ? 'those tests' : 'that gate'} yourself until ${failed.every((x) => x.tests) ? 'they pass' : 'it passes'}, and push. If it fails for a reason outside this change (it passes when you run it, or the machine is at fault), push nothing and say what you found: the factory runs the gates once more.`;
+    .join('\n\n')}\n\nFix it, run ${until}, and push. If it fails for a reason outside this change (it passes when you run it, or the machine is at fault), push nothing and say what you found: the factory runs the gates once more.`;
 }

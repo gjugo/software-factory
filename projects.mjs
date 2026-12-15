@@ -21,6 +21,7 @@
 // Everything here is pure (no I/O) except load/save/list at the bottom, so it can be tested on its own.
 import fs from 'node:fs';
 import path from 'node:path';
+import { FAILED_ENV } from './gates.mjs';
 import { expandHome, fill } from './util.mjs';
 
 /** The fields a run setup may have (README → "The run setup"). */
@@ -219,7 +220,7 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
     // what runs again after a failure (gates.mjs): the one lists the failed tests, the other runs them
     for (const f of ['failed', 'rerun']) if (g[f] != null && (!isStr(g[f], 1000) || !g[f].trim())) e.push(`${what}: ${f} must be a command`);
     if ((g.failed == null) !== (g.rerun == null)) e.push(`${what}: "failed" and "rerun" go together`);
-    else if (g.rerun != null && !String(g.rerun).includes('FACTORY_FAILED_TESTS')) e.push(`${what}: rerun must use $FACTORY_FAILED_TESTS`);
+    else if (g.rerun != null && !String(g.rerun).includes(FAILED_ENV)) e.push(`${what}: rerun must use $${FAILED_ENV}`);
     if (g.cwd != null && !inside(g.cwd)) e.push(`${what}: cwd "${g.cwd}" must be a path inside the repo`);
     if (g.minutes != null && (!Number.isInteger(g.minutes) || g.minutes < 1 || g.minutes > 120)) e.push(`${what}: minutes between 1 and 120`);
     for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'failed', 'rerun', 'cwd', 'minutes'].includes(k)) e.push(`${what}: unknown field "${k}"`);

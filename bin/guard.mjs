@@ -375,12 +375,16 @@ function checkGit(w, command, role, env) {
   return null;
 }
 
-/** What a docker command does: its subcommand, past the global options and the long form's noun (docker container rm). */
-function dockerAction(w) {
+const DOCKER_CHANGES = /^(rm|rmi|remove|stop|kill|restart|pause|unpause|rename|update|system|volume|network|compose|prune)$/;
+/**
+ * A docker command's words up to its subcommand, past the global options and the long form's noun (docker container rm):
+ * the last one is what it does.
+ */
+function dockerWords(w) {
   let i = 1;
   while (w[i]?.startsWith('-')) i += /^(-H|-c|-l|--host|--context|--config|--log-level|--tlscacert|--tlscert|--tlskey)$/.test(w[i]) ? 2 : 1;
   if (/^(container|image|builder|buildx)$/.test(w[i] ?? '')) i += 1;
-  return w[i] ?? '';
+  return w.slice(1, i + 1);
 }
 
 function checkBash(command, role, env) {
@@ -408,12 +412,15 @@ function checkBash(command, role, env) {
 
   for (const w of cmds) {
     const cmd = path.basename(w[0]);
-    if (cmd === 'docker' && /[$`]/.test(dockerAction(w))) return 'spell out docker’s subcommand: no $(…), `…` or variable in its place';
+    // also docker named by a variable ($D rm); a script in a folder named by one ("$ROOT/dev.sh" stop) is no docker
+    if (cmd === 'docker' || SUBSTITUTED.test(cmd)) {
+      const words = dockerWords(w);
+      if (DOCKER_CHANGES.test(words.at(-1) ?? '')) return 'the Docker containers are the factory’s and the manager’s, not yours to change';
+      if (cmd === 'docker' && words.some((x) => SUBSTITUTED.test(x))) return 'spell out docker’s subcommand and options: no $(…), `…` or variable in their place';
+    }
     const rest = w.slice(1).join(' ');
     if (CLOUD_CLIS.has(cmd)) return `${cmd} reaches cloud infrastructure; the factory never deploys or logs into servers`;
     if (HTTP_CLIS.has(cmd) && forbiddenHost(rest, env)) return 'requests go only to your machine’s local stack, never to staging or production';
-    if (cmd === 'docker' && /^(rm|rmi|remove|stop|kill|restart|pause|unpause|rename|update|system|volume|network|compose|prune)$/.test(dockerAction(w))) return 'the Docker containers are the factory’s and the manager’s, not yours to change';
-
     if (cmd === 'gh') {
       const [a = '', b = ''] = w.slice(1).filter((x) => !x.startsWith('-'));
       const sub = `${a} ${b}`;

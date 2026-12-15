@@ -226,6 +226,8 @@ test('the guard fails closed: a call it cannot read is blocked, not let through'
 
 test('no docker container is stopped or removed, in any spelling; looking and running SQL in one is fine', () => {
   for (const c of ['rm -f sf-shop-bruno-db', 'container rm -f sf-shop-bruno-db', 'container stop postgres', '--context default stop postgres', '-H unix:///x container kill postgres', 'pause postgres', 'image rm pg', 'container prune -f', 'compose down']) assert.match(bash(`docker ${c}`) ?? 'allowed', /not yours to change/, c);
-  for (const c of ['rm${IFS}-f${IFS}pg', 'container $X pg']) assert.match(bash(`docker ${c}`) ?? 'allowed', /spell out docker/, c);
+  for (const c of ['rm${IFS}-f${IFS}pg', 'container $X pg', '-D${IFS}rm${IFS}-f pg']) assert.match(bash(`docker ${c}`) ?? 'allowed', /spell out docker/, c);
+  for (const c of ['D=docker; $D rm -f pg', '$(which docker) rm -f pg']) assert.match(bash(c) ?? 'allowed', /not yours to change/, c);
+  assert.equal(bash('"$ROOT/scripts/dev.sh" stop api'), null);
   for (const c of ['ps', 'container ls', 'logs sf-shop-ana-db', 'exec sf-shop-ana-db psql -U postgres -c "select 1"']) assert.equal(bash(`docker ${c}`), null, c);
 });

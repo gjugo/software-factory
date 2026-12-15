@@ -2173,7 +2173,7 @@ function gatesSection(g) {
   if (!g) return '';
   // as gates.mjs → gateStatus says it
   const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s` : `${Math.round(ms / 1000)}s`);
-  const status = (x) => `${x.ok ? (x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`} in ${secs(x.ms)}`;
+  const status = (x) => `${x.only ? `only the tests that failed before (${x.only}): ` : ''}${x.ok ? (x.again ? `passed once its failed tests (${x.again}) ran again on their own (flaky)` : x.flaky ? 'passed on a second run (flaky)' : 'passed') : x.timedOut ? 'timed out' : `failed (exit ${x.exit})`} in ${secs(x.ms)}`;
   return `<section class="block"><h3>Gates <span class="${g.ok ? 'ok' : 'bad'}">${g.ok ? 'passed' : 'failed'}</span><span class="muted">run by the factory · ${when(g.at)}</span></h3>
     ${g.error ? `<p class="prose">${esc(g.error)}</p>${g.tail ? `<pre class="code">${esc(g.tail)}</pre>` : ''}` : ''}
     <ul class="criteria">${(g.results || []).map((x) => `<li>${x.ok ? icon(x.flaky ? 'alert' : 'check-circle', x.flaky ? 'warn' : 'ok') : icon('x-circle', 'bad')}<b>${esc(shortRepo(x.repo))} · ${esc(x.name)}</b>
@@ -5590,7 +5590,7 @@ function runtimeSummary(rt) {
     ${row('Services', (rt.services || []).map((x) => `${esc(x.label || x.key)} ${mono(`:${x.base}`)}${x.open ? ' <span class="muted">opens</span>' : ''}`).join(' · '))}
     ${row('Install', (rt.install || []).map((i) => mono(`${i.cwd ? `${i.cwd}: ` : ''}${i.run}`)).join('<br>'))}
     ${row('Start', rt.start && mono(rt.start))}${row('Stop', rt.stop && mono(rt.stop))}
-    ${row('Gates', (rt.gates || []).map((g) => `${esc(g.repo)} · ${esc(g.name)} ${mono(`${g.cwd ? `${g.cwd}: ` : ''}${g.run}`)}`).join('<br>'))}
+    ${row('Gates', (rt.gates || []).map((g) => `${esc(g.repo)} · ${esc(g.name)} ${mono(`${g.cwd ? `${g.cwd}: ` : ''}${g.run}`)}${g.rerun ? `<br>after a failure: ${mono(g.failed)} → ${mono(g.rerun)}` : ''}`).join('<br>'))}
     ${row('Database', rt.db && `copy of ${mono(rt.db.source)} per agent, ${rt.db.port != null ? `each in its own Postgres ${mono(`:${rt.db.port}`)}, like docker` : 'in docker'} ${mono(rt.db.container)}`)}
     ${row('Config files', (rt.localFiles || []).map((f) => mono(`${f.repo}/${f.path}`) + (f.from ? ` from ${mono(f.from)}` : '')).join(', '))}
     ${row('Environment', Object.keys(rt.env || {}).map(mono).join(', '))}

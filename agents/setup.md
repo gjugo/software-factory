@@ -79,7 +79,15 @@ must contain {{agent}}, so every machine has databases of its own. "ready" is a 
 is up. "gates" are the tests the factory runs itself on every change before QA, so neither QA nor the developer
 runs them in full: per repo, from its folder ("cwd" for a subfolder), a command that runs without asking anything,
 exits non-zero when a test fails, and needs no running app (a test database is fine: $FACTORY_TEST_DB). Take them
-from the repos' CLAUDE.md and CI; E2E stays in "e2e". "minutes" (default 30) is how long one may run.
+from the repos' CLAUDE.md and CI; E2E stays in "e2e". "minutes" (default 30) is how long one may run. For a gate
+that takes minutes, add "failed" (a command that prints the tests that just failed, one name or path per line and nothing
+else, from the reports the run left) and "rerun" (runs only those, from $FACTORY_FAILED_TESTS, separated by spaces), so a
+failure doesn't run the whole gate again. "run" must then clear old reports before anything can fail. Nothing else runs
+when those tests pass, so "failed" must exit non-zero when "run" stopped before every test ran (mvn verify skips the
+integration tests when a unit test fails; a && b never gets to b) or failed for anything but those tests (lint, coverage):
+the whole gate then runs again. "rerun" must build what it needs (after a fix it runs before "run", maybe on another
+machine), take each name literally ([id] in a path is a pattern to the shell, unless set -f, and to some runners) and
+fail when a test it is given doesn't exist.
 
 RULES
 - {{SHELL_RULE}}

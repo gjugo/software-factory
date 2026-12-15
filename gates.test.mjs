@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gateEnv, gateFailure, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
+import { gateEnv, gateFailure, gateLines, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
 import { createProject } from './project.mjs';
 import { handleHook } from './terminal.mjs';
 import { validateRuntime } from './projects.mjs';
@@ -42,6 +42,11 @@ test('a run setup’s gates: a repo of the project, a command, a folder inside t
   assert.match(e, /unknown field "shell"/);
   assert.match(e, /api · up: two gates have this name/);
   assert.deepEqual(validateRuntime({ gates: 'npm test' }, def), ['gates: a list']);
+  const gate = (more) => validateRuntime({ gates: [{ repo: 'api', name: 'unit', run: 'npm test', ...more }] }, def).join('\n');
+  assert.equal(gate({ failed: 'ls failed', rerun: 'npm test $FACTORY_FAILED_TESTS' }), '');
+  assert.match(gate({ failed: 'ls failed' }), /"failed" and "rerun" go together/);
+  assert.match(gate({ failed: 'ls failed', rerun: 'npm test' }), /rerun must use \$FACTORY_FAILED_TESTS/, 'or it would run everything, or nothing');
+  assert.match(gate({ failed: 3, rerun: 'x $FACTORY_FAILED_TESTS' }), /failed must be a command/);
 });
 
 test('a command’s exit code and the end of its output; a timeout kills it', async () => {
@@ -81,6 +86,100 @@ test('install first, then each gate in its repo’s folder; a gate failing once 
   const broken = await runGates({ rt: { install: [{ run: 'echo no network; exit 7' }] }, gates, work, rel: {}, env: process.env });
   assert.deepEqual([broken.ok, broken.results.length], [false, 0]);
   assert.match(gateFailure(broken), /could not test your change: the install step "echo no network; exit 7" failed \(exit 7\)[\s\S]*no network/);
+});
+
+// A suite of three tests, in bash: `run` runs a, b and c, `rerun` those named; a test fails while broken/<name> is there.
+const suite = (over = {}) => ({
+  repo: 'api', name: 'unit',
+  run: 'echo full >> log; rm -rf failed; mkdir failed; for x in a b c; do [ ! -e broken/$x ] || touch failed/$x; done; [ -z "$(ls failed)" ]',
+  failed: 'ls failed',
+  rerun: 'echo "only $FACTORY_FAILED_TESTS" >> log; for x in $FACTORY_FAILED_TESTS; do [ ! -e broken/$x ] || exit 1; done',
+  ...over,
+});
+const suiteDir = (t, ...broken) => {
+  const work = tmp(t);
+  fs.mkdirSync(path.join(work, 'broken'));
+  for (const b of broken) fs.writeFileSync(path.join(work, 'broken', b), '');
+  const run = (gates, before) => runGates({ rt: {}, gates, work, rel: { api: '' }, env: process.env, before });
+  return { work, run, log: () => fs.readFileSync(path.join(work, 'log'), 'utf8').trim().split('\n'), fix: (b) => fs.rmSync(path.join(work, 'broken', b)) };
+};
+
+test('a red gate runs only its failed tests again, and after a fix those come first', async (t) => {
+  const { run, log, fix } = suiteDir(t, 'a', 'c');
+  const red = await run([suite()]);
+  assert.deepEqual(log(), ['full', 'only a c']);
+  assert.deepEqual([red.ok, red.results[0].tests, red.results[0].only], [false, ['a', 'c'], undefined]);
+  assert.match(gateFailure(red), /Failed: a, c\. The output ends[\s\S]*run those tests yourself until they pass/);
+
+  fix('a'); // half a fix: the full suite doesn't run
+  const still = await run([suite()], red.results);
+  assert.deepEqual(log().slice(2), ['only a c', 'only a c']);
+  assert.deepEqual([still.ok, still.results.length, still.results[0].only], [false, 1, 2]);
+  assert.match(gateFailure(still), /ran the tests that failed in the last round, before the full gates, on your pushed commit and one failed/);
+
+  fix('c'); // fixed: they pass, and then everything runs
+  const green = await run([suite()], still.results);
+  assert.deepEqual(log().slice(4), ['only a c', 'full']);
+  assert.deepEqual([green.ok, green.results.length, green.results[0].only, green.results[0].flaky], [true, 1, undefined, false]);
+});
+
+test('a fix that breaks another test is still caught: the full gate follows', async (t) => {
+  const { work, run, log, fix } = suiteDir(t, 'a');
+  const red = await run([suite()]);
+  fix('a');
+  fs.writeFileSync(path.join(work, 'broken', 'b'), '');
+  const r = await run([suite()], red.results);
+  assert.deepEqual(log().slice(2), ['only a', 'full', 'only b']);
+  assert.deepEqual([r.ok, r.results[0].tests], [false, ['b']]);
+});
+
+test('a failed test that passes on its own is flaky, and QA is told', async (t) => {
+  const { run } = suiteDir(t, 'a');
+  const r = await run([suite({ rerun: 'true "$FACTORY_FAILED_TESTS"' })]);
+  assert.deepEqual([r.ok, r.results[0].flaky, r.results[0].tests], [true, true, undefined]);
+  assert.match(gateLines(r.results), /passed once its failed tests \(1\) ran again on their own \(flaky\)/, 'not that the whole gate passed');
+});
+
+test('a test that fails once in the first pass is flaky too, though the full gate then passes', async (t) => {
+  const { run, log } = suiteDir(t);
+  const once = suite({ rerun: 'echo "only $FACTORY_FAILED_TESTS" >> log; [ -e tried ] || { touch tried; exit 1; }' });
+  const r = await run([once], [{ repo: 'api', name: 'unit', ok: false, tests: ['a'] }]);
+  assert.deepEqual(log(), ['only a', 'only a', 'full']);
+  assert.deepEqual([r.ok, r.results[0].flaky, r.results[0].again], [true, true, 1]);
+});
+
+test('a failed test the fix renamed or deleted doesn’t fail forever: a second round running, the full gates follow', async (t) => {
+  const { run, log } = suiteDir(t);
+  const gate = suite({ rerun: 'echo "only $FACTORY_FAILED_TESTS" >> log; echo no such test; exit 1' });
+  const red = await run([gate], [{ repo: 'api', name: 'unit', ok: false, tests: ['gone'] }]);
+  assert.deepEqual([red.ok, log()], [false, ['only gone', 'only gone']]);
+  assert.match(gateFailure(red), /only because you renamed or deleted it: the full gates run then/);
+  const r = await run([gate], red.results);
+  assert.deepEqual(log().slice(2), ['only gone', 'only gone', 'full']);
+  assert.deepEqual([r.ok, r.results.length, r.results[0].only], [true, 1, undefined]);
+});
+
+test('a whole path in the checkout is kept relative to the gate’s folder: the next round may be on another machine', async (t) => {
+  const { work, run, log } = suiteDir(t, 'a');
+  const paths = [path.join(work, 'src/x.test.ts:12'), path.join(fs.realpathSync(work), '../y.test.ts'), path.join(fs.realpathSync(work), 'z.test.ts'), '/api/orders'];
+  const r = await run([suite({ failed: `printf '%s\\n' ${paths.map((p) => `'${p}'`).join(' ')}`, rerun: 'echo "only $FACTORY_FAILED_TESTS" >> log; exit 1' })]);
+  assert.deepEqual(r.results[0].tests, ['src/x.test.ts:12', path.join(fs.realpathSync(work), '../y.test.ts'), 'z.test.ts', '/api/orders'], 'one outside it stays as it is');
+  assert.equal(log()[1], `only ${r.results[0].tests.join(' ')}`);
+});
+
+test('what `failed` says on stderr isn’t a test, and names are whatever the runner calls them', async (t) => {
+  const { run, log } = suiteDir(t, 'a');
+  await run([suite({ failed: 'echo "Picked up JAVA_TOOL_OPTIONS: -Xmx1g" >&2; printf "\\033[31mtests/test_a.py::test_x[1]\\033[0m\\nmod::it_works\\nsrc/routes/+page.test.ts:12\\n"' })]);
+  assert.deepEqual(log(), ['full', 'only tests/test_a.py::test_x[1] mod::it_works src/routes/+page.test.ts:12']);
+});
+
+test('when the failed tests can’t be told for sure, the whole gate runs again', async (t) => {
+  for (const failed of ['true', 'echo a; exit 1', 'echo a; echo "warning: no such file"', 'echo -Dx=y', 'echo "a;b"', 'echo a,b', 'seq 1 41', 'yes b | head -20000; echo a', '{ echo a; exit 1; } | sort']) {
+    const { run, log } = suiteDir(t, 'a');
+    const r = await run([suite({ failed })]);
+    assert.deepEqual(log(), ['full', 'full'], failed);
+    assert.deepEqual([r.ok, r.results[0].tests], [false, undefined], failed);
+  }
 });
 
 test('a red gate’s output goes back to the developer, fenced so its backticks can’t end the block', async (t) => {
@@ -148,7 +247,7 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) 
     if (['downloadAttachments', 'openIssues', 'openPrs'].includes(name)) return [];
     return undefined;
   } });
-  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }], ...(install && { install }) } };
+  const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [typeof gateRun === 'string' ? { repo: 'api', name: 'unit', run: gateRun } : gateRun], ...(install && { install }) } };
   const dirs = { logs: path.join(home, 'logs'), runs: path.join(home, 'runs'), evidence: path.join(home, 'evidence') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const ctx = {
@@ -178,6 +277,31 @@ test('a red gate sends the change back to the developer with its output, and no 
   assert.equal(job().gates.ok, false);
   assert.deepEqual(job().gates.heads, { 'o/api#9': 'abc' });
   assert.equal(fs.existsSync(ran), false, 'claude never started');
+});
+
+test('the next QA start runs the tests that failed in the last round first', async (t) => {
+  const last = { ok: false, at: 1, heads: { 'o/api#9': 'old' }, results: [{ repo: 'api', name: 'unit', ok: false, tests: ['a'] }] };
+  const { p, job, work } = qaSetup(t, suite({ rerun: 'echo "only $FACTORY_FAILED_TESTS" >> log; exit 1' }), { job: { gates: last, round: 1 } });
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.equal(fs.readFileSync(path.join(work, 'api', 'log'), 'utf8'), 'only a\nonly a\n', 'the full gate never ran');
+  assert.deepEqual([job().round, job().gates.results[0].only], [2, 1]);
+});
+
+test('a build that starts over doesn’t carry the failed tests of the one before', async (t) => {
+  const last = { ok: false, at: 1, heads: { 'o/api#9': 'old' }, results: [{ repo: 'api', name: 'unit', ok: false, tests: ['a'] }] };
+  const { p, job } = qaSetup(t, suite(), { job: { column: 'ready', prs: [], gates: last } });
+  p.pickWork('ana')();
+  assert.deepEqual([job().column, job().gates], ['building', null]);
+  await until(() => !job().run);
+});
+
+test('a failed test whose name holds a secret isn’t kept: that gate runs in full next time', async (t) => {
+  const { p, job } = qaSetup(t, suite({ run: 'exit 1', failed: 'echo a; echo hunter2', rerun: 'exit 1 # $FACTORY_FAILED_TESTS' }));
+  p.pickWork('bruno')();
+  await until(() => job().column === 'fixing' && !job().run);
+  assert.equal(job().gates.results[0].tests, undefined);
+  assert.doesNotMatch(JSON.stringify(job()), /hunter2/);
 });
 
 test('a red gate after an earlier pass leaves nothing to approve: that pass was for other commits', async (t) => {

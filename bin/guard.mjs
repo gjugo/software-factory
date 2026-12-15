@@ -403,7 +403,7 @@ function checkBash(command, role, env) {
     const rest = w.slice(1).join(' ');
     if (CLOUD_CLIS.has(cmd)) return `${cmd} reaches cloud infrastructure; the factory never deploys or logs into servers`;
     if (HTTP_CLIS.has(cmd) && forbiddenHost(rest, env)) return 'requests go only to your machine’s local stack, never to staging or production';
-    if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the shared Docker containers are not yours to change';
+    if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the Docker containers are the factory’s and the manager’s, not yours to change';
 
     if (cmd === 'gh') {
       const [a = '', b = ''] = w.slice(1).filter((x) => !x.startsWith('-'));

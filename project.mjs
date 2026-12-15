@@ -18,7 +18,7 @@ import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates } from './gates.
 import { createMachines } from './machines.mjs';
 import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, gatesBlock, gateSteps, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
-import { childRepos, dbNames, hasRuntime, issueRepos, jobId, layout, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
+import { childRepos, dbNames, dbServer, hasRuntime, issueRepos, jobId, layout, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
 import { joinLines, oneLine, parseReport, readReport, slug } from './util.mjs';
 
@@ -43,7 +43,7 @@ export function createProject(initialDef, ctx) {
   const CHAT_FILES = path.join(project.dir, 'chat-files'); // the manager's attachments (chatfiles.mjs)
   const dirs = { evidence: path.join(project.dir, 'evidence'), audits: path.join(project.dir, 'audits'), digests: path.join(project.dir, 'digests') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
-  const machines = createMachines({ project, home: HOME, factoryDir: FACTORY });
+  const machines = createMachines({ project, home: HOME, factoryDir: FACTORY, indexOf: (name) => (SOLO.has(name) ? 0 : name === 'preview' ? ctx.preview.index : ctx.agentIndex(name)) });
   const label = () => def().label;
   const gh = ctx.gh ?? createGithub({ label }); // ctx.gh: a test's fake
   const PLAN_LABEL = () => `${label()}:plan`; // plan first: you put it on an issue, or the CEO does at triage
@@ -460,7 +460,7 @@ export function createProject(initialDef, ctx) {
       ...featureVars(feature), // PR_BASE, DIFF_BASE, REVIEW_SCOPE: a together-phase works against its feature branch
       REPOS: reposBlock(d, cwd),
       RUNTIME: runtimeBlock(d, {
-        ports: p, db: dbNames(d, o.agent), env: runtimeEnv(d, o.agent, index),
+        ports: p, db: { ...dbNames(d, o.agent), server: dbServer(d, o.agent, index) }, env: runtimeEnv(d, o.agent, index),
         start: d.runtime?.start ? machines.fill(d.runtime.start, o.agent, index) : '', stop: d.runtime?.stop ? machines.fill(d.runtime.stop, o.agent, index) : '',
         accounts: hasAccounts,
       }),
@@ -513,7 +513,7 @@ export function createProject(initialDef, ctx) {
             const note = (t, now = t) => {
               log.push('system', t);
               r.term.note(t);
-              r.now = { text: now };
+              r.now = { text: now, at: Date.now() };
               changed(false);
             };
             const out = (t) => r.term.write(t.replace(/\r?\n/g, '\r\n'));
@@ -1068,6 +1068,13 @@ export function createProject(initialDef, ctx) {
     if (!DRY && (report?.done === false || (!inPhases && job.prs.some((p) => p.isDraft)))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
     // a review send-back may only have run checks that changed nothing; a fix In phases may have pushed only to a repo
     // with no draft yet (the factory opens it next)
+    // Sent back by a red gate, the developer found nothing to fix: the gates run once more on the same commits, and the
+    // round doesn't count. Red again, it is yours (qaGates).
+    if (kind === 'fix' && !pushed && job.fixKind === 'gates' && res.ok && !inPhases) {
+      job.round = Math.max(0, job.round - 1);
+      job.gatesAgain = job.gates?.heads;
+      return move(job, 'qa', `${agent} found nothing to fix: the gates run again`);
+    }
     if (kind === 'fix' && !pushed && job.fixKind !== 'review' && !(inPhases && (await featureGrew(job)))) return needsYou(job, 'the fix session pushed nothing');
     // The adversarial review (review.md) before QA: an incomplete one goes back to the developer once.
     const gate = reviewGate(job, kind);
@@ -1337,27 +1344,31 @@ export function createProject(initialDef, ctx) {
       log.push('system', '── gates: they passed on these same commits before, not run again');
       return gatesBlock(job.gates, true);
     }
+    const again = JSON.stringify(job.gatesAgain) === JSON.stringify(job.qaHeads); // once: your own Try again later starts over
+    delete job.gatesAgain;
     job.why = `the factory is running the gates, then ${agent} tests it`;
     const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
     if (run.stopped || moved()) return true; // whoever stopped it has moved the job
     job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map((x) => ({ ...x, tail: redact(x.tail) })) };
     if (run.ok) return gatesBlock(job.gates, false);
-    activity(`the gates failed on ${ref(job)}: ${run.error ?? run.results.filter((x) => !x.ok).map((x) => `${x.repo} · ${x.name}`).join(', ')}`);
+    const red = run.results.filter((x) => !x.ok).map((x) => `${x.repo} · ${x.name}`).join(', ');
+    activity(`the gates failed on ${ref(job)}: ${run.error ?? red}`);
     // an earlier round's pass was for other commits: left standing, Approve (or a landing waiting for its checks) would
     // merge these, which failed their gates and were never tested
     if (job.qa?.verdict === 'pass') job.qa = null;
     // an install step that failed tested nothing: most often the machine (a registry it can't reach, a token gates
     // don't get), which the developer can't fix from their session, so it is yours and costs them no round
     if (run.error) needsYou(job, `the gates couldn't run: ${job.gates.error}`);
-    else failedRound(job, 'the gates failed', gateFailure(job.gates));
+    else if (again) needsYou(job, `the gates failed again (${red}), and ${job.agent} found nothing to fix in the change`);
+    else failedRound(job, 'the gates failed', gateFailure(job.gates), 'gates');
     return true;
   }
 
   /** A failed round (QA's verdict or a red gate): back to the developer, or to you after config.maxFixRounds of them. */
-  function failedRound(job, what, why) {
+  function failedRound(job, what, why, kind = null) {
     job.round += 1;
     if (job.round > config.maxFixRounds) needsYou(job, `${what}: ${job.round} failed rounds`);
-    else sendToFix(job, why);
+    else sendToFix(job, why, kind);
   }
 
   async function afterQa(job, agent, res, report, shots) {

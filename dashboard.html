@@ -5591,7 +5591,7 @@ function runtimeSummary(rt) {
     ${row('Install', (rt.install || []).map((i) => mono(`${i.cwd ? `${i.cwd}: ` : ''}${i.run}`)).join('<br>'))}
     ${row('Start', rt.start && mono(rt.start))}${row('Stop', rt.stop && mono(rt.stop))}
     ${row('Gates', (rt.gates || []).map((g) => `${esc(g.repo)} · ${esc(g.name)} ${mono(`${g.cwd ? `${g.cwd}: ` : ''}${g.run}`)}`).join('<br>'))}
-    ${row('Database', rt.db && `copy of ${mono(rt.db.source)} per agent, in docker ${mono(rt.db.container)}`)}
+    ${row('Database', rt.db && `copy of ${mono(rt.db.source)} per agent, ${rt.db.port != null ? `each in its own Postgres ${mono(`:${rt.db.port}`)}, like docker` : 'in docker'} ${mono(rt.db.container)}`)}
     ${row('Config files', (rt.localFiles || []).map((f) => mono(`${f.repo}/${f.path}`) + (f.from ? ` from ${mono(f.from)}` : '')).join(', '))}
     ${row('Environment', Object.keys(rt.env || {}).map(mono).join(', '))}
     ${row('Blocked hosts', (rt.forbiddenHosts || []).map(mono).join(', '))}</dl>

@@ -9,11 +9,11 @@
 //   tmp/   leftovers/
 //
 // Worktrees are re-pointed per task (node_modules, build output and the local config files stay), and each machine
-// runs its own stack on its own ports with its own databases, so nothing it does touches your checkouts or another
-// agent's.
+// runs its own stack on its own ports with its own databases (in a Postgres of its own when the run setup says so),
+// so nothing it does touches your checkouts or another agent's.
 import fs from 'node:fs';
 import path from 'node:path';
-import { dbNames, fill, hasCheckout, layout, localPath, machineVars, ports as projectPorts, prepareOrder, repoBy, runtimeEnv, SOLO_AGENTS } from './projects.mjs';
+import { dbNames, dbServer, fill, hasCheckout, layout, localPath, machineVars, ports as projectPorts, prepareOrder, repoBy, runtimeEnv, SOLO_AGENTS } from './projects.mjs';
 import { expandHome, must, run } from './util.mjs';
 
 /** The URL a machine clones a repo from: your checkout's origin when you have one (same protocol you use), else HTTPS. */
@@ -34,9 +34,10 @@ export async function cloneRepo(repo, dest) {
 
 /**
  * project: { def, dir } (the definition may change while the server runs: it is read on every call).
- * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock).
+ * factoryDir: the factory's own folder (bin/ scripts). home: the factory's home (the e2e lock). indexOf(name): a
+ * machine's number, for the port of its own Postgres.
  */
-export function createMachines({ project, home, factoryDir }) {
+export function createMachines({ project, home, factoryDir, indexOf = () => 0 }) {
   const def = () => project.def;
   const machineDir = (name) => path.join(project.dir, 'machines', name);
   const workDir = (name) => path.join(machineDir(name), 'work', def().slug);
@@ -239,25 +240,94 @@ export function createMachines({ project, home, factoryDir }) {
   }
 
   // ---------- databases (runtime.db): <dev> a copy of your local dev database, <test> empty ----------
+  // In the source's container, or, with runtime.db.port, in a Postgres of the machine's own: tests that make databases
+  // under fixed names (or roles, or anything else a whole server shares) then can't meet another agent's.
 
-  const psql = (sql) => run('docker', ['exec', def().runtime.db.container, 'psql', '-U', def().runtime.db.user, '-tAc', sql]);
-  const dbExists = async (db) => (await psql(`select 1 from pg_database where datname='${db}'`)).stdout.trim() === '1';
+  // The label on a container made here, with the project's folder: no other is ever replaced or stopped, not even a
+  // scratch factory's for a project of the same name.
+  const OWNER = 'software-factory.project';
+  const docker = (args, opts) => run('docker', args, opts);
+  const dockerMust = (args, opts) => must('docker', args, opts);
+
+  /** A container as docker describes it; null when there is none by that name. */
+  async function inspect(container) {
+    const r = await docker(['container', 'inspect', container]);
+    if (r.code === 0) return JSON.parse(r.stdout)[0];
+    if (/no such container/i.test(r.stderr)) return null;
+    throw new Error(`docker can't say what ${container} is: ${r.stderr.trim().split('\n').at(-1)}`); // docker is down: not "there is none"
+  }
+
+  /**
+   * The machine's own Postgres, up and answering: like the source's container (image, command, POSTGRES_* settings), on
+   * its own port of this laptop only. One made for another port or image is replaced: it holds only copies.
+   */
+  async function ensureServer(name, note) {
+    const { source, container: from, user } = def().runtime.db;
+    const { container, port } = dbServer(def(), name, indexOf(name));
+    const like = await inspect(from);
+    if (!like) throw new Error(`there is no docker container ${from} to copy ${source} from`);
+    let have = await inspect(container);
+    if (have && have.Config.Labels?.[OWNER] !== project.dir) throw new Error(`a docker container ${container} exists that this factory didn't make: rename or remove it`);
+    if (have && (have.HostConfig.PortBindings?.['5432/tcp']?.[0]?.HostPort !== String(port) || have.Config.Image !== like.Config.Image)) {
+      note(`replacing ${name}'s Postgres (${container}): its port or image changed`);
+      await dockerMust(['rm', '-f', '-v', container]);
+      have = null;
+    }
+    if (!have) {
+      note(`starting a Postgres for ${name}: ${container} on port ${port}…`);
+      // By name only, the values in docker's own environment: a password never shows in a process list.
+      const settings = Object.fromEntries((like.Config.Env ?? []).filter((e) => /^POSTGRES_(USER|PASSWORD|INITDB_ARGS|HOST_AUTH_METHOD)=/.test(e)).map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+      await dockerMust(['run', '-d', '--name', container, '--label', `${OWNER}=${project.dir}`, '-p', `127.0.0.1:${port}:5432`,
+        ...Object.keys(settings).flatMap((k) => ['-e', k]), like.Config.Image, ...(like.Config.Cmd ?? [])], { env: { ...process.env, ...settings }, timeoutMs: 600_000 });
+    } else if (!have.State.Running) {
+      note(`starting ${name}'s Postgres (${container})…`);
+      await dockerMust(['start', container]);
+    }
+    // Over TCP: while a new one initialises, a temporary server answers on the socket only, and then goes away.
+    for (let i = 0; i < 120; i += 1) {
+      if ((await docker(['exec', container, 'pg_isready', '-q', '-h', '127.0.0.1', '-U', user])).code === 0) return container;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    throw new Error(`${name}'s Postgres (${container}) did not answer within a minute: docker logs ${container}`);
+  }
 
   async function ensureDatabases(name, note, refresh = false) {
     const db = def().runtime?.db;
     if (!db || SOLO_AGENTS.has(name)) return; // they only read code
     const { dev, test } = dbNames(def(), name);
-    const { container: c, user: u, source } = db;
+    const { container: from, user: u, source } = db;
     // Never the source itself: a refresh drops the machine's database first.
     if ([dev, test].includes(source)) throw new Error(`${name}'s database name is the source database ${source}: fix runtime.db in the project's settings`);
+    const c = dbServer(def(), name, indexOf(name)) ? await ensureServer(name, note) : from;
+    const exists = async (n) => (await dockerMust(['exec', c, 'psql', '-U', u, '-d', 'postgres', '-tAc', `select 1 from pg_database where datname='${n}'`])).trim() === '1';
     // --force: a service that is still shutting down may hold a connection
-    if (refresh && (await dbExists(dev))) await must('docker', ['exec', c, 'dropdb', '--force', '-U', u, dev]);
-    if (!(await dbExists(dev))) {
-      note(`copying database ${source} → ${dev}…`);
-      await must('docker', ['exec', c, 'createdb', '-U', u, dev]);
-      await must('docker', ['exec', c, 'sh', '-c', `pg_dump -U ${u} ${source} | psql -q -U ${u} ${dev}`], { timeoutMs: 900_000 });
+    const drop = () => dockerMust(['exec', c, 'dropdb', '--force', '-U', u, dev]);
+    let have = await exists(dev);
+    if (refresh && have) {
+      await drop();
+      have = false;
     }
-    if (test && !(await dbExists(test))) await must('docker', ['exec', c, 'createdb', '-U', u, test]);
+    if (!have) {
+      note(`copying database ${source} → ${dev}${c === from ? '' : ` in ${c}`}…`);
+      await dockerMust(['exec', c, 'createdb', '-U', u, dev]);
+      try {
+        await copyDatabase(from, source, c, dev, u);
+      } catch (err) {
+        await drop().catch(() => undefined); // half a copy would pass for a whole one next time
+        throw err;
+      }
+    }
+    if (test && !(await exists(test))) await dockerMust(['exec', c, 'createdb', '-U', u, test]);
+  }
+
+  /** pg_dump in one container into psql in another (or the same one), streamed: a database can be larger than memory. */
+  const copyDatabase = (from, source, to, dev, user) =>
+    must('bash', ['-c', 'set -o pipefail; docker exec "$1" pg_dump -U "$2" "$3" | docker exec -i "$4" psql -q -U "$2" "$5" >/dev/null', 'copy', from, user, source, to, dev], { timeoutMs: 900_000 });
+
+  /** The machines' own Postgres containers stop (the project left the factory). Nothing is deleted. */
+  async function stopServers() {
+    const mine = (await docker(['ps', '-q', '--filter', `label=${OWNER}=${project.dir}`])).stdout.split('\n').filter(Boolean);
+    if (mine.length) await docker(['stop', ...mine]);
   }
 
   /** After a session: run the project's stop command, then stop anything still listening on the machine's ports. */
@@ -289,7 +359,7 @@ export function createMachines({ project, home, factoryDir }) {
   /** A runtime command with this machine's {{port.x}}, {{services}}, {{db.dev}}… filled in. */
   const fillFor = (text, name, index) => fill(text, machineVars(def(), name, index));
 
-  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, resetLayout, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), machineDir };
+  return { workDir, ports, env, fill: fillFor, prepare, release, dropBranches, aheadOfMain, resetLayout, refreshDatabase: (name) => ensureDatabases(name, () => undefined, true), stopServers, machineDir };
 }
 
 /** Stops whatever listens on these ports. */

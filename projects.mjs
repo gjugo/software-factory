@@ -84,6 +84,21 @@ export function ports(def, index) {
   return Object.fromEntries((def.runtime?.services ?? []).map((s) => [s.key, s.base + 100 * index]));
 }
 
+/**
+ * The base ports a run setup takes: its services', and its databases' when each machine has its own server
+ * (runtime.db.port). Machine n of two projects must not share one, so bases differ in their last two digits.
+ */
+export const basePorts = (rt) => [...(rt?.services ?? []).map((s) => s.base), ...(rt?.db?.port != null ? [rt.db.port] : [])];
+
+/**
+ * A machine's own Postgres server, when the run setup gives each one its own (runtime.db.port): its container and its
+ * port, base + 100 × index. null: every machine's databases are in the source's container (or there are none).
+ */
+export function dbServer(def, agent, index) {
+  const base = def.runtime?.db?.port;
+  return base != null && index ? { container: `sf-${def.slug}-${agent}-db`, port: base + 100 * index } : null;
+}
+
 /** Database names for a machine, from the runtime's templates. */
 export function dbNames(def, agent) {
   const db = def.runtime?.db;
@@ -92,13 +107,13 @@ export function dbNames(def, agent) {
   return { dev: t(db.dev || '{{slug}}_{{agent}}'), test: t(db.test) };
 }
 
-/** {{agent}}, {{slug}}, {{index}}, {{port.<key>}}, {{db.dev}}, {{db.test}}, {{services}}: util.mjs → fill with machineVars. */
+/** {{agent}}, {{slug}}, {{index}}, {{port.<key>}}, {{db.dev}}, {{db.test}}, {{db.port}}, {{services}}: util.mjs → fill with machineVars. */
 export { fill };
 
 /** The template vars of one machine. */
 export function machineVars(def, agent, index) {
   const p = ports(def, index);
-  return { agent, slug: def.slug, index, port: p, db: dbNames(def, agent), services: Object.keys(p).join(' ') };
+  return { agent, slug: def.slug, index, port: p, db: { ...dbNames(def, agent), port: dbServer(def, agent, index)?.port }, services: Object.keys(p).join(' ') };
 }
 
 /** The environment a machine's processes get from the project: FACTORY_PORT_<KEY> per service, then runtime.env. */
@@ -108,6 +123,7 @@ export function runtimeEnv(def, agent, index) {
   for (const [k, port] of Object.entries(vars.port)) out[`FACTORY_PORT_${k.toUpperCase()}`] = String(port);
   if (vars.db.dev) out.FACTORY_DEV_DB = vars.db.dev;
   if (vars.db.test) out.FACTORY_TEST_DB = vars.db.test;
+  if (vars.db.port) out.FACTORY_DB_PORT = String(vars.db.port);
   if (!index) return out; // no stack on the CEO's or setup machine: the templates would point at nothing
   for (const [k, v] of Object.entries(def.runtime?.env ?? {})) out[k] = fill(v, vars);
   return out;
@@ -149,7 +165,7 @@ export function validateProject(def) {
 
 /**
  * Problems with a runtime (what the setup agent proposes, or you edit), as sentences. takenBases: base % 100 of the
- * other projects' services — the agents are shared, so machine n of two projects must not land on the same port.
+ * other projects' ports (basePorts) — the agents are shared, so machine n of two projects must not land on the same port.
  */
 export function validateRuntime(rt, def, takenBases = new Set()) {
   const e = [];
@@ -216,6 +232,11 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
       // the manager's own when the name is the source's.
       else if (!d[f].includes('{{agent}}')) e.push(`db.${f}: must contain {{agent}}, so each machine has its own database`);
     }
+    if (d.port != null) {
+      if (!Number.isInteger(d.port) || d.port < 1024 || d.port > 60000) e.push('db.port: base port between 1024 and 60000');
+      else if (used.has(d.port % 100)) e.push(`db.port: base port ${d.port} collides with a service's (same last two digits)`);
+      else if (takenBases.has(d.port % 100)) e.push(`db.port: base port ${d.port} collides with a port of another project (same last two digits): the agents are shared`);
+    } else if (Object.values(rt.env ?? {}).some((v) => String(v).includes('{{db.port}}'))) e.push('env: {{db.port}} needs db.port, the base port of each machine\'s own Postgres');
   }
   for (const f of rt.localFiles ?? []) {
     if (def && !repoBy(def, f.repo)) e.push(`localFiles: ${f.repo} is not one of the repositories`);

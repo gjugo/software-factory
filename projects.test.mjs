@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { childRepos, fill, issueRepos, jobId, layout, mergeOrder, newProject, parentRepo, ports, prepareOrder, runtimeEnv, slugify, validateProject, validateRuntime } from './projects.mjs';
+import { basePorts, dbServer, childRepos, fill, issueRepos, jobId, layout, mergeOrder, newProject, parentRepo, ports, prepareOrder, runtimeEnv, slugify, validateProject, validateRuntime } from './projects.mjs';
 
 const collie = () => ({
   ...newProject({
@@ -112,6 +112,27 @@ test("a database template without {{agent}} is refused: a refresh would drop a s
   assert.match(validateRuntime(rt('shop'), collie()).join(' '), /db\.dev: must contain \{\{agent\}\}/);
   assert.match(validateRuntime(rt('shop_{{agent}}', 'shop_test'), collie()).join(' '), /db\.test: must contain \{\{agent\}\}/);
   assert.deepEqual(validateRuntime(rt('shop_{{agent}}', 'shop-test-{{agent}}'), collie()), []);
+});
+
+test('db.port gives each machine its own Postgres: container, port and env, and its base can collide like a service\'s', () => {
+  const def = collie();
+  assert.equal(dbServer(def, 'ana', 11), null, 'without db.port the databases stay in the source\'s container');
+  assert.equal(runtimeEnv(def, 'ana', 11).FACTORY_DB_PORT, undefined);
+  def.runtime.db.port = 5432;
+  def.runtime.env.DB_PORT = '{{db.port}}';
+  assert.deepEqual(validateRuntime(def.runtime, def), []);
+  assert.deepEqual(dbServer(def, 'ana', 11), { container: 'sf-collie-ana-db', port: 6532 });
+  assert.equal(dbServer(def, 'ceo', 0), null);
+  const env = runtimeEnv(def, 'ana', 11);
+  assert.deepEqual([env.FACTORY_DB_PORT, env.DB_PORT], ['6532', '6532']);
+  assert.ok(basePorts(def.runtime).includes(5432), 'other projects see it taken');
+  assert.match(validateRuntime(def.runtime, def, new Set([32])).join(' '), /db\.port: .*another project/);
+  def.runtime.db.port = 5480; // the api is on 8080
+  assert.match(validateRuntime(def.runtime, def).join(' '), /db\.port: .*collides with a service's/);
+  def.runtime.db.port = '5432';
+  assert.match(validateRuntime(def.runtime, def).join(' '), /db\.port: base port between/);
+  delete def.runtime.db.port;
+  assert.match(validateRuntime(def.runtime, def).join(' '), /\{\{db\.port\}\} needs db\.port/);
 });
 
 test('a runtime list given as text or an object is reported, not thrown on or crashed on later', () => {

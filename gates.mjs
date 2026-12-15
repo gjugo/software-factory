@@ -141,5 +141,5 @@ export function gateFailure(run) {
   const failed = run.results.filter((x) => !x.ok);
   return `The factory ran the project's gates on your pushed commit and ${failed.length === 1 ? 'one failed' : `${failed.length} failed`}:\n\n${failed
     .map((x) => `${x.repo} · ${x.name}: \`${x.run}\` ${x.timedOut ? 'timed out' : `exited ${x.exit}`}. The output ends:\n\n${fenced(x.tail)}`)
-    .join('\n\n')}\n\nFix it, run that gate yourself until it passes, and push.`;
+    .join('\n\n')}\n\nFix it, run that gate yourself until it passes, and push. If it fails for a reason outside this change (it passes when you run it, or the machine is at fault), push nothing and say what you found: the factory runs the gates once more.`;
 }

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gateEnv, gateFailure, gatesCurrent, gatesFor, runCommand, runGates } from './gates.mjs';
 import { createProject } from './project.mjs';
+import { handleHook } from './terminal.mjs';
 import { validateRuntime } from './projects.mjs';
 import { gateSteps } from './prompts.mjs';
 
@@ -125,7 +126,7 @@ test('with gates, neither QA nor the developer is told to run them in full; with
 
 // ---------- QA's start, through project.mjs with a fake gh and a fake claude ----------
 
-function qaSetup(t, gateRun, { job: extra = {}, prepare, install } = {}) {
+function qaSetup(t, gateRun, { job: extra = {}, prepare, install, waits } = {}) {
   const home = tmp(t);
   const work = path.join(home, 'work');
   fs.mkdirSync(path.join(work, 'api'), { recursive: true }); // repos side by side: api/ in the work folder
@@ -138,12 +139,13 @@ function qaSetup(t, gateRun, { job: extra = {}, prepare, install } = {}) {
   // claude: writes down that it ran, with its prompt, and exits (no report: QA tries again)
   const claude = path.join(home, 'claude');
   const ran = path.join(home, 'claude-ran');
-  fs.writeFileSync(claude, `#!/bin/sh\nfor a; do last="$a"; done\nprintf '%s' "$last" > ${JSON.stringify(ran)}\n`, { mode: 0o755 });
+  fs.writeFileSync(claude, `#!/bin/sh\nfor a; do last="$a"; done\nprintf '%s' "$last" > ${JSON.stringify(ran)}\n${waits ? 'exec sleep 30\n' : ''}`, { mode: 0o755 });
   const calls = [];
   const gh = new Proxy({}, { get: (_, name) => async (...args) => {
     calls.push(name);
     if (name === 'prView') return { state: 'OPEN', mergeable: 'MERGEABLE', headRefOid: 'abc', baseRefName: 'main' };
-    if (['downloadAttachments', 'openIssues', 'prsForBranch', 'openPrs'].includes(name)) return [];
+    if (name === 'prsForBranch') return [{ number: 9, url: 'https://github.com/o/api/pull/9', state: 'OPEN', isDraft: false, baseRefName: 'main' }];
+    if (['downloadAttachments', 'openIssues', 'openPrs'].includes(name)) return [];
     return undefined;
   } });
   const def = { slug: 'shop', name: 'Shop', label: 'factory', issues: { mode: 'one', repo: 'o/api' }, repos: [{ name: 'api', github: 'o/api', defaultBranch: 'main' }], runtime: { gates: [{ repo: 'api', name: 'unit', run: gateRun }], ...(install && { install }) } };
@@ -228,4 +230,40 @@ test('green gates go into QA’s task, and a retry on the same commits doesn’t
   await until(() => fs.existsSync(ran) && !job().run);
   assert.match(fs.readFileSync(ran, 'utf8'), /on an earlier QA start: the commits haven't changed since/);
   assert.equal(fs.readFileSync(path.join(work, 'api', 'gate-runs'), 'utf8'), 'run\n', 'the gate ran once');
+});
+
+test('a red gate the developer finds nothing to fix in runs once more, costs no round, and then is yours', async (t) => {
+  const { p, job, work, ran, ctx } = qaSetup(t, 'echo run >> gate-runs; exit 1', { waits: true });
+  const go = async (agent, column) => {
+    p.pickWork(agent)();
+    await until(() => job().column === column && !job().run);
+  };
+  await go('bruno', 'fixing');
+  assert.equal(job().round, 1);
+  // the fix session ends well and pushes nothing: its Stop hook, as Claude Code calls it
+  p.pickWork('ana')();
+  await until(() => fs.existsSync(ran));
+  const dir = fs.readdirSync(ctx.dirs.runs).find((d) => fs.existsSync(path.join(ctx.dirs.runs, d, 'settings.json')));
+  const token = /hooks\/([\w-]+)/.exec(fs.readFileSync(path.join(ctx.dirs.runs, dir, 'settings.json'), 'utf8'))[1];
+  handleHook(token, { hook_event_name: 'Stop', last_assistant_message: 'It passes here.\n```json\n{"summary":"nothing to fix","done":true}\n```' });
+  await until(() => job().column === 'qa' && !job().run);
+  assert.match(job().why, /ana found nothing to fix: the gates run again/);
+  assert.equal(job().round, 0, 'the round is given back');
+  await go('bruno', 'needs-you');
+  assert.match(job().why, /^the gates failed again \(api · unit\), and ana found nothing to fix/);
+  assert.equal(job().round, 0);
+  assert.equal(fs.readFileSync(path.join(work, 'api', 'gate-runs'), 'utf8'), 'run\n'.repeat(4), 'twice per start (a red gate is retried)');
+  // your own Try again starts over: red, it goes to the developer as any other
+  p.routeContext('/api/jobs/:n/approve', ['7'])[0].column = 'qa';
+  await go('bruno', 'fixing');
+  assert.equal(job().round, 1);
+});
+
+test('while the gates run, the dashboard can tell since when', async (t) => {
+  const { p, job, ctx } = qaSetup(t, 'sleep 1');
+  p.pickWork('bruno')();
+  const now = () => [...ctx.runs.values()][0]?.now;
+  await until(() => now()?.text === 'Running the gates');
+  assert.ok(Math.abs(Date.now() - now().at) < 5000, `at: ${now().at}`);
+  await until(() => !job().run);
 });

@@ -28,7 +28,7 @@ import { createGithub } from './github.mjs';
 import { createGate, lanAddresses, lanToken, LOOPBACK } from './lan.mjs';
 import { createPreview } from './preview.mjs';
 import { createProject } from './project.mjs';
-import { assertCheckouts, loadProjects, newProject, projectDir, projectsDir, saveProject, SOLO_AGENTS } from './projects.mjs';
+import { assertCheckouts, basePorts, loadProjects, newProject, projectDir, projectsDir, saveProject, SOLO_AGENTS } from './projects.mjs';
 import { expandHome, oneLine, redactor, run } from './util.mjs';
 
 const FACTORY = path.dirname(fileURLToPath(import.meta.url));
@@ -79,8 +79,8 @@ const ctx = {
   scheduleTick: () => setTimeout(tick, 1000),
   trimRuns,
   secretsFor,
-  /** base % 100 of every other project's services: machine n of two projects must not share a port. */
-  takenBases: (slug) => new Set([...projects.values()].filter((p) => p.slug !== slug).flatMap((p) => (p.def.runtime?.services ?? []).map((s) => s.base % 100))),
+  /** base % 100 of every other project's ports: machine n of two projects must not share a port. */
+  takenBases: (slug) => new Set([...projects.values()].filter((p) => p.slug !== slug).flatMap((p) => basePorts(p.def.runtime).map((b) => b % 100))),
   setWorkers: (w, who) => {
     const n = Math.max(1, Math.min(MAX_WORKERS, w));
     if (n !== state.settings.workers) activity(`${who}: ${n} agent${n > 1 ? 's' : ''} at once (was ${state.settings.workers})`);
@@ -284,6 +284,7 @@ async function removeProject(p) {
   await waitForRuns((r) => r.project === p.slug);
   // A session still running would keep working in a folder that is moved under it.
   if ([...runs.values()].some((r) => r.project === p.slug && !r.endedAt)) throw new Error('its sessions are still stopping: remove it again in a moment');
+  await p.machines.stopServers().catch(() => undefined);
   p.flush(true);
   projects.delete(p.slug);
   const to = path.join(HOME, 'removed', `${p.slug}-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}`);

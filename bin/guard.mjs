@@ -375,6 +375,14 @@ function checkGit(w, command, role, env) {
   return null;
 }
 
+/** What a docker command does: its subcommand, past the global options and the long form's noun (docker container rm). */
+function dockerAction(w) {
+  let i = 1;
+  while (w[i]?.startsWith('-')) i += /^(-H|-c|-l|--host|--context|--config|--log-level|--tlscacert|--tlscert|--tlskey)$/.test(w[i]) ? 2 : 1;
+  if (/^(container|image|builder|buildx)$/.test(w[i] ?? '')) i += 1;
+  return w[i] ?? '';
+}
+
 function checkBash(command, role, env) {
   if (/\bdropdb\b|drop\s+database/i.test(command) && !command.includes(env.FACTORY_MACHINE ?? '\0')) return 'only your machine’s own databases may be dropped';
 
@@ -403,7 +411,7 @@ function checkBash(command, role, env) {
     const rest = w.slice(1).join(' ');
     if (CLOUD_CLIS.has(cmd)) return `${cmd} reaches cloud infrastructure; the factory never deploys or logs into servers`;
     if (HTTP_CLIS.has(cmd) && forbiddenHost(rest, env)) return 'requests go only to your machine’s local stack, never to staging or production';
-    if (cmd === 'docker' && /^(rm|rmi|stop|kill|restart|system|volume|network|compose|prune)\b/.test(w[1] ?? '')) return 'the Docker containers are the factory’s and the manager’s, not yours to change';
+    if (cmd === 'docker' && /^(rm|rmi|remove|stop|kill|restart|pause|unpause|rename|update|system|volume|network|compose|prune)$/.test(dockerAction(w))) return 'the Docker containers are the factory’s and the manager’s, not yours to change';
 
     if (cmd === 'gh') {
       const [a = '', b = ''] = w.slice(1).filter((x) => !x.startsWith('-'));

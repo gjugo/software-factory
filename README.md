@@ -132,7 +132,7 @@ The run setup (`project.json` → `runtime`, every field optional):
 | `start`, `stop` | run from the work folder; `start` may daemonize or stay in the foreground; `{{services}}` expands to the service keys |
 | `install` | `[{ cwd, run }]`, before `start` in the preview (dependency installs) |
 | `env` | variables the project's scripts read, from templates: `{{port.<key>}}`, `{{db.dev}}`, `{{db.test}}`, `{{db.port}}`, `{{agent}}`, `{{slug}}`. The factory always sets `FACTORY_PORT_<KEY>`, `FACTORY_DEV_DB`, `FACTORY_TEST_DB`, and `FACTORY_DB_PORT` with `db.port` |
-| `db` | `{ kind: "postgres-docker", container, user, source, dev, test, port? }`: each machine gets a copy of your local `source` database and an empty test database; the `dev`/`test` name templates must contain `{{agent}}`. They are in your own `container`, unless `port` (a base port, e.g. 5432) gives each machine a Postgres of its own: container `sf-<slug>-<machine>-db`, made like yours, on base + 100 × n of 127.0.0.1. Needed when the tests create anything a server shares (databases under fixed names, roles); the app and the tests must then take their port from `{{db.port}}` |
+| `db` | `{ kind: "postgres-docker", container, user, source, dev, test, port? }`: each machine gets a copy of your local `source` database and an empty test database; the `dev`/`test` name templates must contain `{{agent}}`. They are in your own `container`, unless `port` (a base port, e.g. 5432) gives each machine a Postgres of its own: container `sf-<slug>-<machine>-db`, made like yours (image, command, `POSTGRES_*`, roles; a source that needs a mounted config or password file can't be copied), on base + 100 × n of 127.0.0.1. Needed when the tests create anything a server shares (databases under fixed names, roles); the app and the tests must then take their port from `{{db.port}}` |
 | `localFiles` | `[{ repo, path, from? }]`: gitignored config copied once per machine, from your checkout or `from` |
 | `forbiddenHosts` | regular expressions for the project's staging and production, tried on a command's arguments and on each host in them; the guard blocks requests there |
 | `gates` | `[{ repo, name, run, cwd?, minutes? }]`: the tests the factory runs itself before QA (see QA below), each from its repo's folder (`cwd`: a subfolder), at most `minutes` (default 30); a command that asks nothing, exits non-zero on a failure and needs no running app |
@@ -245,7 +245,7 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   the install steps, then the gates of the repos the change touched, their output in the session's terminal. A gate
   that fails is run once more (passing then, it is marked flaky). A red gate goes straight back to the developer with
   its output, as a failed QA round, and no QA session starts (a fix session that finds nothing to fix and pushes nothing
-  costs no round: the gates run once more on the same commits, and red again the issue is yours); green, QA's task has the results and QA doesn't run
+  costs no round: the gates run once more, and red again the issue is yours); green, QA's task has the results and QA doesn't run
   them again, nor does the developer at the end of the build (it runs the tests of what it changed). A QA retry on
   the same commits doesn't run them again. The issue's QA tab shows them.
 - **Images in issues** are downloaded with `gh`'s token before each session and handed to the agent as files.

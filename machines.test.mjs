@@ -86,25 +86,27 @@ function fakeDocker(t, fx) {
   const bin = path.join(fx.root, 'bin');
   const file = path.join(fx.root, 'docker.json');
   fs.mkdirSync(bin);
-  const source = { Config: { Image: 'pg:17', Cmd: ['postgres'], Env: ['POSTGRES_PASSWORD=hunter2', 'PATH=/bin'], Labels: {} }, HostConfig: {}, State: { Running: true }, dbs: ['shop'] };
+  const source = { Image: 'sha256:1', Config: { Image: 'pg:17', Cmd: ['postgres'], Env: ['POSTGRES_PASSWORD=hunter2', 'PATH=/bin'], Labels: {} }, HostConfig: {}, State: { Running: true }, dbs: ['shop'] };
   fs.writeFileSync(file, JSON.stringify({ calls: [], containers: { pg: source } }));
   fs.writeFileSync(path.join(bin, 'docker'), `#!${process.execPath}
 const fs = require('fs'); const file = ${JSON.stringify(file)};
 const s = JSON.parse(fs.readFileSync(file)); const a = process.argv.slice(2); const c = s.containers;
-const end = (code, out = '') => { if (a[0] !== 'exec' || a[2] !== 'pg_dump') fs.writeFileSync(file, JSON.stringify(s)); process.stdout.write(out); process.exit(code); };
-if (!(a[0] === 'exec' && a[2] === 'pg_dump')) s.calls.push(a.join(' ')); // it runs beside psql: one writer
+const dumps = a[0] === 'container' || (a[0] === 'exec' && /^pg_dump/.test(a[2])); const end = (code, out = '') => { if (!dumps) fs.writeFileSync(file, JSON.stringify(s)); process.stdout.write(out); process.exit(code); };
+if (!dumps) s.calls.push(a.join(' ')); // these run beside others: they only read
 if (a[0] === 'container') { if (c[a[2]]) end(0, JSON.stringify([c[a[2]]])); process.stderr.write('Error: No such container: ' + a[2]); process.exit(1); }
 if (a[0] === 'run') {
-  const v = (f) => a[a.indexOf(f) + 1]; const [k, l] = v('--label').split('=');
-  c[v('--name')] = { Config: { Image: 'pg:17', Labels: { [k]: l }, got: process.env.POSTGRES_PASSWORD }, HostConfig: { PortBindings: { '5432/tcp': [{ HostPort: v('-p').split(':')[1] }] } }, State: { Running: true }, dbs: [] };
+  const v = (f) => a[a.indexOf(f) + 1]; const Labels = Object.fromEntries(a.flatMap((x, n) => (x === '--label' ? [a[n + 1].split('=')] : [])));
+  c[v('--name')] = { Config: { Image: 'pg:17', Labels, got: process.env.POSTGRES_PASSWORD }, HostConfig: { PortBindings: { '5432/tcp': [{ HostPort: v('-p').split(':')[1] }] } }, State: { Running: !process.env.DIES }, dbs: [] };
   end(0, 'id');
 }
 if (a[0] === 'start') { c[a[1]].State.Running = true; end(0); }
 if (a[0] === 'stop') { for (const n of a.slice(1)) c[n].State.Running = false; end(0); }
 if (a[0] === 'rm') { delete c[a.at(-1)]; end(0); }
-if (a[0] === 'ps') { const [k, l] = a[a.indexOf('--filter') + 1].slice(6).split('='); end(0, Object.keys(c).filter((n) => c[n].State.Running && c[n].Config.Labels?.[k] === l).join('\\n')); }
+if (a[0] === 'ps') { const [k, l] = a[a.indexOf('--filter') + 1].slice(6).split('='); const at = /publish=(\\d+)/.exec(a.join(' '))?.[1]; end(0, Object.keys(c).filter((n) => c[n].State.Running && c[n].Config.Labels?.[k] === l && (!at || c[n].HostConfig.PortBindings['5432/tcp'][0].HostPort === at)).join('\\n')); }
+if (a[0] === 'logs') end(0, 'Error: superuser password is not specified');
 const i = a[1] === '-i' ? 2 : 1; const box = c[a[i]]; const cmd = a[i + 1]; const db = a.at(-1);
 if (!box?.State.Running) end(1);
+if (cmd === 'pg_dumpall') end(0, 'roles');
 if (cmd === 'pg_dump') end(process.env.DUMP_FAILS ? 1 : 0, 'dump of ' + db);
 if (cmd === 'createdb') { box.dbs.push(db); end(0); }
 if (cmd === 'dropdb') { box.dbs = box.dbs.filter((x) => x !== db); end(0); }
@@ -117,6 +119,7 @@ end(0);
   t.after(() => {
     process.env.PATH = before;
     delete process.env.DUMP_FAILS;
+    delete process.env.DIES;
   });
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   return { read, calls: (re) => read().calls.filter((c) => re.test(c)), change: (fn) => { const s = read(); fn(s.containers); fs.writeFileSync(file, JSON.stringify(s)); } };
@@ -138,6 +141,7 @@ test('with db.port each machine gets its own Postgres, made like the source’s,
   assert.deepEqual(Object.keys(c), ['pg', 'sf-demo-ana-db', 'sf-demo-bruno-db']);
   assert.deepEqual(c['sf-demo-ana-db'].dbs, ['shop_ana', 'shop-test-ana']);
   assert.equal(c['sf-demo-ana-db'].loaded.shop_ana, 'dump of shop');
+  assert.equal(c['sf-demo-ana-db'].loaded.postgres, 'roles', 'the source\'s roles, which the copy\'s owners and grants name');
   assert.deepEqual(c.pg.dbs, ['shop'], 'nothing is made in your own container');
   assert.deepEqual(docker.calls(/^run /).map((x) => /-p (\S+)/.exec(x)[1]), ['127.0.0.1:6532:5432', '127.0.0.1:6632:5432'], 'on this laptop only');
   assert.equal(c['sf-demo-ana-db'].Config.got, 'hunter2', 'the same password as yours');
@@ -161,6 +165,30 @@ test('with db.port each machine gets its own Postgres, made like the source’s,
   docker.change((all) => (all.other = { Config: { Labels: { 'software-factory.project': `${project.dir}-2` } }, HostConfig: {}, State: { Running: true }, dbs: [] }));
   await m.stopServers();
   assert.deepEqual(Object.entries(docker.read().containers).filter(([, x]) => x.State.Running).map(([n]) => n).sort(), ['other', 'pg']);
+});
+
+test('a machine whose source changed is made again; a port another machine still holds is freed first', async (t) => {
+  const fx = fixture();
+  const docker = fakeDocker(t, fx);
+  const { m } = dbMachines(fx, 5432);
+  await m.prepare('ana', {}, 11);
+  docker.change((all) => (all.pg.Config.Env[0] = 'POSTGRES_PASSWORD=swordfish'));
+  await m.prepare('ana', {}, 11);
+  assert.equal(docker.read().containers['sf-demo-ana-db'].Config.got, 'swordfish');
+  assert.equal(docker.calls(/^rm /).length, 1);
+  // ana left the agents' list: bruno is number 11 now, and ana's server still runs on that port
+  await m.prepare('bruno', {}, 11);
+  const { containers: c } = docker.read();
+  assert.deepEqual([c['sf-demo-ana-db'].State.Running, c['sf-demo-bruno-db'].State.Running, c.pg.State.Running], [false, true, true]);
+});
+
+test('a Postgres that stops as it starts is said at once, with its own words', async (t) => {
+  const fx = fixture();
+  fakeDocker(t, fx);
+  process.env.DIES = '1';
+  const started = Date.now();
+  await assert.rejects(dbMachines(fx, 5432).m.prepare('ana', {}, 11), /stopped as it started: Error: superuser password is not specified/);
+  assert.ok(Date.now() - started < 20_000);
 });
 
 test('a container of that name the factory didn’t make is left alone, and said', async (t) => {

@@ -14,7 +14,7 @@ import { createExplorer } from './explore.mjs';
 import { allLanded, approveTogether, builtTogether, baseCheck, baseOf as featureBaseOf, conflictFix, createFeatureBranches, deleteEmptyFeatureBranches, featureBranch, featureInPhases, featureReport, featureVars, openFeaturePrs, phaseFeature, previewAbout, previewRefs, sendBackRefusal, syncFeatureBranches } from './feature.mjs';
 import { blockers, checksState, createGithub, isFactoryComment, STATUS_COLUMNS } from './github.mjs';
 import { allMerged, namedPrs } from './landed.mjs';
-import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates, sameHeads } from './gates.mjs';
+import { gateEnv, gateFailure, gatesCurrent, gatesFor, runGates } from './gates.mjs';
 import { createMachines } from './machines.mjs';
 import { answersComment, answersText, commentsText, intakeIssueBody, MAX_REQUEST, normalizePlan, phaseIssue, phaseMark, planCall, planComment, planFromComment, planComments, planImages, planIntake, planPhases, planQuestions, planReplies, planWhy, recentChat, reviewText, supersededComment, withQuestions } from './plan.mjs';
 import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, gatesBlock, gateSteps, imagesNote, planTask, qaTask, repliesSince, reposBlock, reviewSendBack, rolePrompt, runtimeBlock, SHELL_RULE } from './prompts.mjs';
@@ -998,7 +998,7 @@ export function createProject(initialDef, ctx) {
   // ---------- build ----------
 
   function startBuild(job, agent) {
-    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null, baseSentBack: false });
+    Object.assign(job, { branch: `factory/issue-${job.id}-${slug(job.title)}`, agent, devSession: null, prs: [], round: 0, qa: null, timeouts: job.timeouts ?? 0, continues: 0, devReview: null, reviewMissing: [], fixKind: null, recheck: false, baseSentBack: false });
     delete job.landWait;
     move(job, 'building', `${agent} is building it`);
     launch({
@@ -1068,11 +1068,12 @@ export function createProject(initialDef, ctx) {
     if (!DRY && (report?.done === false || (!inPhases && job.prs.some((p) => p.isDraft)))) return needsYou(job, 'draft PRs: the developer could not finish (their PRs say what is left)');
     // a review send-back may only have run checks that changed nothing; a fix In phases may have pushed only to a repo
     // with no draft yet (the factory opens it next)
-    // Sent back by a red gate, the developer found nothing to fix: the gates run once more on the same commits, and the
-    // round doesn't count. Red again, it is yours (qaGates).
-    if (kind === 'fix' && !pushed && job.fixKind === 'gates' && res.ok && !inPhases) {
+    // Sent back by a red gate, the developer reports there is nothing to fix (and left no unpushed commit): the gates run
+    // once more and the round doesn't count. Red again, it is yours (qaGates).
+    if (pushed) job.recheck = false;
+    if (kind === 'fix' && !pushed && job.fixKind === 'gates' && res.ok && report?.done === true && !inPhases && !(await machines.aheadOfMain(agent, job.branch, () => `origin/${job.branch}`)).length) {
       job.round = Math.max(0, job.round - 1);
-      job.gates.recheck = true;
+      job.recheck = true;
       return move(job, 'qa', `${agent} found nothing to fix: the gates run again`);
     }
     if (kind === 'fix' && !pushed && job.fixKind !== 'review' && !(inPhases && (await featureGrew(job)))) return needsYou(job, 'the fix session pushed nothing');
@@ -1344,14 +1345,12 @@ export function createProject(initialDef, ctx) {
       log.push('system', '── gates: they passed on these same commits before, not run again');
       return gatesBlock(job.gates, true);
     }
-    const again = job.gates?.recheck && sameHeads(job.gates.heads, job.qaHeads);
-    if (job.gates) delete job.gates.recheck; // once: your own Try again later starts over
     job.why = `the factory is running the gates, then ${agent} tests it`;
-    // the others passed on these commits already, as for a QA retry (gatesCurrent)
-    const passed = again ? job.gates.results.filter((x) => x.ok) : [];
-    const run = await runGates({ rt, gates, passed, work: cwd, rel: layout(def()).rel, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
+    const run = await runGates({ rt, gates, work: cwd, rel: layout(def()).rel, signal, out, onSpawn, note: (t) => note(t, 'Running the gates'), env: gateEnv(process.env, machines.env(agent, index)) });
     if (run.stopped || moved()) return true; // whoever stopped it has moved the job
     job.gates = { heads: job.qaHeads, at: Date.now(), ok: run.ok, error: run.error ? redact(run.error) : undefined, tail: run.tail ? redact(run.tail) : undefined, results: run.results.map((x) => ({ ...x, tail: redact(x.tail) })) };
+    const again = job.recheck; // whatever the commits: the default branch may have been merged in meanwhile
+    job.recheck = false; // once: your own Try again starts over
     if (run.ok) return gatesBlock(job.gates, false);
     const red = run.results.filter((x) => !x.ok).map((x) => `${x.repo} · ${x.name}`).join(', ');
     activity(`the gates failed on ${ref(job)}: ${run.error ?? red}`);
@@ -1821,12 +1820,13 @@ export function createProject(initialDef, ctx) {
     const clash = next.runtime ? validateRuntime(next.runtime, next, ctx.takenBases(SLUG)).filter((x) => x.includes('another project')) : [];
     if (clash.length) throw new Error(clash.join('; '));
     // The machines' own servers are on the old base port, which another project may now take: they stop, and the next
-    // session replaces them. Not under a session or preview that uses them.
+    // session replaces them. Not while a session or preview runs, also when it is first set: they would be told of a
+    // server that their start didn't make.
     const port = def().runtime?.db?.port;
-    const moved = port != null && port !== next.runtime?.db?.port;
+    const moved = port !== next.runtime?.db?.port;
     if (moved && ([...runs.values()].some((r) => r.project === SLUG && !r.endedAt) || ctx.preview.current()?.project === SLUG)) throw new Error('change db.port while no session or preview runs on this project');
     setDef(next); // validates
-    if (moved) machines.stopServers().catch((err) => activity(`✗ could not stop the machines' old Postgres containers: ${oneLine(err.message)}`));
+    if (moved && port != null) machines.stopServers().catch((err) => activity(`✗ could not stop the machines' old Postgres containers: ${oneLine(err.message)}`));
     for (const [name, text] of [['brief.md', brief], ['security.md', security]]) if (typeof text === 'string') fs.writeFileSync(path.join(project.dir, name), `${text.trim()}\n`);
     readNotes();
     if (state.setup) state.setup = { ...state.setup, proposal: null, errors: [] };

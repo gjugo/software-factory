@@ -111,6 +111,7 @@ test("a database template without {{agent}} is refused: a refresh would drop a s
   const rt = (dev, test) => ({ db: { kind: 'postgres-docker', container: 'pg', user: 'u', source: 'shop', dev, ...(test ? { test } : {}) } });
   assert.match(validateRuntime(rt('shop'), collie()).join(' '), /db\.dev: must contain \{\{agent\}\}/);
   assert.match(validateRuntime(rt('shop_{{agent}}', 'shop_test'), collie()).join(' '), /db\.test: must contain \{\{agent\}\}/);
+  assert.match(validateRuntime(rt('--if-exists{{agent}}'), collie()).join(' '), /db\.dev: a name template/, 'never an option');
   assert.deepEqual(validateRuntime(rt('shop_{{agent}}', 'shop-test-{{agent}}'), collie()), []);
 });
 

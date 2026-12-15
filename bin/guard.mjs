@@ -408,6 +408,7 @@ function checkBash(command, role, env) {
 
   for (const w of cmds) {
     const cmd = path.basename(w[0]);
+    if (cmd === 'docker' && /[$`]/.test(dockerAction(w))) return 'spell out docker’s subcommand: no $(…), `…` or variable in its place';
     const rest = w.slice(1).join(' ');
     if (CLOUD_CLIS.has(cmd)) return `${cmd} reaches cloud infrastructure; the factory never deploys or logs into servers`;
     if (HTTP_CLIS.has(cmd) && forbiddenHost(rest, env)) return 'requests go only to your machine’s local stack, never to staging or production';

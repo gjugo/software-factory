@@ -228,10 +228,10 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
   if (rt.db != null) {
     const d = rt.db;
     if (d.kind !== 'postgres-docker') e.push('db: only kind "postgres-docker" for now');
-    for (const f of ['container', 'user', 'source']) if (!/^[\w.-]{1,63}$/.test(d[f] ?? '')) e.push(`db.${f}: a name`);
+    for (const f of ['container', 'user', 'source']) if (!/^\w[\w.-]{0,62}$/.test(d[f] ?? '')) e.push(`db.${f}: a name`);
     for (const f of ['dev', 'test']) {
       if (d[f] == null) continue;
-      if (!/^[\w{}.-]{1,63}$/.test(d[f])) e.push(`db.${f}: a name template like {{slug}}_{{agent}}`);
+      if (!/^[\w{][\w{}.-]{0,62}$/.test(d[f])) e.push(`db.${f}: a name template like {{slug}}_{{agent}}`);
       // Without {{agent}} every machine shares one database, and a refresh (or every preview start) drops it, even
       // the manager's own when the name is the source's.
       else if (!d[f].includes('{{agent}}')) e.push(`db.${f}: must contain {{agent}}, so each machine has its own database`);

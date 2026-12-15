@@ -1856,13 +1856,13 @@ export function createProject(initialDef, ctx) {
   // ---------- the dashboard ----------
 
   /**
-   * A plan waiting for review, with what the dashboard shows of its phases: their number and featureBranch (the approve
-   * dialog offers "together" for 2+) and, for 2+, their build order.
+   * A plan waiting for review, with what the dashboard shows of its phases: them and featureBranch (the approve dialog offers
+   * "together" for 2+) and, for 2+, their build order.
    */
   function planView(j) {
     if (!j.plan?.text || j.column !== 'plan-review') return {};
     const phases = planPhases(j.plan.text).map(({ body, ...p }) => p);
-    return { plan: { ...j.plan, phaseCount: phases.length, featureBranch: featureBranch(j), ...(phases.length > 1 && { phases, phaseMap: phaseMap(phases) }) } };
+    return { plan: { ...j.plan, phases, featureBranch: featureBranch(j), ...(phases.length > 1 && { phaseMap: phaseMap(phases) }) } };
   }
 
   function snapshot() {

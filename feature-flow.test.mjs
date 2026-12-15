@@ -71,7 +71,7 @@ function setup(answers = {}) {
 
 test('a 2-phase plan approved together: the feature branch in every repo, then its phases, each built from it', async (t) => {
   const { p, fake, job, route } = setup();
-  assert.equal(job(16).plan.phaseCount, 2); // the approve dialog offers the choice
+  assert.equal(job(16).plan.phases.length, 2); // the approve dialog offers the choice
   assert.equal(job(16).plan.phaseMap.nodes.length, 2); // and the Plan tab draws their build order
   assert.throws(() => route('POST /api/jobs/:n/approve-plan', 16, { together: 'yes' }), /true or false/);
   assert.equal(job(16).column, 'plan-review');

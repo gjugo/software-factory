@@ -79,7 +79,10 @@ must contain {{agent}}, so every machine has databases of its own. "ready" is a 
 is up. "gates" are the tests the factory runs itself on every change before QA, so neither QA nor the developer
 runs them in full: per repo, from its folder ("cwd" for a subfolder), a command that runs without asking anything,
 exits non-zero when a test fails, and needs no running app (a test database is fine: $FACTORY_TEST_DB). Take them
-from the repos' CLAUDE.md and CI; E2E stays in "e2e". "minutes" (default 30) is how long one may run.
+from the repos' CLAUDE.md and CI; E2E stays in "e2e". "minutes" (default 30) is how long one may run. For a gate
+that takes minutes, add "failed" (a command that prints the tests that just failed, one name or path per line and nothing
+else, from the reports the run left) and "rerun" (runs only those, from $FACTORY_FAILED_TESTS, comma-separated), so a
+failure doesn't run the whole gate again; "run" must then clear old reports first.
 
 RULES
 - {{SHELL_RULE}}

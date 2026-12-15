@@ -216,9 +216,13 @@ export function validateRuntime(rt, def, takenBases = new Set()) {
     else if (gateNames.has(`${g.repo}/${g.name}`)) e.push(`${what}: two gates have this name`);
     gateNames.add(`${g.repo}/${g.name}`);
     if (!isStr(g.run, 1000) || !g.run.trim()) e.push(`${what}: needs a command`);
+    // what runs again after a failure (gates.mjs): the one lists the failed tests, the other runs them
+    for (const f of ['failed', 'rerun']) if (g[f] != null && (!isStr(g[f], 1000) || !g[f].trim())) e.push(`${what}: ${f} must be a command`);
+    if ((g.failed == null) !== (g.rerun == null)) e.push(`${what}: "failed" and "rerun" go together`);
+    else if (g.rerun != null && !String(g.rerun).includes('FACTORY_FAILED_TESTS')) e.push(`${what}: rerun must use $FACTORY_FAILED_TESTS`);
     if (g.cwd != null && !inside(g.cwd)) e.push(`${what}: cwd "${g.cwd}" must be a path inside the repo`);
     if (g.minutes != null && (!Number.isInteger(g.minutes) || g.minutes < 1 || g.minutes > 120)) e.push(`${what}: minutes between 1 and 120`);
-    for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'cwd', 'minutes'].includes(k)) e.push(`${what}: unknown field "${k}"`);
+    for (const k of Object.keys(g)) if (!['repo', 'name', 'run', 'failed', 'rerun', 'cwd', 'minutes'].includes(k)) e.push(`${what}: unknown field "${k}"`);
   }
   for (const [k, v] of Object.entries(rt.env ?? {})) {
     if (!ENV_RE.test(k)) e.push(`env: ${k} is not an environment variable name`);

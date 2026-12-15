@@ -135,7 +135,7 @@ The run setup (`project.json` → `runtime`, every field optional):
 | `db` | `{ kind: "postgres-docker", container, user, source, dev, test, port? }`: each machine gets a copy of your local `source` database and an empty test database; the `dev`/`test` name templates must contain `{{agent}}`. They are in your own `container`, unless `port` (a base port, e.g. 5432) gives each machine a Postgres of its own: container `sf-<slug>-<machine>-db`, made like yours (image, command, `POSTGRES_*`, roles; a source that needs a mounted config or password file can't be copied), on base + 100 × n of 127.0.0.1. Needed when the tests create anything a server shares (databases under fixed names, roles); the app and the tests must then take their port from `{{db.port}}` |
 | `localFiles` | `[{ repo, path, from? }]`: gitignored config copied once per machine, from your checkout or `from` |
 | `forbiddenHosts` | regular expressions for the project's staging and production, tried on a command's arguments and on each host in them; the guard blocks requests there |
-| `gates` | `[{ repo, name, run, cwd?, minutes? }]`: the tests the factory runs itself before QA (see QA below), each from its repo's folder (`cwd`: a subfolder), at most `minutes` (default 30); a command that asks nothing, exits non-zero on a failure and needs no running app |
+| `gates` | `[{ repo, name, run, failed?, rerun?, cwd?, minutes? }]`: the tests the factory runs itself before QA (see QA below), each from its repo's folder (`cwd`: a subfolder), at most `minutes` (default 30); a command that asks nothing, exits non-zero on a failure and needs no running app. `failed` prints the tests that just failed, one per line (a name or path with no spaces), and `rerun` runs only those, from `$FACTORY_FAILED_TESTS` (comma-separated) |
 | `e2e`, `notes` | what agents are told about E2E, and anything else they should know (also in the side-by-side `CLAUDE.md`) |
 | `testAccounts` | a hint that accounts exist; the accounts themselves are in `projects/<slug>/test-accounts.json` (chmod 600, shaped like `test-accounts.example.json`), read by agents only through `bin/account.mjs` |
 
@@ -243,7 +243,9 @@ for first). Each project can be paused on its own; **Pause** in the top bar paus
   repos). The project's QA brief says what matters there.
   With `gates` in the run setup the factory runs them first (`gates.mjs`), with no agent session, on QA's checkout:
   the install steps, then the gates of the repos the change touched, their output in the session's terminal. A gate
-  that fails is run once more (passing then, it is marked flaky). A red gate goes straight back to the developer with
+  that fails is run once more (passing then, it is marked flaky): only its failed tests when it has
+  `failed` and `rerun`, the whole gate when they can't be listed or are more than 40. After a fix those tests run first,
+  and the full gates only once they pass. A red gate goes straight back to the developer with
   its output, as a failed QA round, and no QA session starts (a fix session that finds nothing to fix and pushes nothing
   costs no round: the gates run once more, and red again the issue is yours); green, QA's task has the results and QA doesn't run
   them again, nor does the developer at the end of the build (it runs the tests of what it changed). A QA retry on

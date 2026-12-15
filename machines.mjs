@@ -332,8 +332,20 @@ export function createMachines({ project, home, factoryDir }) {
         throw err;
       }
     }
+    if (server) await ownPassword(c, u);
     if (test && !(await exists(test))) await create(test);
   }
+
+  /**
+   * The superuser's password is the one its server was made with. The source's roles bring the source's stored one,
+   * which nothing may ever have checked (a server that trusts every connection) or this server can't use (md5 where it
+   * asks for SCRAM). Each session, not only after a copy: a server left with the wrong one is put right. The password
+   * is read inside the container, so it is on no command line.
+   */
+  const ownPassword = (container, admin) => dockerMust(['exec', container, 'sh', '-c', `[ -z "$POSTGRES_PASSWORD" ] || psql -q -v ON_ERROR_STOP=1 -v admin="$1" -U "$1" -d postgres <<'SQL'
+\\set password \`printenv POSTGRES_PASSWORD\`
+ALTER ROLE :"admin" PASSWORD :'password';
+SQL`, 'sh', admin]);
 
   /** A command in one container into a command in another (or the same one), streamed: a dump can be larger than memory. */
   function pipe(from, out, to, into) {

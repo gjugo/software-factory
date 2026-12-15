@@ -111,7 +111,8 @@ if (cmd === 'pg_dump') end(process.env.DUMP_FAILS ? 1 : 0, 'dump of ' + db);
 if (cmd === 'createdb') { box.dbs.push(db); end(0); }
 if (cmd === 'dropdb') { box.dbs = box.dbs.filter((x) => x !== db); end(0); }
 if (cmd === 'psql' && a.includes('-tAc')) end(0, box.dbs.includes(/datname='(.*)'/.exec(db)[1]) ? '1' : '');
-if (cmd === 'psql') { (box.loaded ??= {})[db] = fs.readFileSync(0, 'utf8'); end(0); }
+if (cmd === 'psql') { (box.loaded ??= {})[db] = fs.readFileSync(0, 'utf8'); if (box.loaded[db] === 'roles') box.password = 'the source\\'s hash'; end(0); }
+if (cmd === 'sh' && /ALTER ROLE .* PASSWORD/.test(a[i + 3])) { box.password = box.Config.got; end(0); }
 end(0);
 `, { mode: 0o755 });
   const before = process.env.PATH;
@@ -145,7 +146,13 @@ test('with db.port each machine gets its own Postgres, made like the source’s,
   assert.deepEqual(c.pg.dbs, ['shop'], 'nothing is made in your own container');
   assert.deepEqual(docker.calls(/^run /).map((x) => /-p (\S+)/.exec(x)[1]), ['127.0.0.1:6532:5432', '127.0.0.1:6632:5432'], 'on this laptop only');
   assert.equal(c['sf-demo-ana-db'].Config.got, 'hunter2', 'the same password as yours');
+  assert.equal(c['sf-demo-ana-db'].password, 'hunter2', 'and still so after the source\'s roles, whose stored password may be another or unusable here');
   assert.equal(docker.calls(/hunter2/).length, 0, 'never on a command line');
+
+  // one whose password the roles replaced before this was fixed: the next session puts it right
+  docker.change((all) => (all['sf-demo-ana-db'].password = 'the source\'s hash'));
+  await m.prepare('ana', {}, 11);
+  assert.equal(docker.read().containers['sf-demo-ana-db'].password, 'hunter2');
 
   // the next session finds it as it is; stopped (a reboot), it is started again
   await m.prepare('ana', {}, 11);

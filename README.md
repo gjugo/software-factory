@@ -154,6 +154,14 @@ free agent takes the next piece of work from the project whose oldest work has w
 the original order: a fix first, then QA, then a plan, a requested security audit, then new work (issues others wait
 for first). Each project can be paused on its own; **Pause** in the top bar pauses all.
 
+Each kind of session runs on its own model (`config.json` → `models`: `plan`, `build`, `fix`, `qa`, `ceo`, `audit`,
+`setup`; a kind left out or empty uses `model`, and an empty `model` Claude Code's default). Planning and the security
+audit run on `fable`, the rest on `opus`; a home config that sets `model` and no `models` keeps that one model for all. `effort` sets an effort per kind (`low` to `max`), `fallbackModel` the
+model a session switches to while its own is busy. A resumed conversation (a fix in the build's session, a revised
+plan) keeps the model it started on. A name that isn't a model (here or in `digest`/`explore`), or an unknown effort,
+stops the server at start. A session shows its model next to its cost; the cost in the
+top bar lists, on hover, each kind and model's sessions, how many finished, and what they cost.
+
 - **CEO** (`agents/ceo.md`), one per project: a read-only Claude session. It triages new issues (Ready, or Needs info
   with proposed acceptance criteria), files well-specified issues *only* when you ask in the dashboard's CEO chat
   (with `Depends on #N` when one must land first), and sets how many agents work at once. Switch the chat to
@@ -472,6 +480,7 @@ as a read-only code explorer, for learning how the code works and how its langua
 | `preview.mjs` | the preview: an issue's PR branches running on the project's preview machine |
 | `gates.mjs` | the run setup's gates, run by the factory before QA (`gates.test.mjs`) |
 | `terminal.mjs` | one Claude Code session in a pseudo-terminal, its hooks and activity log |
+| `models.mjs` | the model, effort and fallback each kind of session runs on (`models.test.mjs`) |
 | `github.mjs` | every `gh` call |
 | `landed.mjs` | the PRs an issue's title names, and whether its work was merged by hand (`landed.test.mjs`) |
 | `prompts.mjs` | task prompts and the project blocks; the role prompts are `agents/*.md` (`setup.md` is the setup agent) |
@@ -483,7 +492,7 @@ as a read-only code explorer, for learning how the code works and how its langua
 | `tours.mjs` | the Code view's walkthroughs: the topics, which a repo offers, a project's own from `tours.json`, and every step the model writes checked against the files git tracks (`tours.test.mjs`; prompt `agents/explore-tour.md`) |
 | `lan.mjs` | who may use the dashboard (`lan.test.mjs`) |
 | `dashboard.html` | the dashboard; `PRODUCT.md` and `DESIGN.md` record its purpose and design |
-| `config.json` | agents, limits, timeouts, ports, home; `~/.software-factory/config.json` overrides any of it |
+| `config.json` | agents, models, limits, timeouts, ports, home; `~/.software-factory/config.json` overrides any of it, a map (`models`, `sessionMinutes`, `preview`…) key by key, except `secretEnv`, which it replaces |
 | `review.md`, `qa-brief.md`, `security-rules.md`, `security-baseline.md` | the adversarial review; defaults for a project's QA brief; security scope and rules; the default baseline |
 | `bin/` | `guard.mjs` (safety hook, `guard.test.mjs`), `statusline.mjs`, `e2e.sh` (E2E lock), `account.mjs` (test accounts), `status.mjs`, `digest.mjs`, `setup.sh` |
 | `skill/SKILL.md` | the `/software-factory` skill (`setup.sh` links it into `~/.claude/skills/`) |

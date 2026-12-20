@@ -132,3 +132,19 @@ test('a log that can’t be written doesn’t take the factory down with it', as
   assert.deepEqual(log.lines.map((l) => l.t), ['one', 'two'], 'still there for whoever watches');
   assert.equal(said.mock.callCount(), 1);
 });
+
+test('a session starts claude on its model, effort and fallback', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-model-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const claude = path.join(dir, 'claude');
+  const out = path.join(dir, 'args');
+  fs.writeFileSync(claude, `#!/bin/sh\nfor a in "$@"; do echo "$a"; done > ${JSON.stringify(out)}\n`, { mode: 0o755 });
+  const s = startSession({ claude, cwd: dir, prompt: 'p', systemFile: 's', settingsFile: 's', log: { push() {} }, terminal: new AgentTerminal(), model: 'fable', effort: 'high', fallback: 'opus' });
+  await s.done;
+  const args = fs.readFileSync(out, 'utf8').split('\n');
+  const after = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(after('--model'), 'fable');
+  assert.equal(after('--effort'), 'high');
+  assert.equal(after('--fallback-model'), 'opus');
+  assert.ok(args.indexOf('--model') < args.indexOf('--'), 'before the prompt');
+});

@@ -12,6 +12,7 @@ import path from 'node:path';
 import pty from '@lydell/node-pty';
 import xtermHeadless from '@xterm/headless';
 import xtermSerialize from '@xterm/addon-serialize';
+import { modelArgs, modelLabel } from './models.mjs';
 import { SHELL_RULE } from './prompts.mjs';
 import { oneLine, readReport } from './util.mjs';
 
@@ -238,8 +239,8 @@ export function sessionEnv(base, extra) {
 }
 
 /**
- * Starts a session. opts: { claude, cwd, env, prompt, systemFile, settingsFile, mcpFile, sessionId | resume, model,
- * disallowedTools, timeoutMs, log, terminal, token, onActivity(now | null), talkingMs, endOnReport }. endOnReport: a talk
+ * Starts a session. opts: { claude, cwd, env, prompt, systemFile, settingsFile, mcpFile, sessionId | resume, model, effort,
+ * fallback (models.mjs → sessionModel), disallowedTools, timeoutMs, log, terminal, token, onActivity(now | null), talkingMs, endOnReport }. endOnReport: a talk
  * ends as soon as a turn ends with its JSON report, instead of waiting talkingMs for another message. talkingMs: a session opened for
  * you to talk to (a plan discussion) waits that long for your first message, and that long after each one. The settings file must report to
  * /api/hooks/<token> (hookSettings). Without sessionId or resume it makes a new session id. Returns { kill(reason),
@@ -254,7 +255,7 @@ export function startSession(opts) {
     '--settings', opts.settingsFile,
     '--strict-mcp-config',
     ...(opts.mcpFile ? ['--mcp-config', opts.mcpFile] : []),
-    ...(opts.model ? ['--model', opts.model] : []),
+    ...modelArgs(opts),
     // The factory's PreToolUse hook approves each call the guard lets through, and refuses what would still ask.
     '--permission-mode', 'acceptEdits',
     '--disallowedTools', ...DISALLOWED_ALWAYS, ...(opts.disallowedTools ?? []),
@@ -289,7 +290,7 @@ export function startSession(opts) {
   };
   const summary = () => log.push(result.ok ? 'system' : 'error', `■ ${result.ok ? 'done' : `ended: ${result.error}`} · ${result.turns} tool calls · $${result.costUsd.toFixed(2)}`);
 
-  const starting = `── ${opts.resume ? 'resuming' : 'starting'} Claude Code in ${opts.cwd}`;
+  const starting = `── ${opts.resume ? 'resuming' : 'starting'} Claude Code (${modelLabel(opts)}) in ${opts.cwd}`;
   term.note(starting);
   log.push('system', starting);
 

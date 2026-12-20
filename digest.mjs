@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { refOf, same } from './family.mjs';
+import { modelArgs } from './models.mjs';
 import { fenced, parseReport, run, str, writeJsonAtomic } from './util.mjs';
 import { diffIndex, drawGraph, layoutLine, LENSES, suggestLens, VISUAL_SCHEMA, visualPrompt } from './visual.mjs';
 
@@ -424,7 +425,7 @@ export async function askClaude({ claude = 'claude', system, prompt, model, time
   // anywhere, and a project's .claude/settings.json in the checkout comes from the PR. Without them, the read-only
   // tools work inside `cwd` only and every other call is denied. `deny`: permission rules (`Read(**/.env*)`) that keep
   // files inside `cwd` out of reach too, for Grep and Glob as well as Read.
-  const args = ['-p', '--output-format', 'json', '--tools', tools.join(','), ...(tools.length ? ['--setting-sources', ''] : []), ...(deny.length ? ['--disallowedTools', ...deny] : []), '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, ...(schema ? ['--json-schema', JSON.stringify(schema)] : []), ...(model ? ['--model', model] : [])];
+  const args = ['-p', '--output-format', 'json', '--tools', tools.join(','), ...(tools.length ? ['--setting-sources', ''] : []), ...(deny.length ? ['--disallowedTools', ...deny] : []), '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, ...(schema ? ['--json-schema', JSON.stringify(schema)] : []), ...modelArgs({ model })];
   const t0 = Date.now();
   const r = await run(claude, args, { input: prompt, env, cwd, timeoutMs });
   if (r.code !== 0 && !r.stdout.trim()) {

@@ -21,6 +21,7 @@ import { auditTask, buildTask, CEO_SIGNATURE, ceoTask, continueTask, fixTask, ga
 import { childRepos, dbNames, dbServer, hasRuntime, issueRepos, jobId, layout, localPath, mergeOrder, parentRepo, projectDir, repoBy, RUNTIME_FIELDS, runtimeEnv, saveProject, SOLO_AGENTS, validateRuntime } from './projects.mjs';
 import { mergeReview, missingChecks, reviewGate } from './reviewgate.mjs';
 import { joinLines, oneLine, parseReport, readReport, slug } from './util.mjs';
+import { modelLabel, sessionModel } from './models.mjs';
 
 const TALK_MS = 15 * 60_000; // a plan discussion or the setup talk waits this long for your next message
 const TALK_MINUTES = 120; // and lasts at most this long in all
@@ -480,6 +481,8 @@ export function createProject(initialDef, ctx) {
    */
   function launch(o) {
     const r = createRun(o.kind, o.agent, o.job);
+    // a resumed conversation stays on its model (o.resumeModel), whatever its kind runs on now
+    r.session = sessionModel(config, o.kind, o.resume ? o.resumeModel : undefined);
     r.term = new AgentTerminal(redact); // an agent session has a terminal; a preview's output is only its log
     const { id, log } = r;
     const dir = path.join(ctx.dirs.runs, id);
@@ -498,6 +501,7 @@ export function createProject(initialDef, ctx) {
       let aborted = false;
       let cwd = '';
       let pre = '';
+      let started = false; // Claude Code was started: only such a run counts in what each model costs
       const index = SOLO.has(o.agent) ? 0 : ctx.agentIndex(o.agent);
       try {
         if (o.before && (await o.before(log))) aborted = true;
@@ -555,13 +559,14 @@ export function createProject(initialDef, ctx) {
               changed(false); // only the dashboards need it: nothing in state.json changed
             },
             systemFile: files.system, settingsFile: files.settings, mcpFile: browser ? files.mcp : null,
-            resume: o.resume, model: config.model,
+            resume: o.resume, ...r.session,
             disallowedTools: o.role === 'ceo' ? ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task', 'Agent'] : o.role === 'setup' ? ['Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch'] : [],
             timeoutMs: (o.minutes ?? config.sessionMinutes[o.kind] ?? 90) * 60_000, talkingMs: o.talkingMs, endOnReport: !!o.talkingMs,
           });
+          started = true;
           state.pids[id] = r.handle.pid;
           changed();
-          res = await r.handle.done;
+          res = { ...(await r.handle.done), model: r.session.model }; // the model a resumed session keeps
           report = parseReport(res.text);
           shots = fs.readdirSync(path.join(dir, 'shots'))
             .filter((f) => /\.(png|jpe?g)$/i.test(f))
@@ -577,6 +582,12 @@ export function createProject(initialDef, ctx) {
         Object.assign(r, { endedAt: Date.now(), ok: res.ok, cost: res.costUsd ?? 0, now: null });
         r.term.ended(); // also when the session never got as far as starting Claude Code
         state.costUsd += r.cost;
+        if (started) {
+          const use = ((state.usage ??= {})[`${o.kind} · ${modelLabel(r.session)}`] ??= { runs: 0, ok: 0, cost: 0 }); // what each model costs, per kind
+          use.runs += 1;
+          use.ok += res.ok ? 1 : 0;
+          use.cost += r.cost;
+        }
         busy[key] = null;
         log.close();
         ctx.trimRuns();
@@ -676,7 +687,7 @@ export function createProject(initialDef, ctx) {
     const seen = newestCommentAt(job); // a later comment is a reply to this version
     move(job, 'planning', discuss ? `${agent} waits for you in the terminal` : `${agent} is ${job.plan?.text ? 'revising' : 'writing'} the plan${resumed ? ' (same session)' : ''}`);
     launch({
-      kind: 'plan', role: 'plan', template: 'planner', agent, job, plan: allRepos(), resume: resumed ? job.plan.session : undefined,
+      kind: 'plan', role: 'plan', template: 'planner', agent, job, plan: allRepos(), resume: resumed ? job.plan.session : undefined, resumeModel: job.plan?.model,
       prompt: planTask(job, { resumed, discuss, note, answers, comments }), talkingMs: discuss ? TALK_MS : undefined, minutes: discuss ? TALK_MINUTES : undefined,
       after: (res, report, shots, r) => afterPlan(job, agent, res, report, r, { seen, discuss, resumed, asked }),
     });
@@ -684,7 +695,7 @@ export function createProject(initialDef, ctx) {
 
   async function afterPlan(job, agent, res, report, r, { seen, discuss, resumed, asked = [] }) {
     job.plan ??= {};
-    if (res.sessionId) job.plan.session = res.sessionId;
+    if (res.sessionId) Object.assign(job.plan, { session: res.sessionId, model: res.model });
     job.plan.agent = agent;
     if (discuss) delete job.planRequest; // a talk isn't started again on its own
     if (res.error === 'stopped by you') return; // the stop already put it in Needs you
@@ -1031,7 +1042,7 @@ export function createProject(initialDef, ctx) {
 
   /** After a build or a fix: what did the developer leave behind? */
   async function afterDev(job, agent, res, report, kind) {
-    if (res.sessionId) job.devSession = res.sessionId;
+    if (res.sessionId) Object.assign(job, { devSession: res.sessionId, devModel: res.model });
     job.agent = agent;
     if (report?.summary) job.devSummary = report.summary;
     if (report?.assumptions) job.assumptions = report.assumptions;
@@ -1286,7 +1297,7 @@ export function createProject(initialDef, ctx) {
     job.resumed = agent === job.agent && !!job.devSession;
     move(job, 'fixing', `${agent} is fixing it${job.resumed ? ' (same session)' : ''}`);
     launch({
-      kind: 'fix', role: 'dev', template: 'dev', agent, job, resume: job.resumed ? job.devSession : undefined,
+      kind: 'fix', role: 'dev', template: 'dev', agent, job, resume: job.resumed ? job.devSession : undefined, resumeModel: job.devModel,
       // a plan's feature branch (job.feature) is fixed on the branch itself, with or without its PRs
       prompt: (job.prs.length || job.feature ? fixTask : continueTask)(job, job.fixWhy, job.resumed, parentOf(job)),
       // A repo with no PR yet: its work may be only the local branch, so that is checked out as it is (from the
@@ -1985,7 +1996,7 @@ export function createProject(initialDef, ctx) {
       project: { ...d, issueRepos: issueRepos(d), childRepos: childRepos(d).map((r) => r.name), hasRuntime: hasRuntime(d), notes, accounts: hasAccounts, dir: project.dir },
       repos: d.repos.map((r) => r.github),
       tests: testsView(),
-      pollHealth: health, costUsd: state.costUsd, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
+      pollHealth: health, costUsd: state.costUsd, usage: state.usage ?? {}, pendingAudit: state.pendingAudit, paused: !!state.paused, setup: state.setup,
       jobs: Object.values(state.jobs).map(({ body, comments, ...j }) => ({ ...j, later: laterOf(j), ...planView(j), ...(j.phases && { phaseMap: phaseMap(j.phases) }), digest: digests.status(issueTarget(j.id)), body: String(body ?? '').slice(0, 4000), mergePlan: mergePlan(j).map((p) => `${p.repo}#${p.number}`), inPhases: featureInPhases(j), qa: j.qa ? { ...j.qa, report: undefined, findings: j.qa.report?.security?.findings ?? [], acceptance: j.qa.report?.acceptance ?? [], problems: j.qa.report?.problems ?? [] } : null })),
       chat: recentChat(state.chat, 40),
       audits: state.audits,

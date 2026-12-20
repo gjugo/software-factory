@@ -27,12 +27,18 @@ import { handleHook } from './terminal.mjs';
 import { createGithub } from './github.mjs';
 import { createGate, lanAddresses, lanToken, LOOPBACK } from './lan.mjs';
 import { createPreview } from './preview.mjs';
+import { modelErrors, modelLabel } from './models.mjs';
 import { createProject } from './project.mjs';
 import { assertCheckouts, basePorts, loadProjects, newProject, projectDir, projectsDir, saveProject, SOLO_AGENTS } from './projects.mjs';
-import { expandHome, oneLine, redactor, run } from './util.mjs';
+import { expandHome, mergeConfig, oneLine, redactor, run } from './util.mjs';
 
 const FACTORY = path.dirname(fileURLToPath(import.meta.url));
 const config = loadConfig();
+const configErrors = modelErrors(config);
+if (configErrors.length) {
+  console.error(`config.json: ${configErrors.join('; ')}`);
+  process.exit(1);
+}
 const DRY = process.argv.includes('--dry-run');
 const LAN = process.argv.includes('--lan');
 const HOME = expandHome(process.env.FACTORY_HOME ?? config.home);
@@ -51,7 +57,7 @@ const MAX_WORKERS = Math.min(config.maxWorkers, config.agents.length);
 let state = { settings: { paused: false, workers: 1 }, activity: [] };
 if (fs.existsSync(STATE_FILE)) state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) };
 
-const runs = new Map(); // run id → { id, project, kind, agent, issue, job, log, term, handle, startedAt, endedAt, ok, cost }
+const runs = new Map(); // run id → { id, project, kind, agent, issue, job, log, term, handle, startedAt, endedAt, ok, cost, model }
 const busy = {}; // agent name (or ceo:<slug>, setup:<slug>) → run id
 const sse = new Map(); // response → the project slug it watches
 const health = { gh: null, tools: [] };
@@ -193,7 +199,7 @@ function snapshot(slug, lockOwner = e2eLockOwner()) {
     current: p ? slug : null,
     agents: [...config.agents.slice(0, MAX_WORKERS).map((n) => agentRow(n)), ...(p ? [agentRow('ceo', p.busyKey('ceo'), slug)] : [])],
     // This project's sessions, plus any agent session elsewhere that is running now (the agent strip links to it).
-    runs: [...runs.values()].filter((r) => r.project === slug || !r.endedAt).sort((a, b) => b.startedAt - a.startedAt).map((r) => ({ id: r.id, project: r.project, kind: r.kind, agent: r.agent, issue: r.issue, job: r.job, startedAt: r.startedAt, endedAt: r.endedAt, ok: r.ok, cost: r.cost, now: r.now, terminal: !!r.term, sessionId: r.handle?.sessionId })),
+    runs: [...runs.values()].filter((r) => r.project === slug || !r.endedAt).sort((a, b) => b.startedAt - a.startedAt).map((r) => ({ id: r.id, project: r.project, kind: r.kind, agent: r.agent, issue: r.issue, job: r.job, startedAt: r.startedAt, endedAt: r.endedAt, ok: r.ok, cost: r.cost, model: r.session ? modelLabel(r.session) : null, now: r.now, terminal: !!r.term, sessionId: r.handle?.sessionId })),
     globalActivity: state.activity.slice(0, 30),
     ...(ps ?? { project: null, jobs: [], chat: [], audits: [], activity: [], costUsd: 0, repos: [] }),
     health: { ...health, ...(ps?.pollHealth ?? {}) },
@@ -556,7 +562,7 @@ function loadConfig() {
   const base = JSON.parse(fs.readFileSync(path.join(FACTORY, 'config.json'), 'utf8'));
   const home = expandHome(process.env.FACTORY_HOME ?? base.home);
   try {
-    return { ...base, ...JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')) };
+    return mergeConfig(base, JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')));
   } catch {
     return base;
   }

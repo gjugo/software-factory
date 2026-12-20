@@ -15,6 +15,9 @@
   "explore": { "minutes": 5, "tourMinutes": 10, "mainMinutes": 10 },
   "secretEnv": { "OPENAI_API_KEY": ["plan"] },
   "model": "",
+  "models": { "plan": "fable", "audit": "fable", "build": "opus", "fix": "opus", "qa": "opus", "ceo": "opus" },
+  "effort": {},
+  "fallbackModel": "opus",
   "claude": "claude",
   "terminalApp": "Warp"
 }

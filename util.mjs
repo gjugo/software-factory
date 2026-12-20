@@ -60,6 +60,20 @@ export const str = (v, n = 1000) => String(v ?? '').trim().slice(0, n);
 
 export const expandHome = (p) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 
+const REPLACED = new Set(['secretEnv']); // a home config can take a role's key away, not only add one
+const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * The factory's config.json with the home one over it: a map (models, sessionMinutes, preview…) merges key by key. A
+ * home config that sets `model` and no `models` keeps that one model for every kind, as before there were models.
+ */
+export function mergeConfig(base, home) {
+  const out = { ...base, ...home };
+  for (const [k, v] of Object.entries(home ?? {})) if (isMap(v) && isMap(base[k]) && !REPLACED.has(k)) out[k] = { ...base[k], ...v };
+  if (home && 'model' in home && !('models' in home)) out.models = {};
+  return out;
+}
+
 export const slug = (s) =>
   String(s)
     .toLowerCase()

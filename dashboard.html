@@ -1526,6 +1526,10 @@ function renderTop() {
   const cost = `$${S.costUsd.toFixed(2)} used`;
   patch($('health'), `${status}<span class="when">${checked(h)}</span>`);
   patch($('cost'), cost);
+  // what each kind of session cost on each model (models in config.json), for choosing them
+  const usage = Object.entries(S.usage || {}).sort((a, b) => b[1].cost - a[1].cost).map(([k, u]) => `${k}: ${plural(u.runs, 'session')}, ${u.ok} finished, $${u.cost.toFixed(2)}`);
+  const costTitle = ['Claude usage by every session since the factory started keeping state', ...usage].join('\n');
+  if ($('cost').title !== costTitle) $('cost').title = costTitle;
   renderProjectMenu();
   patch($('menuInfo'), `${cost} · ${checked(h)}`);
   const pb = $('pauseBtn');
@@ -2357,7 +2361,8 @@ function showRun(list) {
   const state = !r ? '' : !r.endedAt ? `<span class="badge violet"><span class="dot live"></span>live · ${ago(r.startedAt)}</span>` : `<span class="badge ${r.ok ? 'green' : 'red'}">${r.ok ? 'finished' : 'failed'}</span>${r.cost ? `<span class="muted">$${r.cost.toFixed(2)}</span>` : ''}`;
   // Two regions, so the ticking 'live · 3m' never redraws the picker under an open dropdown.
   patch($('runPickWrap'), opts ? `<label class="sr" for="runPick">Session</label><select id="runPick" data-act-change="pick-run">${opts}</select>` : '');
-  patch($('runState'), state);
+  const model = r?.model ? `<span class="muted" title="The model this session runs on">${esc(r.model)}</span>` : '';
+  patch($('runState'), state + model);
   // The terminal lives as long as the server keeps the session (until a restart); the activity log is kept on disk.
   const view = r?.terminal ? termView : 'activity';
   patch($('runView'), r?.terminal ? `<span class="seg" role="group" aria-label="Show">${[['terminal', 'Terminal'], ['activity', 'Activity']].map(([k, l]) => `<button type="button" data-act="term-view" data-view="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</span>` : '');

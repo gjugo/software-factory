@@ -267,6 +267,10 @@ export function createMachines({ project, home, factoryDir }) {
   const dockerMust = (args, opts) => must('docker', args, opts);
   const ids = (out) => out.split('\n').filter(Boolean);
 
+  /** The POSTGRES_* settings a Postgres container was made with, and its superuser (a machine's own has the source's). */
+  const pgSettings = (box) => Object.fromEntries((box.Config.Env ?? []).filter((e) => /^POSTGRES_(USER|PASSWORD|INITDB_ARGS|HOST_AUTH_METHOD)=/.test(e)).map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+  const superuser = (box) => pgSettings(box).POSTGRES_USER || 'postgres';
+
   /** A container as docker describes it; null when there is none by that name. */
   async function inspect(container) {
     const r = await docker(['container', 'inspect', container]);
@@ -284,7 +288,7 @@ export function createMachines({ project, home, factoryDir }) {
     const { source, container: from } = def().runtime.db;
     const [like, found] = await Promise.all([inspect(from), inspect(container)]);
     if (!like) throw new Error(`there is no docker container ${from} to copy ${source} from`);
-    const settings = Object.fromEntries((like.Config.Env ?? []).filter((e) => /^POSTGRES_(USER|PASSWORD|INITDB_ARGS|HOST_AUTH_METHOD)=/.test(e)).map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+    const settings = pgSettings(like);
     const cmd = like.Config.Cmd ?? [];
     const shm = like.HostConfig.ShmSize;
     const madeFrom = crypto.createHash('sha256').update(JSON.stringify([from, source, like.Image, settings, cmd, shm, port])).digest('hex');
@@ -304,7 +308,7 @@ export function createMachines({ project, home, factoryDir }) {
       else await dockerMust(['run', '-d', '--name', container, '--label', `${OWNER}=${project.dir}`, '--label', `${MADE_FROM}=${madeFrom}`, '-p', `127.0.0.1:${port}:5432`,
         ...(shm ? ['--shm-size', String(shm)] : []), ...Object.keys(settings).flatMap((k) => ['-e', k]), like.Config.Image, ...cmd], { env: { ...process.env, ...settings }, timeoutMs: 600_000 });
     }
-    const admin = settings.POSTGRES_USER || 'postgres';
+    const admin = superuser(like);
     // Over TCP: while a new one initialises, a temporary server answers on the socket only, and then goes away.
     for (let i = 0; i < 120; i += 1) {
       if ((await docker(['exec', container, 'pg_isready', '-q', '-h', '127.0.0.1', '-U', admin])).code === 0) return admin;
@@ -389,6 +393,30 @@ SQL`, 'sh', admin]);
     const stop = def().runtime?.stop;
     if (stop && fs.existsSync(workDir(name))) await run('bash', ['-c', stop], { cwd: workDir(name), env: e, timeoutMs: 60_000 });
     await killPorts(Object.values(ports(index)));
+    await dropTestLeftovers(name, index);
+  }
+
+  /**
+   * The databases a session's tests made in the machine's own Postgres (runtime.db.port) are dropped after it: every one
+   * but its dev and test databases and the server's own. Never in the shared container, where your own databases are,
+   * nor in a container this factory didn't make.
+   */
+  async function dropTestLeftovers(name, index) {
+    if (SOLO_AGENTS.has(name)) return;
+    const server = dbServer(def(), name, index); // null without runtime.db.port
+    if (!server) return;
+    const found = await inspect(server.container);
+    if (found?.Config.Labels?.[OWNER] !== project.dir || !found.State.Running) return;
+    const admin = superuser(found);
+    // as Postgres keeps them: a name is cut to 63 bytes (ours are ASCII), so a longer dev name never matches its own
+    const keep = new Set(['postgres', admin, ...Object.values(dbNames(def(), name))].map((n) => n.slice(0, 63)));
+    const all = await dockerMust(['exec', server.container, 'psql', '-U', admin, '-d', 'postgres', '-tAc', 'select datname from pg_database where not datistemplate']);
+    // one that won't go doesn't keep the others; after `--` a name that starts with a dash is no option
+    const failed = [];
+    for (const n of ids(all).filter((n) => !keep.has(n))) {
+      if ((await docker(['exec', server.container, 'dropdb', '--if-exists', '--force', '-U', admin, '--', n])).code !== 0) failed.push(n);
+    }
+    if (failed.length) throw new Error(`${name}'s Postgres (${server.container}) kept ${failed.join(', ')}: dropdb failed`);
   }
 
   /**

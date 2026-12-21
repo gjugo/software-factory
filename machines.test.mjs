@@ -108,9 +108,10 @@ const i = a[1] === '-i' ? 2 : 1; const box = c[a[i]]; const cmd = a[i + 1]; cons
 if (!box?.State.Running) end(1);
 if (cmd === 'pg_dumpall') end(0, 'roles');
 if (cmd === 'pg_dump') end(process.env.DUMP_FAILS ? 1 : 0, 'dump of ' + db);
-if (cmd === 'createdb') { box.dbs.push(db); end(0); }
-if (cmd === 'dropdb') { box.dbs = box.dbs.filter((x) => x !== db); end(0); }
-if (cmd === 'psql' && a.includes('-tAc')) end(0, box.dbs.includes(/datname='(.*)'/.exec(db)[1]) ? '1' : '');
+if (cmd === 'createdb') { box.dbs.push(db.slice(0, 63)); end(0); } // as Postgres keeps a name: 63 bytes at most
+if (cmd === 'dropdb') { if (/^stuck/.test(db)) end(1); box.dbs = box.dbs.filter((x) => x !== db.slice(0, 63)); end(0); }
+if (cmd === 'psql' && /datistemplate/.test(db)) end(0, ['postgres', ...box.dbs].join('\\n'));
+if (cmd === 'psql' && a.includes('-tAc')) end(0, box.dbs.includes(/datname='(.*)'/.exec(db)[1].slice(0, 63)) ? '1' : '');
 if (cmd === 'psql') { (box.loaded ??= {})[db] = fs.readFileSync(0, 'utf8'); if (box.loaded[db] === 'roles') box.password = 'the source\\'s hash'; end(0); }
 if (cmd === 'sh' && /PGPASSWORD/.test(a[i + 3])) end(box.changed ? 2 : 0);
 if (cmd === 'sh' && /ALTER ROLE .* PASSWORD/.test(a[i + 3])) { box.password = box.Config.got; end(0); }
@@ -227,6 +228,46 @@ test('without db.port the databases stay in your container; a copy that fails le
   assert.deepEqual(Object.keys(c), ['pg']);
   assert.deepEqual([...c.pg.dbs].sort(), ['shop', 'shop-test-ana', 'shop_ana']);
   assert.equal(docker.calls(/ dropdb .* shop$/).length, 0);
+});
+
+test('after a session the databases its tests made are dropped from its own Postgres, never from yours', async (t) => {
+  const fx = fixture();
+  const docker = fakeDocker(t, fx);
+  const { def, m } = dbMachines(fx, 5432);
+  def.runtime.services = []; // release stops whatever listens on the machine's ports, here those of this laptop
+  await m.prepare('ana', {}, 11);
+  docker.change((all) => {
+    all['sf-demo-ana-db'].dbs.push('stuck-1', 'unit-1', 'shop-e2e-7');
+    all.pg.dbs.push('yours');
+  });
+  await assert.rejects(m.release('ana', 11), /kept stuck-1: dropdb failed/, 'one that won\'t go is said');
+  const { containers: c } = docker.read();
+  assert.deepEqual(c['sf-demo-ana-db'].dbs, ['shop_ana', 'shop-test-ana', 'stuck-1'], 'and the others go all the same');
+  assert.deepEqual(c.pg.dbs, ['shop', 'yours']);
+  assert.equal(docker.calls(/ dropdb .* postgres$/).length, 0, 'nor the server\'s own');
+
+  // a container of that name the factory didn't make: left alone
+  docker.change((all) => { all['sf-demo-ana-db'].Config.Labels = null; all['sf-demo-ana-db'].dbs.push('unit-2'); });
+  await m.release('ana', 11);
+  assert.ok(docker.read().containers['sf-demo-ana-db'].dbs.includes('unit-2'));
+
+  // without db.port the databases are in your container: nothing is dropped there
+  delete def.runtime.db.port;
+  await m.prepare('ana', {}, 11);
+  docker.change((all) => all.pg.dbs.push('unit-3'));
+  await m.release('ana', 11);
+  assert.ok(docker.read().containers.pg.dbs.includes('unit-3'));
+});
+
+test('a dev database whose name Postgres cut to 63 bytes is still the machine\'s own, and stays', async (t) => {
+  const fx = fixture();
+  const docker = fakeDocker(t, fx);
+  const { def, m } = dbMachines(fx, 5432);
+  def.runtime.services = [];
+  def.runtime.db.dev = `${'d'.repeat(60)}_{{agent}}`;
+  await m.prepare('ana', {}, 11);
+  await m.release('ana', 11);
+  assert.deepEqual(docker.read().containers['sf-demo-ana-db'].dbs, [`${'d'.repeat(60)}_an`, 'shop-test-ana']);
 });
 
 test('the suites the guard refuses go out with the folder of their repo, and a repo without one is named too', () => {

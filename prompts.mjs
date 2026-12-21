@@ -306,11 +306,14 @@ export function runtimeBlock(def, { ports, db, env, start, stop, accounts }) {
     ]);
   }
   const envKeys = Object.keys(rt.env ?? {});
+  const dbWhere = db.server
+    ? { container: `your own docker container "${db.server.container}", localhost:${db.server.port} = $FACTORY_DB_PORT, never the default port`, leftovers: 'Any other database in your container (one your tests made) is dropped after the session.' }
+    : { container: `the shared docker container "${rt.db?.container}"`, leftovers: 'Drop the databases your tests made before you finish, never one you didn\'t make: the container also holds the manager\'s own and the other agents\', so only a database with your machine\'s name ($FACTORY_MACHINE) in its name may be dropped. Where your tests let you name a database, put it in.' };
   return joinLines([
     `Your stack has its own ports, never the defaults: ${services.map((s) => `${s.label || s.key} http://localhost:${ports[s.key]} ($FACTORY_PORT_${s.key.toUpperCase()})`).join(', ')}.`,
     start ? `Start it from your workspace with: ${start}` : 'Start the services you need yourself, on those ports.',
     'Start only what the work needs (nothing for unit tests, lint and type checks), and stop it before you finish' + (stop ? `: ${stop}.` : '.') + ' The factory also stops anything still listening on your ports after the session.',
-    db.dev ? `Databases (Postgres in ${db.server ? `your own docker container "${db.server.container}", localhost:${db.server.port} = $FACTORY_DB_PORT, never the default port` : `the shared docker container "${rt.db.container}"`}): your dev database ${db.dev} ($FACTORY_DEV_DB, a copy of the manager's local ${rt.db.source})${db.test ? `, your test database ${db.test} ($FACTORY_TEST_DB)` : ''}. Never touch another database.` : '',
+    db.dev ? `Databases (Postgres in ${dbWhere.container}): your dev database ${db.dev} ($FACTORY_DEV_DB, a copy of the manager's local ${rt.db.source})${db.test ? `, your test database ${db.test} ($FACTORY_TEST_DB)` : ''}. Never touch another database. ${dbWhere.leftovers}` : '',
     envKeys.length ? `Set in your environment for the project's scripts: ${envKeys.map((k) => `${k}=${env[k] ?? ''}`).join(', ')}.` : '',
     `E2E runs only through the factory's lock (one E2E run at a time on this laptop): "$FACTORY_BIN/e2e.sh" <the E2E command>. Waiting for the lock is expected.${rt.e2e ? ` ${rt.e2e}` : ''}`,
     accounts ? 'Test accounts: node "$FACTORY_BIN/account.mjs" list | <role> email | <role> password | <role> token. Never read the accounts file itself.' : 'There are no test accounts configured: use what the local stack creates, or sign up fresh accounts on your own stack.',

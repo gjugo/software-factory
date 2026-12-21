@@ -22,7 +22,9 @@ HOW THE FACTORY RUNS A PROJECT
   manager's local one ("source"), and an empty test database, named from the templates. With "port" (a base port like
   5432) each machine gets them in a Postgres container of its own, on {{db.port}}: propose it when the tests create
   anything a whole server shares (databases under fixed names, roles), since agents test at the same time. The app
-  and the tests must then take the database port from the environment; say so if they hardcode it.
+  and the tests must then take the database port from the environment; say so if they hardcode it. Every other
+  database in a machine's own Postgres is dropped after each session: one the stack needs besides dev and test must
+  be made by "start".
 - "localFiles": gitignored config the repos need to run (.env.local, application properties, a service-account key),
   copied once per machine from the manager's own checkout (its path is the repo's "local" below), or from "from".
 - "forbiddenHosts": regular expressions for the project's staging and production hosts; agents are blocked from

@@ -297,7 +297,9 @@ When an issue merges, its branches are deleted from every machine's clones.
 Each machine runs its own stack on its own ports (base + 100 × index, index = `indexBase` + the agent's place) with
 its own databases, in a Postgres container of its own when the run setup sets `db.port` (it keeps running between
 sessions; removing the project stops it). Agents start only what the work needs; the server runs `stop` and kills whatever still listens on
-the machine's ports after each session. E2E runs only through `bin/e2e.sh`, which holds a laptop-wide lock.
+the machine's ports after each session. In a machine's own Postgres it also drops every database but its dev and test
+ones and the server's own, so databases the tests made don't pile up; in your shared container agents are told to drop
+theirs (the guard lets them drop only names with their machine's name in), and nothing is dropped for them. E2E runs only through `bin/e2e.sh`, which holds a laptop-wide lock.
 
 ## Try it yourself: the preview
 
